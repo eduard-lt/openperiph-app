@@ -9,6 +9,16 @@ use openperiph_core::Module;
 #[allow(unused_mut, clippy::vec_init_then_push)]
 pub fn modules() -> Vec<Box<dyn Module>> {
     let mut v: Vec<Box<dyn Module>> = Vec::new();
+    #[cfg(feature = "steelseries")]
+    v.push(Box::new(
+        openperiph_module_steelseries::SteelSeriesModule::default(),
+    ));
+    #[cfg(feature = "razer")]
+    v.push(Box::new(openperiph_module_razer::RazerModule::default()));
+    #[cfg(feature = "logitech-hidpp")]
+    v.push(Box::new(
+        openperiph_module_logitech_hidpp::HidppModule::default(),
+    ));
     #[cfg(feature = "via")]
     v.push(Box::new(openperiph_module_via::ViaModule::default()));
     #[cfg(feature = "ddc")]

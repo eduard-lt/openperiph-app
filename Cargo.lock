@@ -1107,6 +1107,9 @@ dependencies = [
  "openperiph-core",
  "openperiph-module-ddc",
  "openperiph-module-hid-battery",
+ "openperiph-module-logitech-hidpp",
+ "openperiph-module-razer",
+ "openperiph-module-steelseries",
  "openperiph-module-via",
 ]
 
@@ -1157,6 +1160,30 @@ dependencies = [
 
 [[package]]
 name = "openperiph-module-hid-battery"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "openperiph-core",
+]
+
+[[package]]
+name = "openperiph-module-logitech-hidpp"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "openperiph-core",
+]
+
+[[package]]
+name = "openperiph-module-razer"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "openperiph-core",
+]
+
+[[package]]
+name = "openperiph-module-steelseries"
 version = "0.1.0"
 dependencies = [
  "anyhow",

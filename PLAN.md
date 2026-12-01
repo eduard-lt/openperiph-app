@@ -3,7 +3,7 @@
 One small, open app for mice, keyboards, headsets and monitors of any brand.
 Background service + on-demand UI + installable modules. See [ARCHITECTURE.md](ARCHITECTURE.md) for the design.
 
-Status: **Phase 0 done** (CI not yet run on GitHub). **Phase 1 done on Windows** (Linux/macOS run headless until their phase). Next: Phase 2.
+Status: **Phases 0–1 done.** **Phase 2 in review**: SteelSeries and Razer work on the dev machine; Logitech is tested against fixtures only (receiver not connected). Next: Phase 3 / 4.
 
 ---
 
@@ -40,9 +40,9 @@ Status: **Phase 0 done** (CI not yet run on GitHub). **Phase 1 done on Windows**
 |---|---|---|
 | RDR QwertyKey75 (keyboard) | 320f:5055 | VIA (built-in) ✅ detect/layers; lighting needs Phase 8 |
 | 2 monitors | DDC/CI | DDC (built-in) ✅ |
-| SteelSeries Arctis Nova 7 | 1038:22a1 | `steelseries` module (iface 3, usage page `ffc0`) |
-| Razer Basilisk V3 Pro | 1532:00ab | `razer` module |
-| Logitech receiver | 046d:c232 | `logitech-hidpp` module (reuse OpenLogi) |
+| SteelSeries Arctis Nova 7 | 1038:22a1 | `steelseries` module (iface 3, usage page `ffc0`) ✅ battery; settings write-only |
+| Razer Basilisk V3 Pro | 1532:00ab | `razer` module (iface 0, 90-byte feature report) ✅ battery, DPI, polling rate |
+| Logitech receiver | 046d:c232 | `logitech-hidpp` module, fixture-tested; not yet tried on hardware |
 
 ---
 
@@ -83,11 +83,12 @@ Measured on the dev machine (release build, 1 keyboard + 2 monitors): binary 0.8
 
 ### Phase 2 — First vendor modules (built-in for now, moved to WASM in Phase 6)
 
-- [ ] `steelseries`: Arctis Nova 7 battery + charging, sidetone, mic volume, auto-off timer. Protocol facts from HeadsetControl (GPL: read the protocol, write our own code)
-- [ ] `razer`: Basilisk V3 Pro battery, DPI (stages), polling rate, charging state. Protocol facts from openrazer (same rule)
-- [ ] `logitech-hidpp`: battery, DPI, receiver pairing info. Reuse/adapt OpenLogi's HID++ code (MIT/Apache) with credit
-- [ ] Capture tool: `openperiph capture <vid:pid>` records HID exchanges to a fixture file, used for tests and for contributors adding devices
-- [ ] Each module has fixture-based tests
+- [x] `steelseries`: Arctis Nova 7 battery + charging, sidetone, mic volume, auto-off timer. Protocol facts from HeadsetControl (GPL: read the protocol, write our own code). The 22a1 dongle reports battery as a percentage, not the 0–4 bars of the original model (checked with the headset on and off). The headset can't report its settings, so `get` returns the value last set; Phase 5 profiles will remember them
+- [x] `razer`: Basilisk V3 Pro battery, charging, DPI, polling rate (125/500/1000 Hz). Protocol facts from openrazer (same rule). Reads and writes checked on the real mouse. DPI stages and HyperPolling rates are not done yet
+- [x] `logitech-hidpp`: HID++ 2.0 over long reports; probes direct + receiver slots 1–6, device name and type, battery (features 0x1004, 0x1000 or 0x1001 with a voltage curve) including pushed battery notifications, DPI (0x2201). Written from the protocol rather than adapted from OpenLogi. Receiver pairing info is not done yet
+- [x] Capture tool: `openperiph capture <vid:pid> [dir]` runs every read the modules do (never a setting write) and saves one fixture per opened interface. Fixture text format in `crates/core/src/capture.rs`
+- [x] Each module has fixture-based tests; Razer and SteelSeries replay real captures from the dev machine
+- [ ] Check on hardware: Logitech receiver; headset setting writes (sidetone, mic volume, auto-off). Headset on / off / charging are checked and recorded as fixtures
 
 **Done when:** all dev-machine devices show battery and core settings through the CLI and tray.
 

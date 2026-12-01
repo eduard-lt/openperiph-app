@@ -1,0 +1,3 @@
+# openperiph capture: 1038:22a1 if3 ffc0/0001 Arctis Nova 7
+# module: steelseries
+W 00 b0 ..64 -> b0 03 35 03 64 ..8

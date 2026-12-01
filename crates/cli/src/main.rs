@@ -1,11 +1,15 @@
-//! `openperiph` CLI. In M0 it runs discovery in-process; later it talks to the daemon.
+//! `openperiph` CLI. Runs discovery in-process; talks to the service from Phase 4.
 //!
 //!   openperiph                      list devices and their settings
 //!   openperiph scan                 list every HID interface + suggested modules
 //!   openperiph get <dev> <setting>  dev = index from `list` or device id
 //!   openperiph set <dev> <setting> <value>
+//!   openperiph capture <vid:pid> [dir]
+//!                                   record what the modules exchange with a
+//!                                   device into fixture files (read-only)
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 use anyhow::{anyhow, bail, Result};
 use openperiph_core::{suggest_module_for_vendor, Device, HidHost, Module, Value};
@@ -31,9 +35,58 @@ fn find<'a>(devices: &'a mut [Box<dyn Device>], key: &str) -> Result<&'a mut Box
         .ok_or_else(|| anyhow!("no device '{key}'"))
 }
 
+fn parse_vid_pid(s: &str) -> Result<(u16, u16)> {
+    let (v, p) = s
+        .split_once(':')
+        .ok_or_else(|| anyhow!("expected vid:pid in hex, e.g. 1038:22a1"))?;
+    Ok((u16::from_str_radix(v, 16)?, u16::from_str_radix(p, 16)?))
+}
+
+/// Run every read the modules would do (discover, battery, each setting),
+/// never a write of a setting, and save what was exchanged.
+fn capture(
+    host: &mut HidHost,
+    modules: &[Box<dyn Module>],
+    vid: u16,
+    pid: u16,
+    dir: &std::path::Path,
+) -> Result<()> {
+    let log = host.record();
+    let mut devices = discover(host, modules);
+    for d in &mut devices {
+        let _ = d.battery();
+        for s in d.settings() {
+            let _ = d.get(s.id);
+        }
+    }
+    drop(devices);
+
+    std::fs::create_dir_all(dir)?;
+    let mut written = 0;
+    for (i, s) in log.sessions().iter().enumerate() {
+        let c = &s.candidate;
+        if (c.vendor_id, c.product_id) != (vid, pid) || s.entries.is_empty() {
+            continue;
+        }
+        let path = dir.join(format!(
+            "{vid:04x}-{pid:04x}-if{}-{}-{i}.txt",
+            c.interface_number, s.module
+        ));
+        std::fs::write(&path, s.to_fixture())?;
+        println!("wrote {}", path.display());
+        written += 1;
+    }
+    if written == 0 {
+        println!("No module talked to {vid:04x}:{pid:04x}. Is its module built in?");
+    } else {
+        println!("Check the files for serial numbers before sharing them.");
+    }
+    Ok(())
+}
+
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let host = HidHost::new()?;
+    let mut host = HidHost::new()?;
     let modules = openperiph_builtin::modules();
 
     match args.first().map(String::as_str) {
@@ -114,7 +167,15 @@ fn main() -> Result<()> {
             d.set(setting, Value::parse_for(&desc.kind, raw)?)?;
             println!("ok");
         }
-        Some(other) => bail!("unknown command '{other}' (list | scan | get | set)"),
+        Some("capture") => {
+            let [_, id, rest @ ..] = args.as_slice() else {
+                bail!("usage: capture <vid:pid> [dir]")
+            };
+            let (vid, pid) = parse_vid_pid(id)?;
+            let dir = PathBuf::from(rest.first().map(String::as_str).unwrap_or("."));
+            capture(&mut host, &modules, vid, pid, &dir)?;
+        }
+        Some(other) => bail!("unknown command '{other}' (list | scan | get | set | capture)"),
     }
     Ok(())
 }

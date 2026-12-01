@@ -11,7 +11,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use openperiph_core::{Battery, Device, DeviceEvent};
-use tracing::{debug, warn};
+use tracing::{debug, info, warn};
 
 use crate::service::{Event, Waker};
 
@@ -105,12 +105,15 @@ impl Loop {
                     }
                     Ok(None) => polling = false,
                     Err(e) => {
+                        // Usually the device is off or asleep (a headset on
+                        // its stand, a wireless mouse); show no level.
                         failures += 1;
                         if failures == 1 {
-                            warn!(device = %name, "battery read failed: {e:#}");
+                            info!(device = %name, "battery unavailable: {e:#}");
                         } else {
-                            debug!(device = %name, failures, "battery read failed: {e:#}");
+                            debug!(device = %name, failures, "battery unavailable: {e:#}");
                         }
+                        self.forget();
                     }
                 }
                 next_poll = now + self.poll;
@@ -143,6 +146,13 @@ impl Loop {
             }
         }
         debug!(device = %name, "worker stopped");
+    }
+
+    fn forget(&mut self) {
+        if self.last.take().is_some() {
+            let _ = self.events.send(Event::BatteryUnknown { worker: self.id });
+            self.waker.wake();
+        }
     }
 
     fn report(&mut self, battery: Battery) {

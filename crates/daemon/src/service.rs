@@ -46,6 +46,10 @@ pub enum Event {
         worker: u64,
         battery: Battery,
     },
+    /// The device stopped answering battery requests (off, asleep, out of range).
+    BatteryUnknown {
+        worker: u64,
+    },
     /// A tray menu item, handled by the platform loop.
     #[cfg_attr(not(windows), allow(dead_code))]
     Menu(String),
@@ -212,9 +216,16 @@ impl Service {
                     return false; // from a worker stopped by a rescan
                 };
                 e.battery = Some(battery);
+                info!(device = %e.info.id, percent = battery.percent, charging = battery.charging, "battery");
                 let (id, name) = (e.info.id.clone(), e.info.name.clone());
                 self.check_low(&id, &name, battery);
                 true
+            }
+            Event::BatteryUnknown { worker } => {
+                match self.entries.iter_mut().find(|e| e.worker.id() == worker) {
+                    Some(e) => e.battery.take().is_some(),
+                    None => false,
+                }
             }
             Event::Menu(_) => false,
         }
@@ -388,7 +399,10 @@ mod tests {
             &self.info
         }
         fn battery(&mut self) -> Result<Option<Battery>> {
-            Ok(*self.battery.lock().unwrap())
+            match *self.battery.lock().unwrap() {
+                Some(b) if b == OFF => bail!("device is off"),
+                other => Ok(other),
+            }
         }
         fn settings(&self) -> Vec<SettingDescriptor> {
             vec![]
@@ -581,6 +595,29 @@ mod tests {
         h.service.rescan(&[DeviceClass::Hid]);
         assert!(!h.service.handle(stale));
         assert!(h.pump(), "new worker reports again");
+    }
+
+    /// A reading the fake device turns into an error ("switched off").
+    const OFF: Battery = Battery {
+        percent: 255,
+        charging: false,
+    };
+
+    #[test]
+    fn battery_is_cleared_while_the_device_is_off() {
+        let mut h = harness(Duration::from_millis(20));
+        let level = h.mice.plug("m1", bat(60, false));
+        h.service.scan_all();
+        h.expect(bat(60, false));
+
+        *level.lock().unwrap() = Some(OFF);
+        let ev = h.rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(matches!(ev, Event::BatteryUnknown { .. }));
+        assert!(h.service.handle(ev));
+        assert_eq!(h.battery_of("Device m1"), None);
+
+        *level.lock().unwrap() = bat(59, false);
+        h.expect(bat(59, false));
     }
 
     #[test]

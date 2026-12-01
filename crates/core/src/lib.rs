@@ -7,6 +7,7 @@
 use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
 
+pub mod capture;
 mod hid;
 pub mod testing;
 

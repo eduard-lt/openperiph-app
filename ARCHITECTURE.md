@@ -126,4 +126,7 @@ crates/cli          `openperiph` binary (runs discovery in-process; talks to the
 modules/via         built-in: QMK/VIA keyboards over raw HID
 modules/ddc         built-in: monitors over DDC/CI
 modules/hid-battery built-in: battery from the standard HID battery usages, any brand
+modules/steelseries vendor: Arctis Nova 7 headsets
+modules/razer       vendor: Razer mice (90-byte feature reports)
+modules/logitech-hidpp vendor: Logitech HID++ 2.0 receivers and devices
 ```

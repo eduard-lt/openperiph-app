@@ -20,6 +20,7 @@ use std::ffi::{CStr, CString};
 
 use anyhow::{anyhow, bail, Result};
 
+use crate::capture::Entry;
 use crate::{HidBackend, HidCandidate, HidHost, HidTransport};
 
 /// How the module talks to the device in one [`Exchange`].
@@ -34,13 +35,15 @@ pub enum Op {
 }
 
 /// One request the module is expected to send, and the device's reply.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Exchange {
     pub op: Op,
     /// Bytes the request must start with (byte 0 = report id).
     pub expect: Vec<u8>,
     /// Report the device answers with. Empty = no answer (read times out).
     pub reply: Vec<u8>,
+    /// Reports the device pushes on its own after this exchange (fixture `P` lines).
+    pub pushed_after: Vec<Vec<u8>>,
 }
 
 impl Exchange {
@@ -50,6 +53,7 @@ impl Exchange {
             op: Op::Write,
             expect: expect.to_vec(),
             reply: reply.to_vec(),
+            pushed_after: Vec::new(),
         }
     }
 
@@ -59,6 +63,7 @@ impl Exchange {
             op: Op::GetFeature,
             expect: vec![report_id],
             reply: reply.to_vec(),
+            pushed_after: Vec::new(),
         }
     }
 
@@ -68,6 +73,7 @@ impl Exchange {
             op: Op::GetInput,
             expect: vec![report_id],
             reply: reply.to_vec(),
+            pushed_after: Vec::new(),
         }
     }
 }
@@ -93,6 +99,23 @@ impl ScriptedHid {
         }
     }
 
+    /// Replay a fixture recorded by `openperiph capture` (see [`crate::capture`]).
+    pub fn from_fixture(text: &str) -> Result<Self> {
+        let mut hid = ScriptedHid::default();
+        for entry in crate::capture::parse_fixture(text)? {
+            match entry {
+                Entry::Descriptor(d) => hid.descriptor = d,
+                Entry::Exchange(x) => hid.script.push_back(x),
+                // Pushed after the previous exchange, or before everything.
+                Entry::Pushed(p) => match hid.script.back_mut() {
+                    Some(x) => x.pushed_after.push(p),
+                    None => hid.replies.push_back(p),
+                },
+            }
+        }
+        Ok(hid)
+    }
+
     /// Report descriptor returned by `get_report_descriptor`.
     pub fn with_descriptor(mut self, descriptor: &[u8]) -> Self {
         self.descriptor = descriptor.to_vec();
@@ -106,6 +129,7 @@ impl ScriptedHid {
         self
     }
 
+    /// Check the next exchange, queue what it pushes afterwards, return its reply.
     fn take(&mut self, op: Op, data: &[u8]) -> Result<Vec<u8>> {
         let next = self
             .script
@@ -118,15 +142,21 @@ impl ScriptedHid {
                 next.expect
             );
         }
-        Ok(next.reply)
+        let Exchange {
+            reply,
+            pushed_after,
+            ..
+        } = next;
+        // A write's reply is read before what the device pushes later.
+        if op == Op::Write && !reply.is_empty() {
+            self.replies.push_back(reply.clone());
+        }
+        self.replies.extend(pushed_after);
+        Ok(reply)
     }
 
     fn take_write(&mut self, data: &[u8]) -> Result<()> {
-        let reply = self.take(Op::Write, data)?;
-        if !reply.is_empty() {
-            self.replies.push_back(reply);
-        }
-        Ok(())
+        self.take(Op::Write, data).map(|_| ())
     }
 
     fn take_get(&mut self, op: Op, buf: &mut [u8]) -> Result<usize> {
