@@ -123,6 +123,7 @@ crates/core         device model, Module/Device traits, settings schema, HID hos
 crates/builtin      the built-in module list (cargo features), shared by CLI and service
 crates/daemon       `openperiphd`: tray, hotplug, one worker thread per device, low-battery alerts
 crates/ipc          protocol between the service and its clients: JSON lines over a named pipe / Unix socket
+crates/ui           `openperiph-ui`: the Slint window and tray popup, only running while open
 crates/cli          `openperiph` binary (talks to the service; in-process when it isn't running)
 modules/via         built-in: QMK/VIA keyboards over raw HID
 modules/ddc         built-in: monitors over DDC/CI

@@ -43,7 +43,7 @@ use serde::{Deserialize, Serialize};
 
 pub use client::Client;
 pub use config::{AccentChoice, AlertStyle, Config, ThemeChoice};
-pub use openperiph_core::{Battery, DeviceKind, SettingKind, Value};
+pub use openperiph_core::{parse_color, Battery, DeviceKind, SettingKind, Value};
 pub use server::{bind, Connection, Listener};
 
 pub const PROTOCOL_VERSION: u32 = 1;

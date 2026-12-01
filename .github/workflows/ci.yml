@@ -29,9 +29,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - name: Install Linux dependencies (hidapi, DDC)
+      - name: Install Linux dependencies (hidapi, DDC, Slint)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libudev-dev
+        run: sudo apt-get update && sudo apt-get install -y libudev-dev libxkbcommon-dev libfontconfig1-dev libwayland-dev
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy

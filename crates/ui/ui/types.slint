@@ -1,0 +1,117 @@
+// Data the Rust side fills in. Nothing here knows a vendor: devices and
+// their settings come from the generic schema (crates/core).
+
+// One setting row. `kind` picks the component (DESIGN.md › Components).
+export struct SettingData {
+    device: string,
+    id: string,
+    label: string,
+    description: string,
+    // "range" | "toggle" | "choice" | "info" | "color"
+    kind: string,
+    // Range
+    min: int,
+    max: int,
+    step: int,
+    unit: string,
+    value: int,
+    live: bool,
+    // Bounds under the slider, with thousands separators
+    min-text: string,
+    max-text: string,
+    // Toggle
+    on: bool,
+    // Choice: the options and the selected index (-1 = none, e.g. never set)
+    options: [string],
+    selected: int,
+    // ≤ 4 options of ≤ 10 characters: segmented if it fits, else a menu
+    segmented: bool,
+    max-chars: int,
+    // Info: the text; Color: the hex
+    text: string,
+    // Color
+    color: color,
+    // false: the device couldn't say (write-only, never set)
+    has-value: bool,
+    // Info: monospace identifier, with a Copy button
+    mono: bool,
+    copy: bool,
+    // Disabled (device busy or off)
+    enabled: bool,
+    // A write is on its way
+    pending: bool,
+    // Inline error under the row ("The mouse didn't accept the change.")
+    failed: string,
+    // Tray: the device's name, shown under the label
+    context: string,
+}
+
+export struct SectionData {
+    title: string,
+    rows: [SettingData],
+    // Advanced settings, under "More settings"
+    more: [SettingData],
+    // Footnote (write-only devices)
+    foot: string,
+}
+
+export struct DeviceData {
+    id: string,
+    name: string,
+    maker: string,
+    // "Mouse" | "Keyboard" | "Headset" | "Monitor" | "Receiver" | "Other"
+    kind: string,
+    module: string,
+    usb: string,
+    has-battery: bool,
+    percent: int,
+    charging: bool,
+    // Had a battery, stopped answering
+    offline: bool,
+    // Text for devices without a battery ("Wired", "DisplayPort")
+    connection: string,
+}
+
+export struct ModuleData {
+    id: string,
+    name: string,
+    version: string,
+    // "Built-in" | "Verified" | "Community"
+    tier: string,
+    permissions: string,
+    used: string,
+}
+
+export struct UnknownData {
+    name: string,
+    maker: string,
+    usb: string,
+    usage-page: string,
+    interfaces: string,
+    suggested: string,
+    command: string,
+}
+
+// Device page state (DESIGN.md › States).
+// "loading" | "ready" | "error" | "busy" | "off" | "empty"
+export struct PageState {
+    state: string,
+    title: string,
+    message: string,
+    // Number of skeleton rows while loading
+    expected: int,
+}
+
+// Everything the UI asks the Rust side to do.
+export global Actions {
+    callback set-int(string /* device */, string /* setting */, int);
+    // While a slider is dragged (only settings marked live).
+    callback preview-int(string, string, int);
+    callback set-bool(string, string, bool);
+    callback set-choice(string, string, int);
+    callback set-color(string, string, color);
+    // Hex typed into the colour popover; returns false if it isn't a colour.
+    callback set-color-hex(string, string, string) -> bool;
+    callback copy(string);
+    callback open-url(string);
+}

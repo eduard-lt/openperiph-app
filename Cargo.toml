@@ -6,6 +6,7 @@ members = [
     "crates/cli",
     "crates/daemon",
     "crates/ipc",
+    "crates/ui",
     "modules/via",
     "modules/ddc",
     "modules/hid-battery",
