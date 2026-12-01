@@ -1,0 +1,112 @@
+# OpenPeriph — architecture
+
+> Working name. One small, open replacement for G HUB / Synapse / GG / Samsung Display apps.
+> You only install support for the hardware you actually own.
+
+## Goals
+
+1. **Tiny when idle.** Target: < 10 MB RAM and ~0% CPU in the background. No webview, no telemetry, no auto-updater daemon, no "cloud account".
+2. **Vendor-neutral.** Mice, keyboards, headsets, monitors — any brand, via modules.
+3. **Modular.** The core knows nothing about Logitech, Razer, etc. Everything device-specific is a module you can install or remove from onboarding/settings.
+4. **Community-friendly but safe.** A module can talk to your keyboard, so a malicious one is a keylogger. Modules are sandboxed and get only the devices they declare.
+5. **Do the 90% case well:** battery level, DPI, polling rate, lighting brightness, sidetone/EQ, monitor brightness/input, VIA keymaps. Macro editors and RGB effect studios come later, if ever.
+
+## Process layout
+
+```
+┌──────────────────────────────┐        ┌───────────────────────────┐
+│ openperiphd (always running) │  IPC   │ openperiph-ui (on demand) │
+│  • tray icon + battery tip   │◄──────►│  • opens from tray        │
+│  • device discovery/hotplug  │ named  │  • exits when closed      │
+│  • module host               │ pipe / │  • renders generic        │
+│  • profile apply on connect  │ socket │    settings schema        │
+└──────────────┬───────────────┘        └───────────────────────────┘
+               │
+   ┌───────────┼──────────────┬───────────────────┐
+   ▼           ▼              ▼                   ▼
+ built-in    built-in       built-in         installed modules
+ VIA         DDC/CI         generic HID       (WASM, sandboxed):
+ keyboards   monitors       battery           logitech-hidpp, razer,
+                                              steelseries, corsair, …
+```
+
+The key resource win: **the UI is a separate process that only exists while the window is open.** The daemon is just Rust + hidapi + a tray icon. A CLI (`openperiph`) talks to the same daemon, which also makes scripting and testing easy.
+
+**UI toolkit: Slint.** Native Rust, not Tauri/Electron (WebView2 alone costs ~100 MB). Slint has the lowest memory use of the options and good custom styling/animation for the Apple-inspired design. Its `.slint` files are easy for contributors (GPLv3 or royalty-free licence). Design is done with Impeccable + apple-design-skill as HTML mockups, then rebuilt in Slint from `DESIGN.md` tokens. Font: Inter (no SF Pro, which is licensed for Apple platforms only). See [PLAN.md](PLAN.md) Phase 3.
+
+## The core idea: modules describe settings, the UI renders them
+
+The UI has **zero vendor code**. A module returns a list of typed settings:
+
+```rust
+SettingDescriptor { id: "dpi", label: "DPI", kind: Range { min: 100, max: 26000, step: 50 }, .. }
+SettingDescriptor { id: "sidetone", label: "Sidetone", kind: Range { min: 0, max: 128, step: 1 }, .. }
+SettingDescriptor { id: "input", label: "Input", kind: Choice(["HDMI 1", "DisplayPort"]), .. }
+```
+
+plus well-known capabilities the shell treats specially (battery in the tray, keymap editor for VIA). A new device becomes usable in the UI the moment a module describes it.
+
+## Module tiers
+
+| Tier | What | Who writes it | Sandbox |
+|---|---|---|---|
+| **Built-in** | VIA, DDC/CI monitors, generic HID battery | Core team, Rust, compiled in (cargo features) | Trusted |
+| **WASM modules** | Vendor protocols: Logitech HID++, Razer, SteelSeries, Corsair… | Anyone (Rust/C/Zig/Go → `wasm32-wasip2`) | Yes: wasmtime, only declared HIDs |
+| **Data packs** | Device lists, VIA keyboard JSON definitions, DPI tables | Anyone, TOML/JSON, no code | Nothing to sandbox |
+
+### Why WASM and not DLLs/.so plugins
+
+- Rust has no stable ABI → native plugins break on every compiler update and must be built per OS/arch. One `.wasm` runs on Windows, Linux and macOS.
+- A native plugin has full access to your machine. A WASM module can only call the host functions we give it.
+- The host API is defined once in WIT (`wit/openperiph.wit`), so modules can be written in any language that targets the component model.
+- Cost: wasmtime adds ~10–15 MB to the binary, and memory is only used while modules are loaded. If that is too heavy, `wasmi` (an interpreter) works for modules that mostly sleep and send a few HID reports.
+
+### Permission model
+
+Each module ships a `module.toml`:
+
+```toml
+id = "steelseries"
+name = "SteelSeries"
+version = "0.1.0"
+
+[[hid]]            # the only devices this module may open
+vendor_id = 0x1038
+usage_page = 0xFFC0
+```
+
+The host opens HID handles **on behalf of** the module and refuses anything outside its filters. Installing a module shows "This module can talk to: SteelSeries devices." Same model as phone permissions. Filtering is already enforced in `HidHost::open_for` in the skeleton.
+
+## Onboarding
+
+1. Daemon enumerates HID + DDC devices.
+2. VIDs/PIDs are matched against the module registry index (`suggest_module_for_vendor` in core today; a downloaded `index.json` later).
+3. "We found a Razer mouse and SteelSeries headset. Install support? [Razer] [SteelSeries]"
+4. Settings → Modules lets you add or remove modules later. Unknown devices are listed with VID/PID and a "help add support" link.
+
+**Registry:** a GitHub repo (like `the-via/keyboards`) containing module manifests, `.wasm` builds made by CI, and checksums/signatures. No server needed.
+
+## Protocol sources (read the licence before copying)
+
+| Area | Reference | Licence | Notes |
+|---|---|---|---|
+| Logitech HID++ | OpenLogi, Solaar, libratbag | MIT/Apache, GPL, MIT | OpenLogi code can be reused directly if we are MIT/Apache |
+| Razer | openrazer | GPL-2.0 | Use as protocol documentation only, write our own code |
+| SteelSeries / headsets | HeadsetControl | GPL-3.0 | Covers battery/sidetone for many headsets. Docs only, unless we go GPL |
+| Monitors (Samsung, Dell, LG…) | DDC/CI MCCS standard | — | One generic module handles brightness/contrast/input for most monitors |
+| QMK/VIA keyboards | VIA protocol, `the-via/keyboards` | GPL-3 / MIT | Raw HID usage page `0xFF60`, usage `0x61` |
+
+**Recommended licence: MIT OR Apache-2.0**, the same as OpenLogi, so its HID++ code can be reused. That means GPL projects are reference material only.
+
+## Roadmap
+
+See [PLAN.md](PLAN.md) for phases, tasks and milestones.
+
+## Repo layout
+
+```
+crates/core      device model, Module/Device traits, settings schema, HID host + permission filter
+crates/cli       `openperiph` binary (Phase 0 runs discovery in-process; later talks to the daemon)
+modules/via      built-in: QMK/VIA keyboards over raw HID
+modules/ddc      built-in: monitors over DDC/CI
+```

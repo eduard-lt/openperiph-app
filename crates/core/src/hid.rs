@@ -1,0 +1,129 @@
+//! HID access for modules.
+//!
+//! Modules never touch hidapi directly. They get a [`HidTransport`] from the
+//! [`HidHost`], which checks the module's manifest before opening anything.
+//! The backend is swappable so modules can be tested against scripted
+//! exchanges instead of real hardware (see [`crate::testing`]).
+
+use std::ffi::{CStr, CString};
+
+use anyhow::{bail, Result};
+
+use crate::Manifest;
+
+/// An open HID interface. Implemented by hidapi devices and by test doubles.
+pub trait HidTransport {
+    /// Write an output report. Byte 0 is the report id (0 if unused).
+    fn write(&mut self, data: &[u8]) -> Result<usize>;
+    /// Read an input report. Returns 0 on timeout.
+    fn read_timeout(&mut self, buf: &mut [u8], timeout_ms: i32) -> Result<usize>;
+    /// Send a feature report. Byte 0 is the report id.
+    fn send_feature_report(&mut self, data: &[u8]) -> Result<()>;
+    /// Get a feature report. Set `buf[0]` to the report id before calling.
+    fn get_feature_report(&mut self, buf: &mut [u8]) -> Result<usize>;
+}
+
+impl HidTransport for hidapi::HidDevice {
+    fn write(&mut self, data: &[u8]) -> Result<usize> {
+        Ok(hidapi::HidDevice::write(self, data)?)
+    }
+    fn read_timeout(&mut self, buf: &mut [u8], timeout_ms: i32) -> Result<usize> {
+        Ok(hidapi::HidDevice::read_timeout(self, buf, timeout_ms)?)
+    }
+    fn send_feature_report(&mut self, data: &[u8]) -> Result<()> {
+        Ok(hidapi::HidDevice::send_feature_report(self, data)?)
+    }
+    fn get_feature_report(&mut self, buf: &mut [u8]) -> Result<usize> {
+        Ok(hidapi::HidDevice::get_feature_report(self, buf)?)
+    }
+}
+
+/// Opens HID interfaces by path. Real hidapi in production, scripted in tests.
+pub trait HidBackend {
+    fn open(&self, path: &CStr) -> Result<Box<dyn HidTransport>>;
+}
+
+struct HidApiBackend(hidapi::HidApi);
+
+impl HidBackend for HidApiBackend {
+    fn open(&self, path: &CStr) -> Result<Box<dyn HidTransport>> {
+        Ok(Box::new(self.0.open_path(path)?))
+    }
+}
+
+/// One HID interface found during enumeration.
+#[derive(Debug, Clone)]
+pub struct HidCandidate {
+    pub vendor_id: u16,
+    pub product_id: u16,
+    pub usage_page: u16,
+    pub usage: u16,
+    pub interface_number: i32,
+    pub manufacturer: Option<String>,
+    pub product: Option<String>,
+    pub serial: Option<String>,
+    pub path: CString,
+}
+
+/// Enumerates once and opens handles on behalf of modules.
+pub struct HidHost {
+    backend: Box<dyn HidBackend>,
+    candidates: Vec<HidCandidate>,
+}
+
+impl HidHost {
+    /// Enumerate real HID devices through hidapi.
+    pub fn new() -> Result<Self> {
+        let api = hidapi::HidApi::new()?;
+        let candidates = api
+            .device_list()
+            .map(|d| HidCandidate {
+                vendor_id: d.vendor_id(),
+                product_id: d.product_id(),
+                usage_page: d.usage_page(),
+                usage: d.usage(),
+                interface_number: d.interface_number(),
+                manufacturer: d.manufacturer_string().map(str::to_owned),
+                product: d.product_string().map(str::to_owned),
+                serial: d
+                    .serial_number()
+                    .map(str::to_owned)
+                    .filter(|s| !s.is_empty()),
+                path: d.path().to_owned(),
+            })
+            .collect();
+        Ok(Self::with_backend(candidates, Box::new(HidApiBackend(api))))
+    }
+
+    /// Build a host from an explicit device list and backend (used by tests).
+    pub fn with_backend(candidates: Vec<HidCandidate>, backend: Box<dyn HidBackend>) -> Self {
+        Self {
+            backend,
+            candidates,
+        }
+    }
+
+    pub fn candidates(&self) -> &[HidCandidate] {
+        &self.candidates
+    }
+
+    /// Candidates visible to a module, according to its manifest.
+    pub fn candidates_for<'a>(&'a self, m: &'a Manifest) -> impl Iterator<Item = &'a HidCandidate> {
+        self.candidates
+            .iter()
+            .filter(move |c| m.hid.iter().any(|f| f.matches(c)))
+    }
+
+    /// Open a device for a module. Enforces the module's HID permission.
+    pub fn open_for(&self, m: &Manifest, c: &HidCandidate) -> Result<Box<dyn HidTransport>> {
+        if !m.hid.iter().any(|f| f.matches(c)) {
+            bail!(
+                "module '{}' has no permission for {:04x}:{:04x}",
+                m.id,
+                c.vendor_id,
+                c.product_id
+            );
+        }
+        self.backend.open(&c.path)
+    }
+}

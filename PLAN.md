@@ -1,0 +1,232 @@
+# OpenPeriph — end-to-end plan
+
+One small, open app for mice, keyboards, headsets and monitors of any brand.
+Background service + on-demand UI + installable modules. See [ARCHITECTURE.md](ARCHITECTURE.md) for the design.
+
+Status: **Phase 0 done on branch `phase-0/foundation`** (CI not yet run on GitHub). Next: Phase 1.
+
+---
+
+## Decisions
+
+| # | Decision | Why |
+|---|---|---|
+| D1 | Rust everywhere | Low memory and CPU, one language for core and modules |
+| D2 | Two processes: `openperiphd` service (always on) + `openperiph-ui` (only while the window is open) | Idle cost is only the service |
+| D3 | UI toolkit: **Slint** | Native, low memory, strong custom styling and animation for an Apple-inspired look |
+| D4 | Design workflow: **Impeccable** for direction, `DESIGN.md` and mockups. **apple-design-skill** reviews against Apple HIG. Then rebuild in Slint | Skills target web mockups; the shipped UI is native |
+| D5 | Font: **Inter** (bundled), Segoe UI Variable allowed on Windows. **No SF Pro / SF Symbols** | Apple fonts are licensed for Apple platforms only |
+| D6 | UI has no vendor code; modules describe settings in a generic schema | New devices need no UI work |
+| D7 | Community modules = WASM components (wasmtime), sandboxed, HID access limited to the manifest | Safety (keyboard access = keylogger risk), one build for all OSes |
+| D8 | Licence: MIT OR Apache-2.0 | Lets us reuse OpenLogi's HID++ code. GPL projects (openrazer, HeadsetControl) are reference only |
+| D9 | No telemetry, no account, auto-update **off by default** | The whole point vs vendor apps |
+| D10 | Windows first, then Linux, then macOS | Dev machine is Windows 11 |
+| D11 | Name **OpenPeriph**. GitHub repo/org avoids clashing with `MoonGrt/OpenPeriph` (e.g. `openperiph-app`) | crates.io name `openperiph` is free |
+
+## Resource budgets (checked in CI from Phase 4)
+
+| Metric | Target |
+|---|---|
+| Service idle RAM | < 10 MB (< 20 MB with WASM runtime + 3 modules) |
+| Service idle CPU | < 0.1 % average, no busy polling |
+| UI open RAM | < 60 MB; 0 when closed |
+| Service binary | < 8 MB without WASM runtime |
+| Cold start to tray icon | < 300 ms |
+| Battery poll | every 5 min, or immediately when the device pushes a report |
+
+## First target hardware (the dev machine)
+
+| Device | VID:PID | Route |
+|---|---|---|
+| RDR QwertyKey75 (keyboard) | 320f:5055 | VIA (built-in) ✅ detect/layers; lighting needs Phase 8 |
+| 2 monitors | DDC/CI | DDC (built-in) ✅ |
+| SteelSeries Arctis Nova 7 | 1038:22a1 | `steelseries` module (iface 3, usage page `ffc0`) |
+| Razer Basilisk V3 Pro | 1532:00ab | `razer` module |
+| Logitech receiver | 046d:c232 | `logitech-hidpp` module (reuse OpenLogi) |
+
+---
+
+## Phases
+
+Each phase lists tasks and **Done when**. Phase 3 (design) can run alongside phases 1–2.
+
+### Phase 0 — Foundation
+
+- [x] Cargo workspace: `core`, `cli`, `modules/via`, `modules/ddc`
+- [x] Core API: `Module`, `Device`, settings schema, `HidHost` with permission filter
+- [x] CLI: `list`, `scan`, `get`, `set`
+- [x] `git init`, `LICENSE-MIT`, `LICENSE-APACHE`, `README.md`
+- [x] Put hidapi behind a `HidTransport` trait; `openperiph_core::testing` has scripted HID devices for module tests
+- [x] CI (GitHub Actions): `fmt`, `clippy -D warnings`, `test`, build on Windows/Linux/macOS (written; first run happens when pushed)
+- [x] Test `set` on real hardware. Monitor brightness works (changed and restored). The QwertyKey75 uses VIA protocol 11 (v2), and its lighting ignores the standard QMK lighting commands, so v2 lighting is disabled until Phase 8
+
+**Done when:** CI is green on 3 OSes and `openperiph set` works on the VIA keyboard and a monitor.
+
+### Phase 1 — Background service + tray + battery
+
+- [ ] `crates/daemon` → `openperiphd`: owns `HidHost`, the modules and the open devices
+- [ ] Threading: one worker thread per open device (blocking hidapi reads) + a channel to the main loop. No async runtime needed yet
+- [ ] Hotplug: Windows `WM_DEVICECHANGE` / `CM_Register_Notification` (Linux udev monitor, macOS IOKit later). Re-scan only on change, never on a timer
+- [ ] Battery: poll every 5 min; read pushed input reports where the device sends them
+- [ ] Tray (`tray-icon` + Win32 message loop): icon, tooltip with battery levels, menu (devices + %, Open, Quit)
+- [ ] Low-battery notification (default 15 %, once per discharge)
+- [ ] Single instance (named mutex / lock file)
+- [ ] Start with Windows: `HKCU\...\Run` entry, toggled from settings
+- [ ] Logging: `tracing` to a rolling file in `%LOCALAPPDATA%\OpenPeriph\logs`, warn level by default
+- [ ] Config dir: `%APPDATA%\OpenPeriph\` (`config.toml`, `profiles/`, `modules/`)
+- [ ] Generic HID battery: devices that expose the standard HID Battery Strength usage (page `0x06`/`0x20`, or Battery System page `0x85`)
+
+**Done when:** the service runs at login, shows battery in the tray, survives unplug/replug, and stays within the resource budgets.
+
+### Phase 2 — First vendor modules (built-in for now, moved to WASM in Phase 6)
+
+- [ ] `steelseries`: Arctis Nova 7 battery + charging, sidetone, mic volume, auto-off timer. Protocol facts from HeadsetControl (GPL: read the protocol, write our own code)
+- [ ] `razer`: Basilisk V3 Pro battery, DPI (stages), polling rate, charging state. Protocol facts from openrazer (same rule)
+- [ ] `logitech-hidpp`: battery, DPI, receiver pairing info. Reuse/adapt OpenLogi's HID++ code (MIT/Apache) with credit
+- [ ] Capture tool: `openperiph capture <vid:pid>` records HID exchanges to a fixture file, used for tests and for contributors adding devices
+- [ ] Each module has fixture-based tests
+
+**Done when:** all dev-machine devices show battery and core settings through the CLI and tray.
+
+### Phase 3 — Design (runs in parallel with 1–2)
+
+Tools: `/impeccable` and `/apple-design` (both installed).
+
+- [ ] Impeccable: design direction. Calm, utility-first, Apple-inspired, at home on Windows 11 (light/dark, Mica-like surfaces)
+- [ ] `DESIGN.md`: colour tokens (light/dark), type scale (Inter), spacing, radii, elevation, motion, icon set (open licence, e.g. Lucide/Phosphor)
+- [ ] HTML mockups of every screen:
+  - Tray popup: device list with battery rings, quick toggles
+  - Main window: device sidebar + device page rendered from the settings schema (slider, toggle, choice, info)
+  - Onboarding: scan → "We found…" → choose modules → permissions → done
+  - Modules page: installed / available, permissions, update, remove
+  - Unknown device page: VID/PID with copy button, "Help add support" link
+  - App settings: start with Windows, theme, notifications, updates (off), about
+  - Empty, loading, error and "device busy (vendor app running)" states
+- [ ] apple-design review of the mockups (HIG: layout, accessibility, dark mode, controls). Fix Critical/High findings
+- [ ] Accessibility: contrast AA, keyboard-only navigation, screen reader labels on every control
+- [ ] Map each `SettingKind` to a component so the UI stays generic
+
+**Done when:** `DESIGN.md` and the approved mockups exist for every screen above, and the apple-design review has no Critical/High findings left.
+
+### Phase 4 — Communication + UI app
+
+- [ ] Communication between processes: Windows named pipe / Unix socket (`interprocess` crate), JSON lines, versioned protocol
+  - Requests: `ListDevices`, `GetSettings`, `Get`, `Set`, `ListModules`, `InstallModule`, `RemoveModule`, `GetConfig`, `SetConfig`
+  - Events (subscribe): `DeviceAdded`, `DeviceRemoved`, `BatteryChanged`, `SettingChanged`, `ModuleChanged`
+- [ ] CLI switches from in-process discovery to talking to the service (falls back to in-process if the service isn't running)
+- [ ] Extend the settings schema for the UI: `section`, `order`, `unit` (DPI, Hz, %), `advanced` flag, `description`, optional `icon`
+- [ ] `crates/ui` → `openperiph-ui` in Slint, built from `DESIGN.md` tokens; tray "Open" launches it, closing the window exits it
+- [ ] Generic device page + tray popup + app settings screens
+- [ ] Resource budget check in CI (idle RAM/CPU of the service, binary sizes)
+
+**Done when:** every Phase 2 setting can be changed from the UI, and closing the UI returns memory use to the service-only budget.
+
+### Phase 5 — Profiles
+
+- [ ] Save the last-applied settings per device (`profiles/<device-id>.toml`)
+- [ ] Re-apply on reconnect and after sleep/resume (many devices forget settings)
+- [ ] Named profiles per device (e.g. "Work", "Game") with switching from tray
+- [ ] Later: per-app profiles (switch on foreground window change)
+- [ ] Import/export profiles
+
+**Done when:** unplug/replug and reboot keep all settings without user action.
+
+### Phase 6 — WASM module runtime
+
+- [ ] `wit/openperiph.wit`: the module interface
+  - Host provides: `hid.open(granted-handle)`, `write`, `read-timeout`, `get/send-feature-report`, `log`, `now`, `sleep`, small key-value storage
+  - Module provides: `manifest`, `discover(candidates) -> list<device>`, `battery`, `settings`, `get`, `set`
+- [ ] Host in `crates/wasm-host` with wasmtime: component model, memory cap per module, CPU limit (epoch interruption), modules loaded only while a matching device is present
+- [ ] Measure size/RAM; if over budget, try `wasmi` instead
+- [ ] `module.toml` format: id, name, version, authors, licence, min host version, `[[hid]]` filters, `ddc` flag
+- [ ] Module template repo + `cargo` build to `wasm32-wasip2`
+- [ ] Move `steelseries`, `razer` and `logitech-hidpp` to WASM; VIA, DDC and generic battery stay built-in
+
+**Done when:** vendor modules run as WASM with the same fixture tests passing, and a module can't open a device outside its manifest (tested).
+
+### Phase 7 — Module registry + onboarding install
+
+- [ ] Registry repo (`openperiph-app/modules`): one folder per module, CI builds `.wasm` reproducibly, publishes `index.json` (id, version, VID/PID list, sha256, signature)
+- [ ] Signing with minisign; the app ships the public key and refuses unsigned or mismatched modules
+- [ ] Two tiers: **Verified** (reviewed by maintainers) and **Community** (shown with a warning)
+- [ ] Onboarding flow from Phase 3 wired to the registry: scan → match VID/PID → install with permission prompt
+- [ ] Modules page: install, update (manual check), remove
+- [ ] Offline mode: everything works without the registry; install from a local `.wasm` file
+
+**Done when:** a fresh install on a new PC finds the user's devices and installs the right modules in one onboarding flow.
+
+### Phase 8 — VIA keymap editor + macros
+
+- [ ] Load keyboard definitions (VIA JSON, from `the-via/keyboards` or the keyboard itself if it supports it). Needed for lighting on VIA v2 boards like the QwertyKey75, which use custom menus
+- [ ] Keymap editor: layers, keycode picker, QMK special keys
+- [ ] VIA macros, lighting effects (channels 1/2/3/5)
+- [ ] Mouse button remap / macros where modules support it (generic schema: `Keymap`, `Macro` kinds)
+
+**Done when:** the QwertyKey75 keymap can be edited without the VIA web app.
+
+### Phase 9 — Quality + vendor app coexistence
+
+- [ ] Fixture tests for every module (from `openperiph capture`)
+- [ ] Fuzz the WASM host interface and the settings parsing
+- [ ] Detect running vendor services (Razer Synapse/Central, G HUB agent, SteelSeries GG, Samsung apps) and show "device may be controlled by X" with how to disable it
+- [ ] Handle a busy device (exclusive access) without crashing or retry loops
+- [ ] Sleep/resume and fast user switching tests
+
+**Done when:** every module has fixture tests in CI, a busy device shows the "device busy" state without crashing, and sleep/resume tests pass.
+
+### Phase 10 — Packaging + release
+
+- [ ] Windows: MSI (cargo-wix) + winget manifest + portable zip; code signing (SignPath free for open source)
+- [ ] Linux: `.deb`, `.rpm`, AUR; ship udev rules for hidraw access; Flatpak later (hidraw access is difficult there)
+- [ ] macOS: `.dmg`, notarisation (needs an Apple developer account), Input Monitoring permission prompt
+- [ ] Optional update check (off by default): compares GitHub release version, never downloads silently
+- [ ] Release process: changelog, semver, signed artifacts
+
+**Done when:** v1.0 installs on all three OSes from official packages.
+
+### Phase 11 — Community
+
+- [ ] `README.md` with screenshots, supported device list (generated from `index.json`)
+- [ ] `CONTRIBUTING.md`, code of conduct
+- [ ] "Write a module" guide: capture → decode → module → fixture tests → submit
+- [ ] Issue templates: "Support my device" (asks for `openperiph scan` output and a capture), bug report
+- [ ] Protocol notes folder (`docs/protocols/`) per vendor, written in our own words
+
+**Done when:** an outside contributor can add a device by following the guide alone.
+
+---
+
+## Order and milestones
+
+```
+Phase 0 ─► Phase 1 ─► Phase 2 ─► Phase 4 ─► Phase 5 ─► Phase 6 ─► Phase 7 ─► Phase 10 (v1.0)
+              Phase 3 (design) ──┘                          Phase 8, 9, 11 run alongside 6–10
+```
+
+| Milestone | Phases | What you get |
+|---|---|---|
+| **v0.1 "Battery"** | 0–2 | Tray with battery for all your devices, CLI for settings |
+| **v0.2 "Window"** | 3–5 | Full UI, profiles that stick |
+| **v0.3 "Modules"** | 6–7 | Install support for any brand from the app |
+| **v0.4 "Keys"** | 8 | VIA keymap editor |
+| **v1.0** | 9–11 | Signed installers on 3 OSes, contributor guide |
+
+## Risks
+
+| Risk | Mitigation |
+|---|---|
+| Vendor apps lock devices or overwrite settings | Detect and explain (Phase 9); profiles re-apply on reconnect |
+| Protocol changes in new firmware | Fixtures per firmware version; modules check versions and degrade to battery-only |
+| Malicious community module | WASM sandbox, HID filter, signatures, Verified/Community tiers |
+| wasmtime too heavy for the RAM budget | Load modules only while their device is present; fall back to `wasmi` |
+| GPL code copied by accident | Review rule: GPL projects are cited as protocol references only, never copied |
+| DDC/CI is slow or flaky on some monitors | Cache values, rate-limit writes, run DDC on its own thread |
+| macOS signing/notarisation cost | Ship macOS last; community builds until then |
+| Trademarks (Razer, Logitech… names, Apple look) | Use brand names only to describe compatibility, no logos; Apple-inspired, no Apple assets |
+
+## Open questions
+
+1. GitHub organisation/repo name (`openperiph-app`?).
+2. Logo and icon (do it in Phase 3 with Impeccable).
+3. Who reviews Verified modules once there are other contributors?
+4. Per-app profiles: Phase 5 or after v1.0?

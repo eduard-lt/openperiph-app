@@ -1,0 +1,279 @@
+//! OpenPeriph core: the vendor-neutral device model and the module API.
+//!
+//! The core knows nothing about specific brands. Modules (built-in Rust today,
+//! sandboxed WASM later) discover devices and describe their settings with a
+//! generic schema the UI can render without vendor-specific code.
+
+use anyhow::{bail, Result};
+use serde::{Deserialize, Serialize};
+
+mod hid;
+pub mod testing;
+
+pub use hid::{HidBackend, HidCandidate, HidHost, HidTransport};
+
+// ---------------------------------------------------------------------------
+// Device model
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum DeviceKind {
+    Mouse,
+    Keyboard,
+    Headset,
+    Monitor,
+    Receiver,
+    Other,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct DeviceInfo {
+    /// Stable id, unique across modules, e.g. `via:3434:0141:<serial>`.
+    pub id: String,
+    pub name: String,
+    pub manufacturer: Option<String>,
+    pub kind: DeviceKind,
+    /// Id of the module that owns this device.
+    pub module: &'static str,
+}
+
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct Battery {
+    pub percent: u8,
+    pub charging: bool,
+}
+
+// ---------------------------------------------------------------------------
+// Generic settings schema: the UI renders these, it never sees vendor code.
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize)]
+pub enum SettingKind {
+    Range {
+        min: i64,
+        max: i64,
+        step: i64,
+    },
+    Toggle,
+    Choice(Vec<String>),
+    /// Read-only information (firmware version, layer count...).
+    Info,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SettingDescriptor {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub kind: SettingKind,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum Value {
+    Int(i64),
+    Bool(bool),
+    Text(String),
+}
+
+impl std::fmt::Display for Value {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Value::Int(v) => write!(f, "{v}"),
+            Value::Bool(v) => write!(f, "{v}"),
+            Value::Text(v) => write!(f, "{v}"),
+        }
+    }
+}
+
+impl Value {
+    /// Parse a CLI/IPC string into a value matching the setting kind.
+    pub fn parse_for(kind: &SettingKind, raw: &str) -> Result<Value> {
+        Ok(match kind {
+            SettingKind::Range { min, max, .. } => {
+                let v: i64 = raw.parse()?;
+                if v < *min || v > *max {
+                    bail!("value {v} out of range {min}..={max}");
+                }
+                Value::Int(v)
+            }
+            SettingKind::Toggle => Value::Bool(matches!(raw, "1" | "on" | "true")),
+            SettingKind::Choice(opts) => match opts.iter().find(|o| o.eq_ignore_ascii_case(raw)) {
+                // Return the option's own spelling, not the user's.
+                Some(o) => Value::Text(o.clone()),
+                None => bail!("expected one of: {}", opts.join(", ")),
+            },
+            SettingKind::Info => bail!("setting is read-only"),
+        })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Module API
+// ---------------------------------------------------------------------------
+
+/// Which HID interfaces a module is allowed to open. `None` = any.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct HidFilter {
+    pub vendor_id: Option<u16>,
+    pub product_id: Option<u16>,
+    pub usage_page: Option<u16>,
+    pub usage: Option<u16>,
+}
+
+impl HidFilter {
+    pub fn matches(&self, c: &HidCandidate) -> bool {
+        self.vendor_id.is_none_or(|v| v == c.vendor_id)
+            && self.product_id.is_none_or(|v| v == c.product_id)
+            && self.usage_page.is_none_or(|v| v == c.usage_page)
+            && self.usage.is_none_or(|v| v == c.usage)
+    }
+}
+
+/// What a module declares about itself. Mirrors `module.toml` for WASM modules.
+#[derive(Debug, Clone)]
+pub struct Manifest {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub description: &'static str,
+    /// HID permission: the host refuses to open anything outside these filters.
+    pub hid: Vec<HidFilter>,
+    /// Permission to talk to monitors over DDC/CI.
+    pub ddc: bool,
+}
+
+pub trait Module {
+    fn manifest(&self) -> &Manifest;
+    /// Find and open the devices this module supports.
+    fn discover(&self, host: &HidHost) -> Result<Vec<Box<dyn Device>>>;
+}
+
+pub trait Device {
+    fn info(&self) -> &DeviceInfo;
+    fn battery(&mut self) -> Result<Option<Battery>> {
+        Ok(None)
+    }
+    fn settings(&self) -> Vec<SettingDescriptor>;
+    fn get(&mut self, id: &str) -> Result<Value>;
+    fn set(&mut self, id: &str, value: Value) -> Result<()>;
+}
+
+// ---------------------------------------------------------------------------
+// Onboarding helper: suggest a module for a vendor id.
+// Later this comes from the registry's index.json.
+// ---------------------------------------------------------------------------
+
+pub fn suggest_module_for_vendor(vendor_id: u16) -> Option<(&'static str, &'static str)> {
+    Some(match vendor_id {
+        0x046D => ("logitech-hidpp", "Logitech"),
+        0x1532 => ("razer", "Razer"),
+        0x1038 => ("steelseries", "SteelSeries"),
+        0x1B1C => ("corsair", "Corsair"),
+        0x0951 | 0x03F0 => ("hyperx", "HyperX"),
+        0x1E7D => ("roccat", "ROCCAT/Turtle Beach"),
+        0x258A | 0x3434 => ("via", "QMK/VIA keyboard"),
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::{candidate, ScriptedBackend, ScriptedHid};
+
+    fn manifest(hid: Vec<HidFilter>) -> Manifest {
+        Manifest {
+            id: "test",
+            name: "Test",
+            description: "",
+            hid,
+            ddc: false,
+        }
+    }
+
+    #[test]
+    fn filter_matches_only_given_fields() {
+        let c = candidate("p", 0x1038, 0x22a1, 0xffc0, 0x01);
+        assert!(HidFilter::default().matches(&c));
+        assert!(HidFilter {
+            vendor_id: Some(0x1038),
+            ..Default::default()
+        }
+        .matches(&c));
+        assert!(!HidFilter {
+            vendor_id: Some(0x1532),
+            ..Default::default()
+        }
+        .matches(&c));
+        assert!(!HidFilter {
+            vendor_id: Some(0x1038),
+            usage_page: Some(0xff00),
+            ..Default::default()
+        }
+        .matches(&c));
+    }
+
+    #[test]
+    fn host_refuses_devices_outside_manifest() {
+        let allowed = candidate("ok", 0x1038, 0x22a1, 0xffc0, 0x01);
+        let other = candidate("no", 0x1532, 0x00ab, 0x0001, 0x02);
+        let host = ScriptedBackend::new()
+            .with_device("ok", ScriptedHid::default())
+            .with_device("no", ScriptedHid::default())
+            .into_host(vec![allowed.clone(), other.clone()]);
+        let m = manifest(vec![HidFilter {
+            vendor_id: Some(0x1038),
+            ..Default::default()
+        }]);
+
+        let visible: Vec<_> = host.candidates_for(&m).map(|c| c.vendor_id).collect();
+        assert_eq!(visible, [0x1038]);
+        assert!(host.open_for(&m, &allowed).is_ok());
+        let err = host.open_for(&m, &other).err().unwrap().to_string();
+        assert!(err.contains("no permission"), "{err}");
+    }
+
+    #[test]
+    fn module_without_hid_filters_sees_nothing() {
+        let c = candidate("p", 0x046d, 0xc232, 0x0001, 0x06);
+        let host = ScriptedBackend::new().into_host(vec![c.clone()]);
+        let m = manifest(vec![]);
+        assert_eq!(host.candidates_for(&m).count(), 0);
+        assert!(host.open_for(&m, &c).is_err());
+    }
+
+    #[test]
+    fn parse_values_by_kind() {
+        let range = SettingKind::Range {
+            min: 0,
+            max: 100,
+            step: 1,
+        };
+        assert_eq!(Value::parse_for(&range, "40").unwrap(), Value::Int(40));
+        assert!(Value::parse_for(&range, "101").is_err());
+        assert!(Value::parse_for(&range, "abc").is_err());
+
+        assert_eq!(
+            Value::parse_for(&SettingKind::Toggle, "on").unwrap(),
+            Value::Bool(true)
+        );
+        assert_eq!(
+            Value::parse_for(&SettingKind::Toggle, "off").unwrap(),
+            Value::Bool(false)
+        );
+
+        let choice = SettingKind::Choice(vec!["HDMI 1".into(), "DisplayPort".into()]);
+        assert_eq!(
+            Value::parse_for(&choice, "displayport").unwrap(),
+            Value::Text("DisplayPort".into())
+        );
+        assert!(Value::parse_for(&choice, "VGA").is_err());
+
+        assert!(Value::parse_for(&SettingKind::Info, "1").is_err());
+    }
+
+    #[test]
+    fn vendor_suggestions() {
+        assert_eq!(suggest_module_for_vendor(0x1532).unwrap().0, "razer");
+        assert_eq!(suggest_module_for_vendor(0x1038).unwrap().0, "steelseries");
+        assert!(suggest_module_for_vendor(0xFFFF).is_none());
+    }
+}

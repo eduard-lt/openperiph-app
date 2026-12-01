@@ -1,0 +1,10 @@
+[package]
+name = "openperiph-module-ddc"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+ddc-hi = "0.4"
+openperiph-core.workspace = true

@@ -1,0 +1,47 @@
+# OpenPeriph
+
+One small, open app for your mice, keyboards, headsets and monitors, from any brand.
+
+Vendor apps (G HUB, Synapse, GG, monitor utilities) use hundreds of MB to show a battery level and change a DPI value. OpenPeriph is a tiny background service written in Rust, with a UI that only runs while its window is open. You install support only for the hardware you own.
+
+> **Status: early development (Phase 0).** Command-line only for now. See [PLAN.md](PLAN.md).
+
+## What works today
+
+| Device type | How | Status |
+|---|---|---|
+| QMK keyboards with VIA (any brand) | Raw HID, VIA protocol | Detect, protocol version, layers; lighting brightness on VIA v3 firmware |
+| External monitors (any brand) | DDC/CI | Brightness, contrast |
+| Logitech, Razer, SteelSeries, Corsair, HyperX… | Vendor modules | Detected and suggested by `scan`; modules planned (Phase 2) |
+
+## Try it
+
+Requires a Rust toolchain (stable). On Linux, install `libudev-dev` first.
+
+```sh
+cargo run -p openperiph-cli --            # list supported devices and settings
+cargo run -p openperiph-cli -- scan       # every HID device + which module would support it
+cargo run -p openperiph-cli -- get 0 layers
+cargo run -p openperiph-cli -- set 1 brightness 40
+cargo test --workspace                    # runs without any hardware attached
+```
+
+`<dev>` is the index shown by `list` or the full device id.
+
+## How it's built
+
+- `crates/core`: device model, module API, generic settings schema, HID access with per-module permissions
+- `crates/cli`: the `openperiph` command
+- `modules/via`, `modules/ddc`: built-in modules
+
+Device support comes from **modules**. The UI never contains brand-specific code: modules describe their settings (slider, toggle, choice) and the UI draws them. Community modules will run as sandboxed WebAssembly and can only open the devices listed in their manifest. Details in [ARCHITECTURE.md](ARCHITECTURE.md).
+
+## Contributing
+
+The project is very early. The most useful thing right now: run `openperiph scan` and open an issue with the output for devices you'd like supported.
+
+## Licence
+
+Dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.
+
+Brand names are used only to describe compatibility. OpenPeriph is not affiliated with any hardware vendor.

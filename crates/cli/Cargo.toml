@@ -1,0 +1,20 @@
+[package]
+name = "openperiph-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "openperiph"
+path = "src/main.rs"
+
+[features]
+default = ["via", "ddc"]
+via = ["dep:openperiph-module-via"]
+ddc = ["dep:openperiph-module-ddc"]
+
+[dependencies]
+anyhow.workspace = true
+openperiph-core.workspace = true
+openperiph-module-via = { path = "../../modules/via", optional = true }
+openperiph-module-ddc = { path = "../../modules/ddc", optional = true }
