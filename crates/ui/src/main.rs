@@ -131,7 +131,7 @@ fn window() -> Option<MainWindow> {
     UI.with(|u| u.borrow().as_ref().and_then(|w| w.upgrade()))
 }
 
-fn ss(s: impl AsRef<str>) -> SharedString {
+pub fn ss(s: impl AsRef<str>) -> SharedString {
     SharedString::from(s.as_ref())
 }
 
@@ -503,7 +503,7 @@ fn apply_appearance() {
     let Some(ui) = window() else { return };
     let a = system::appearance();
     STATE.with(|s| s.borrow_mut().appearance = a.clone());
-    let (config, overrides_theme, overrides_scale) = STATE.with(|s| {
+    let (config, theme, scale) = STATE.with(|s| {
         let s = s.borrow();
         (
             s.config.clone(),
@@ -511,7 +511,25 @@ fn apply_appearance() {
             s.overrides.text_scale,
         )
     });
-    let dark = match overrides_theme.as_deref() {
+    let dark = set_theme(&ui.global::<Theme>(), &a, &config, theme.as_deref(), scale);
+    let (caption, text) = match &a.high_contrast {
+        Some(hc) => (hc.canvas, hc.canvas_text),
+        None if dark => ([0x1B, 0x1D, 0x23], [0xF2, 0xF3, 0xF7]),
+        None => ([0xEE, 0xF0, 0xF5], [0x1A, 0x1C, 0x22]),
+    };
+    system::style_window(ui.window(), dark, caption, text);
+}
+
+/// Fill the Theme global from Windows' settings and the app's. Returns
+/// whether the dark palette is in use.
+pub fn set_theme(
+    t: &Theme,
+    a: &Appearance,
+    config: &Config,
+    theme_override: Option<&str>,
+    scale_override: Option<f32>,
+) -> bool {
+    let dark = match theme_override {
         Some("dark") => true,
         Some("light") => false,
         _ => match config.theme {
@@ -520,14 +538,13 @@ fn apply_appearance() {
             ThemeChoice::Dark => true,
         },
     };
-    let t = ui.global::<Theme>();
     t.set_dark(dark);
     // Cascadia Mono ships only as a variable font, which the software
     // renderer doesn't pick up by family name; Consolas is always there.
     t.set_mono(ss(
         std::env::var("OPENPERIPH_MONO").unwrap_or_else(|_| "Consolas".into())
     ));
-    t.set_text_scale(overrides_scale.unwrap_or(a.text_scale));
+    t.set_text_scale(scale_override.unwrap_or(a.text_scale));
     t.set_reduced_motion(a.reduced_motion);
     t.set_use_system_accent(config.accent == AccentChoice::Windows);
     t.set_system_accent(system::color(a.accent));
@@ -540,12 +557,7 @@ fn apply_appearance() {
         t.set_hc_button_text(system::color(hc.button_text));
         t.set_hc_gray_text(system::color(hc.gray_text));
     }
-    let (caption, text) = match &a.high_contrast {
-        Some(hc) => (hc.canvas, hc.canvas_text),
-        None if dark => ([0x1B, 0x1D, 0x23], [0xF2, 0xF3, 0xF7]),
-        None => ([0xEE, 0xF0, 0xF5], [0x1A, 0x1C, 0x22]),
-    };
-    system::style_window(ui.window(), dark, caption, text);
+    dark
 }
 
 // ---------------------------------------------------------------------------

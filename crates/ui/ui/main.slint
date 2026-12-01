@@ -450,6 +450,8 @@ export component TrayPopup inherits Window {
     no-frame: true;
     always-on-top: true;
     width: 360px;
+    // Opens as tall as its content (the data is in before it shows).
+    preferred-height: self.wanted-height;
     background: Theme.flyout;
     default-font-family: Theme.font;
     default-font-size: Theme.fs-body;
@@ -460,7 +462,12 @@ export component TrayPopup inherits Window {
     in property <bool> low;
     in property <int> crit-at: 15;
     in property <string> service: "connecting";
-    init => { Theme.row-width = 360px - 16px - 2px; }
+    init => {
+        Theme.row-width = 360px - 16px - 2px;
+        keys.focus();
+    }
+    // The height the content wants; the Rust side sizes the window to it.
+    out property <length> wanted-height: body.preferred-height;
     callback open(string /* device id, "" = window */);
     callback open-settings();
     callback dismiss();
@@ -494,7 +501,7 @@ export component TrayPopup inherits Window {
         Rectangle {
             border-width: 1px;
             border-color: Theme.stroke-layer;
-            VerticalLayout {
+            body := VerticalLayout {
                 // Header
                 HorizontalLayout {
                     padding-left: 16px;

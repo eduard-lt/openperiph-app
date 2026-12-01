@@ -221,6 +221,10 @@ pub struct DeviceSummary {
     /// USB vendor and product id, for "About this device".
     #[serde(default)]
     pub usb_id: Option<(u16, u16)>,
+    /// The device's quick settings (descriptors only, no values), so the
+    /// tray popup can lay itself out before any device is read.
+    #[serde(default)]
+    pub quick: Vec<Setting>,
 }
 
 /// A HID product with no module.

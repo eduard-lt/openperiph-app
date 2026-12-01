@@ -50,6 +50,7 @@ fn dev(
         battery: battery.map(|(percent, charging)| Battery { percent, charging }),
         offline: false,
         usb_id: usb,
+        quick: vec![],
     }
 }
 
@@ -230,6 +231,17 @@ impl Demo {
                 ],
             ),
         ];
+        let devices = devices
+            .into_iter()
+            .map(|(mut d, settings): (DeviceSummary, Vec<SettingState>)| {
+                d.quick = settings
+                    .iter()
+                    .filter(|s| s.setting.quick)
+                    .map(|s| s.setting.clone())
+                    .collect();
+                (d, settings)
+            })
+            .collect();
         Self {
             devices,
             unknown: vec![UnknownDevice {

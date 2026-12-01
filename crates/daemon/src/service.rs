@@ -111,6 +111,8 @@ struct Entry {
     battery: Option<Battery>,
     /// Had a battery, then stopped answering.
     offline: bool,
+    /// Descriptors of the device's quick settings (asked once, at open).
+    quick: Vec<openperiph_ipc::Setting>,
 }
 
 impl Entry {
@@ -124,6 +126,7 @@ impl Entry {
             battery: self.battery,
             offline: self.offline,
             usb_id: self.info.usb_id,
+            quick: self.quick.clone(),
         }
     }
 }
@@ -212,6 +215,13 @@ impl Service {
             };
             for device in devices {
                 let info = device.info().clone();
+                // Descriptors need no I/O; values do, and the worker reads those.
+                let quick = device
+                    .settings()
+                    .iter()
+                    .filter(|s| s.quick)
+                    .map(openperiph_ipc::Setting::from)
+                    .collect();
                 self.next_worker += 1;
                 match Worker::spawn(
                     self.next_worker,
@@ -226,6 +236,7 @@ impl Service {
                         worker,
                         battery: None,
                         offline: false,
+                        quick,
                     }),
                     Err(e) => warn!(device = %info.id, "could not start worker: {e}"),
                 }
@@ -496,7 +507,6 @@ impl Service {
         v
     }
 
-    #[cfg_attr(not(windows), allow(dead_code))] // tray only
     pub fn low_battery_percent(&self) -> u8 {
         self.settings.low_battery_percent
     }

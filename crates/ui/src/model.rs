@@ -594,6 +594,7 @@ mod tests {
             }),
             offline: false,
             usb_id: Some((0x1532, 0x00ab)),
+            quick: vec![],
         }
     }
 

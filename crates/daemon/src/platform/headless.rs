@@ -62,7 +62,8 @@ pub fn run(paths: &Paths, mut config: Config) -> Result<()> {
         if changed {
             info!(
                 "{}",
-                summary::tooltip(&service.devices()).replace('\n', "; ")
+                summary::tooltip(&service.devices(), service.low_battery_percent())
+                    .replace('\n', "; ")
             );
         }
     }

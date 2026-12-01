@@ -15,12 +15,12 @@ use std::time::Instant;
 use anyhow::{bail, Result};
 use tracing::{info, warn};
 use tray_icon::menu::MenuEvent;
-use tray_icon::TrayIconEvent;
+use tray_icon::{MouseButton, MouseButtonState, TrayIconEvent};
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
 use windows_sys::Win32::System::Threading::{CreateEventW, SetEvent, INFINITE};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    DispatchMessageW, MsgWaitForMultipleObjectsEx, PeekMessageW, TranslateMessage, MSG,
-    MWMO_INPUTAVAILABLE, PM_REMOVE, QS_ALLINPUT, WM_QUIT,
+    AllowSetForegroundWindow, DispatchMessageW, MsgWaitForMultipleObjectsEx, PeekMessageW,
+    TranslateMessage, MSG, MWMO_INPUTAVAILABLE, PM_REMOVE, QS_ALLINPUT, WM_QUIT,
 };
 
 use crate::config::{Config, Paths};
@@ -100,14 +100,29 @@ pub fn run(paths: &Paths, mut config: Config) -> Result<()> {
             waker.wake();
         })));
     }
-    // Without a handler, tray-icon queues every click/hover event forever.
-    TrayIconEvent::set_event_handler(Some(|_| {}));
+    // Left click opens the tray popup. Without a handler, tray-icon would
+    // queue every click and hover event forever.
+    {
+        let (tx, waker) = (tx.clone(), waker.clone());
+        TrayIconEvent::set_event_handler(Some(move |e: TrayIconEvent| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = e
+            {
+                let _ = tx.send(Event::Menu(tray::ID_CLICK.into()));
+                waker.wake();
+            }
+        }));
+    }
 
     if let Err(e) = autostart::apply(config.start_at_login) {
         warn!("start at login: {e:#}");
     }
 
-    let mut tray = Tray::new()?;
+    let mut tray = Tray::new(ui_exe().is_some())?;
+    let mut popup = Popup::default();
     let mut service =
         crate::build_service(&config, Box::new(ToastNotifier), tx.clone(), waker.clone())?;
     if let Err(e) = crate::ipc::start(tx.clone(), waker.clone()) {
@@ -121,7 +136,16 @@ pub fn run(paths: &Paths, mut config: Config) -> Result<()> {
     redraw(&mut tray, &service, &config);
     info!("running");
 
-    let result = message_loop(&wake, &rx, &mut tray, &mut service, &mut config, paths);
+    let result = message_loop(
+        &wake,
+        &rx,
+        &mut tray,
+        &mut service,
+        &mut config,
+        paths,
+        &mut popup,
+    );
+    popup.close();
     // Nothing may signal the wake event after it closes.
     MenuEvent::set_event_handler(None);
     drop(hotplug);
@@ -136,6 +160,7 @@ fn message_loop(
     service: &mut Service,
     config: &mut Config,
     paths: &Paths,
+    popup: &mut Popup,
 ) -> Result<()> {
     loop {
         let timeout = match service.deadline() {
@@ -166,6 +191,7 @@ fn message_loop(
                 Event::Menu(id) => match id.as_str() {
                     tray::ID_QUIT => return Ok(()),
                     tray::ID_OPEN => open_ui(),
+                    tray::ID_CLICK => popup.toggle(),
                     tray::ID_START_AT_LOGIN => {
                         toggle_start_at_login(service, config, paths);
                         changed = true;
@@ -216,7 +242,45 @@ pub fn set_start_at_login(enabled: bool) -> Result<()> {
     autostart::apply(enabled)
 }
 
+/// The tray popup is `openperiph-ui --popup`, a process of its own, so no
+/// UI code lives in the service. A click while it's open closes it: the
+/// popup waits a moment before closing itself on focus loss, so this click
+/// still finds it running.
+#[derive(Default)]
+struct Popup(Option<std::process::Child>);
+
+impl Popup {
+    fn toggle(&mut self) {
+        if let Some(c) = &mut self.0 {
+            if matches!(c.try_wait(), Ok(None)) {
+                self.close();
+                return;
+            }
+        }
+        let Some(exe) = ui_exe() else { return };
+        allow_foreground();
+        match std::process::Command::new(&exe).arg("--popup").spawn() {
+            Ok(c) => self.0 = Some(c),
+            Err(e) => warn!("could not start {}: {e}", exe.display()),
+        }
+    }
+
+    fn close(&mut self) {
+        if let Some(mut c) = self.0.take() {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+    }
+}
+
+/// The user just clicked our icon; let the UI we start take the foreground.
+fn allow_foreground() {
+    // SAFETY: no pointers.
+    unsafe { AllowSetForegroundWindow(u32::MAX) };
+}
+
 fn open_ui() {
+    allow_foreground();
     match ui_exe() {
         Some(exe) => {
             if let Err(e) = std::process::Command::new(&exe).spawn() {

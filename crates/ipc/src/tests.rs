@@ -88,6 +88,7 @@ fn every_message_round_trips() {
         }),
         offline: false,
         usb_id: Some((0x1038, 0x22a1)),
+        quick: vec![Setting::new("sidetone", "Sidetone", SettingKind::Toggle)],
     };
     let requests = [
         Request::ListDevices,

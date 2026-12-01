@@ -80,15 +80,28 @@ mod other {
     pub fn open(_: &str) {}
     pub fn style_window(_: &slint::Window, _: bool, _: [u8; 3], _: [u8; 3]) {}
     pub fn style_popup(_: &slint::Window, _: [u8; 3]) {}
+    /// The primary monitor's scale (1.0 at 96 DPI), where the work area is.
+    pub fn dpi_scale() -> f32 {
+        // SAFETY: plain query.
+        let dpi = unsafe { windows_sys::Win32::UI::HiDpi::GetDpiForSystem() };
+        if dpi == 0 {
+            1.0
+        } else {
+            dpi as f32 / 96.0
+        }
+    }
+
     pub fn work_area() -> Option<(i32, i32, i32, i32)> {
         None
+    }
+    pub fn dpi_scale() -> f32 {
+        1.0
     }
     pub fn bring_to_front(_: &slint::Window) {}
     pub fn allow_foreground() {}
 }
 
 #[cfg(windows)]
-#[allow(dead_code)] // popup helpers: used by the tray popup
 mod win {
     use super::{Appearance, HighContrast};
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -242,6 +255,17 @@ mod win {
     }
 
     /// The desktop minus the taskbar, in physical pixels: (left, top, right, bottom).
+    /// The primary monitor's scale (1.0 at 96 DPI), where the work area is.
+    pub fn dpi_scale() -> f32 {
+        // SAFETY: plain query.
+        let dpi = unsafe { windows_sys::Win32::UI::HiDpi::GetDpiForSystem() };
+        if dpi == 0 {
+            1.0
+        } else {
+            dpi as f32 / 96.0
+        }
+    }
+
     pub fn work_area() -> Option<(i32, i32, i32, i32)> {
         let mut r: RECT = unsafe { std::mem::zeroed() };
         // SAFETY: writes one RECT.
