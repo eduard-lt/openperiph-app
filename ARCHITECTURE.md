@@ -34,6 +34,20 @@ The key resource win: **the UI is a separate process that only exists while the 
 
 **UI toolkit: Slint.** Native Rust, not Tauri/Electron (WebView2 alone costs ~100 MB). Slint has the lowest memory use of the options and good custom styling/animation for the Apple-inspired design. Its `.slint` files are easy for contributors (GPLv3 or royalty-free licence). Design is done with Impeccable + apple-design-skill as HTML mockups, then rebuilt in Slint from `DESIGN.md` tokens. Font: Inter (no SF Pro, which is licensed for Apple platforms only). See [PLAN.md](PLAN.md) Phase 3.
 
+## Inside the service
+
+```
+main thread: Win32 message loop, asleep until something happens
+  ├─ tray icon + menu
+  └─ Service: device list, battery, low-battery alerts, rescans
+        ▲ events (mpsc channel + wake event)
+        ├─ one worker thread per open device: battery poll every 5 min,
+        │  or blocked waiting for pushed reports
+        └─ CM_Register_Notification callback: HID / monitor arrival + removal
+```
+
+After a hotplug notification the service waits 800 ms for the device's other interfaces to appear, then stops the workers of that class (HID or monitors), re-enumerates, and starts new ones. Nothing runs on a timer while idle.
+
 ## The core idea: modules describe settings, the UI renders them
 
 The UI has **zero vendor code**. A module returns a list of typed settings:
@@ -105,8 +119,11 @@ See [PLAN.md](PLAN.md) for phases, tasks and milestones.
 ## Repo layout
 
 ```
-crates/core      device model, Module/Device traits, settings schema, HID host + permission filter
-crates/cli       `openperiph` binary (Phase 0 runs discovery in-process; later talks to the daemon)
-modules/via      built-in: QMK/VIA keyboards over raw HID
-modules/ddc      built-in: monitors over DDC/CI
+crates/core         device model, Module/Device traits, settings schema, HID host + permission filter
+crates/builtin      the built-in module list (cargo features), shared by CLI and service
+crates/daemon       `openperiphd`: tray, hotplug, one worker thread per device, low-battery alerts
+crates/cli          `openperiph` binary (runs discovery in-process; talks to the service from Phase 4)
+modules/via         built-in: QMK/VIA keyboards over raw HID
+modules/ddc         built-in: monitors over DDC/CI
+modules/hid-battery built-in: battery from the standard HID battery usages, any brand
 ```

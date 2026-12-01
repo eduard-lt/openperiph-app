@@ -1,6 +1,14 @@
 [workspace]
 resolver = "2"
-members = ["crates/core", "crates/cli", "modules/via", "modules/ddc"]
+members = [
+    "crates/core",
+    "crates/builtin",
+    "crates/cli",
+    "crates/daemon",
+    "modules/via",
+    "modules/ddc",
+    "modules/hid-battery",
+]
 
 [workspace.package]
 version = "0.1.0"
@@ -12,6 +20,7 @@ anyhow = "1"
 serde = { version = "1", features = ["derive"] }
 hidapi = "2"
 openperiph-core = { path = "crates/core" }
+openperiph-builtin = { path = "crates/builtin" }
 
 [profile.release]
 opt-level = "s"

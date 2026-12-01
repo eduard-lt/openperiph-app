@@ -6,5 +6,7 @@ license.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-ddc-hi = "0.4"
+# No NVAPI backend: it shares `Rc` handles between displays, so they could not
+# move to the service's per-device threads. WinAPI covers the same monitors.
+ddc-hi = { version = "0.4", default-features = false, features = ["ddc-i2c", "ddc-winapi", "ddc-macos"] }
 openperiph-core.workspace = true

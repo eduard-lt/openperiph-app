@@ -69,7 +69,7 @@ impl Module for DdcModule {
                     kind: DeviceKind::Monitor,
                     module: "ddc",
                 },
-                display,
+                display: SendDisplay(display),
                 brightness_max: b.maximum(),
                 contrast_max,
             }));
@@ -78,9 +78,18 @@ impl Module for DdcModule {
     }
 }
 
+/// `Display` holds raw OS handles (a physical monitor `HANDLE` on Windows,
+/// an IOKit service on macOS, a file on Linux), so it is not `Send` by type.
+struct SendDisplay(Display);
+
+// SAFETY: with the NVAPI backend disabled, each `Display` owns its handle
+// exclusively (no shared `Rc`), and these OS handles may be used from any
+// thread. A `Monitor` is only used by one worker thread at a time.
+unsafe impl Send for SendDisplay {}
+
 struct Monitor {
     info: DeviceInfo,
-    display: Display,
+    display: SendDisplay,
     brightness_max: u16,
     contrast_max: Option<u16>,
 }
@@ -125,7 +134,7 @@ impl Device for Monitor {
     }
 
     fn get(&mut self, id: &str) -> Result<Value> {
-        let v = self.display.handle.get_vcp_feature(Self::vcp(id)?)?;
+        let v = self.display.0.handle.get_vcp_feature(Self::vcp(id)?)?;
         Ok(Value::Int(v.value() as i64))
     }
 
@@ -134,6 +143,7 @@ impl Device for Monitor {
             bail!("expected a number")
         };
         self.display
+            .0
             .handle
             .set_vcp_feature(Self::vcp(id)?, v as u16)?;
         Ok(())

@@ -3,7 +3,7 @@
 One small, open app for mice, keyboards, headsets and monitors of any brand.
 Background service + on-demand UI + installable modules. See [ARCHITECTURE.md](ARCHITECTURE.md) for the design.
 
-Status: **Phase 0 done on branch `phase-0/foundation`** (CI not yet run on GitHub). Next: Phase 1.
+Status: **Phase 0 done** (CI not yet run on GitHub). **Phase 1 done on Windows** (Linux/macOS run headless until their phase). Next: Phase 2.
 
 ---
 
@@ -64,17 +64,20 @@ Each phase lists tasks and **Done when**. Phase 3 (design) can run alongside pha
 
 ### Phase 1 — Background service + tray + battery
 
-- [ ] `crates/daemon` → `openperiphd`: owns `HidHost`, the modules and the open devices
-- [ ] Threading: one worker thread per open device (blocking hidapi reads) + a channel to the main loop. No async runtime needed yet
-- [ ] Hotplug: Windows `WM_DEVICECHANGE` / `CM_Register_Notification` (Linux udev monitor, macOS IOKit later). Re-scan only on change, never on a timer
-- [ ] Battery: poll every 5 min; read pushed input reports where the device sends them
-- [ ] Tray (`tray-icon` + Win32 message loop): icon, tooltip with battery levels, menu (devices + %, Open, Quit)
-- [ ] Low-battery notification (default 15 %, once per discharge)
-- [ ] Single instance (named mutex / lock file)
-- [ ] Start with Windows: `HKCU\...\Run` entry, toggled from settings
-- [ ] Logging: `tracing` to a rolling file in `%LOCALAPPDATA%\OpenPeriph\logs`, warn level by default
-- [ ] Config dir: `%APPDATA%\OpenPeriph\` (`config.toml`, `profiles/`, `modules/`)
-- [ ] Generic HID battery: devices that expose the standard HID Battery Strength usage (page `0x06`/`0x20`, or Battery System page `0x85`)
+- [x] `crates/daemon` → `openperiphd`: owns `HidHost`, the modules and the open devices. Built-in module list shared with the CLI through `crates/builtin`
+- [x] Threading: one worker thread per open device (blocking hidapi reads) + a channel to the main loop. No async runtime. `Device` and `HidTransport` are now `Send`; DDC drops ddc-hi's NVAPI backend (it shares `Rc`s between displays)
+- [x] Hotplug: Windows `CM_Register_Notification` for the HID and monitor interface classes, 800 ms settle, then only that class is rescanned. Linux udev / macOS IOKit later (those run headless for now: one scan, battery in the log)
+- [x] Battery: poll every 5 min; `Device::has_events` / `wait_event` for devices that push input reports
+- [x] Tray (`tray-icon` + a Win32 message loop that sleeps in `MsgWaitForMultipleObjectsEx`): icon (amber when a battery is low), tooltip with battery levels, menu (devices + %, Open, Start at login, Quit). "Open" is enabled once `openperiph-ui.exe` exists (Phase 4)
+- [x] Low-battery notification (default 15 %, once per discharge, re-armed by charging or +5 %, survives replug). Toasts use notify-rust, which shows them under PowerShell's app id until the installer registers ours (Phase 10)
+- [x] Single instance (exclusive lock on `%LOCALAPPDATA%\OpenPeriph\openperiphd.lock`)
+- [x] Start with Windows: `HKCU\...\Run` entry, toggled from the tray, stored as `start_at_login` (off by default)
+- [x] Logging: `tracing` to a daily rolling file (7 kept) in `%LOCALAPPDATA%\OpenPeriph\logs`, warn level by default (`log_level` in config, or `OPENPERIPH_LOG`). Panics are logged before the release build aborts
+- [x] Config dir: `%APPDATA%\OpenPeriph\` (`config.toml`, `profiles/`, `modules/`). `OPENPERIPH_HOME` overrides both dirs
+- [x] Generic HID battery (`modules/hid-battery`): parses the report descriptor for Battery Strength (`0x06`/`0x20`) or Battery System (`0x85`) state of charge + charging, reads it by Get_Report or from pushed input reports. None of the dev-machine devices use it (they need Phase 2 modules)
+- [x] Checked by hand: unplugging and replugging the QwertyKey75 rescans HID only (monitors untouched), the device leaves and returns, memory and thread count unchanged
+
+Measured on the dev machine (release build, 1 keyboard + 2 monitors): binary 0.8 MB, 2.4 MB private memory / 13.5 MB working set (most of it shared Windows DLLs), 0.000 s CPU over 20 s idle, 8 threads. The first scan takes ~2.7 s, almost all DDC; the tray icon appears before it.
 
 **Done when:** the service runs at login, shows battery in the tray, survives unplug/replug, and stays within the resource budgets.
 
