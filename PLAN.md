@@ -90,7 +90,8 @@ Measured on the dev machine (release build, 1 keyboard + 2 monitors): binary 0.8
 - [x] Capture tool: `openperiph capture <vid:pid> [dir]` runs every read the modules do (never a setting write) and saves one fixture per opened interface. Fixture text format in `crates/core/src/capture.rs`
 - [x] Each module has fixture-based tests; Razer and SteelSeries replay real captures from the dev machine
 - [x] Logitech on hardware: wired G502 HERO (name, DPI read and write) and G610 keyboard, both recorded as fixtures. Gaming keyboards use page `0xFF43` usage `0x0602` for the 20-byte HID++ report
-- [ ] Check on hardware: headset setting writes (sidetone, mic volume, auto-off). Headset on / off / charging are checked and recorded as fixtures
+- [x] Headset sidetone checked by ear on the 22a1 (High, then Off). It only worked once the save command (0x09) was dropped: only the Gen 2 (227e) takes it. Headset on / off / charging are checked and recorded as fixtures
+- [ ] Mic volume and auto-off use the same single-write path but are not checked by hand yet
 - Logitech wireless receivers (slots 1–6, battery, pushed battery notifications) are fixture-tested only: there is no wireless Logitech device on the dev machine. Needs a capture from a contributor (Phase 11 "Support my device" flow)
 
 **Done when:** all dev-machine devices show battery and core settings through the CLI and tray.
