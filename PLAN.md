@@ -3,7 +3,7 @@
 One small, open app for mice, keyboards, headsets and monitors of any brand.
 Background service + on-demand UI + installable modules. See [ARCHITECTURE.md](ARCHITECTURE.md) for the design.
 
-Status: **Phases 0–1 done.** **Phase 2 in review**: SteelSeries and Razer work on the dev machine; Logitech is tested against fixtures only (receiver not connected). Next: Phase 3 / 4.
+Status: **Phases 0–1 done.** **Phase 2 in review**: SteelSeries, Razer and Logitech (wired G502 HERO, G610) work on the dev machine. Next: Phase 3 / 4.
 
 ---
 
@@ -42,7 +42,9 @@ Status: **Phases 0–1 done.** **Phase 2 in review**: SteelSeries and Razer work
 | 2 monitors | DDC/CI | DDC (built-in) ✅ |
 | SteelSeries Arctis Nova 7 | 1038:22a1 | `steelseries` module (iface 3, usage page `ffc0`) ✅ battery; settings write-only |
 | Razer Basilisk V3 Pro | 1532:00ab | `razer` module (iface 0, 90-byte feature report) ✅ battery, DPI, polling rate |
-| Logitech receiver | 046d:c232 | `logitech-hidpp` module, fixture-tested; not yet tried on hardware |
+| Logitech G502 HERO (wired) | 046d:c08b | `logitech-hidpp` (HID++ on `ff00/0002`, slot `0xFF`) ✅ name, type, DPI |
+| Logitech G610 keyboard | 046d:c333 | `logitech-hidpp` (HID++ on `ff43/0602`) ✅ name, type; lighting later |
+| Logitech receiver | 046d:c232 | `logitech-hidpp` receiver slots, fixture-tested only (not connected) |
 
 ---
 
@@ -88,7 +90,8 @@ Measured on the dev machine (release build, 1 keyboard + 2 monitors): binary 0.8
 - [x] `logitech-hidpp`: HID++ 2.0 over long reports; probes direct + receiver slots 1–6, device name and type, battery (features 0x1004, 0x1000 or 0x1001 with a voltage curve) including pushed battery notifications, DPI (0x2201). Written from the protocol rather than adapted from OpenLogi. Receiver pairing info is not done yet
 - [x] Capture tool: `openperiph capture <vid:pid> [dir]` runs every read the modules do (never a setting write) and saves one fixture per opened interface. Fixture text format in `crates/core/src/capture.rs`
 - [x] Each module has fixture-based tests; Razer and SteelSeries replay real captures from the dev machine
-- [ ] Check on hardware: Logitech receiver; headset setting writes (sidetone, mic volume, auto-off). Headset on / off / charging are checked and recorded as fixtures
+- [x] Logitech on hardware: wired G502 HERO (name, DPI read and write) and G610 keyboard, both recorded as fixtures. Gaming keyboards use page `0xFF43` usage `0x0602` for the 20-byte HID++ report
+- [ ] Check on hardware: a Logitech receiver (slots 1–6, battery, pushed notifications); headset setting writes (sidetone, mic volume, auto-off). Headset on / off / charging are checked and recorded as fixtures
 
 **Done when:** all dev-machine devices show battery and core settings through the CLI and tray.
 

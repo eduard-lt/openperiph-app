@@ -15,7 +15,7 @@ Vendor apps (G HUB, Synapse, GG, monitor utilities) use hundreds of MB to show a
 | Devices with standard HID battery reporting | HID Battery Strength / Battery System usages | Battery level and charging in the tray |
 | SteelSeries Arctis Nova 7 | Vendor protocol | Battery, charging, sidetone, mic volume, auto-off |
 | Razer Basilisk V3 Pro | Vendor protocol | Battery, charging, DPI, polling rate |
-| Logitech HID++ 2.0 devices (receivers and direct) | Vendor protocol | Battery, DPI (not yet tested on hardware) |
+| Logitech HID++ 2.0 devices (receivers and wired) | Vendor protocol | Name, battery, DPI; tested on a wired G502 HERO and G610 |
 | Corsair, HyperX, others | Vendor modules | Detected and suggested by `scan`; modules planned |
 
 ## Try it

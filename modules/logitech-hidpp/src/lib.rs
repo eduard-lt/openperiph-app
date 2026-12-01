@@ -53,12 +53,22 @@ impl Default for HidppModule {
                 id: "logitech-hidpp",
                 name: "Logitech",
                 description: "Logitech HID++ 2.0 mice and keyboards: battery, DPI",
-                hid: vec![HidFilter {
-                    vendor_id: Some(VENDOR),
-                    usage_page: Some(0xFF00),
-                    usage: Some(0x0002),
-                    ..Default::default()
-                }],
+                hid: vec![
+                    HidFilter {
+                        vendor_id: Some(VENDOR),
+                        usage_page: Some(0xFF00),
+                        usage: Some(0x0002),
+                        ..Default::default()
+                    },
+                    // Gaming keyboards (e.g. G610) put the 20-byte HID++ report (id 0x11)
+                    // on page 0xFF43 usage 0x0602; 0x0604 is the 64-byte report.
+                    HidFilter {
+                        vendor_id: Some(VENDOR),
+                        usage_page: Some(0xFF43),
+                        usage: Some(0x0602),
+                        ..Default::default()
+                    },
+                ],
                 ddc: false,
             },
         }
@@ -262,8 +272,10 @@ struct Dpi {
 /// to the next one".
 fn parse_dpi_list(p: &[u8]) -> Option<(i64, i64, i64)> {
     let values: Vec<u16> = p
-        .chunks_exact(2)
-        .map(|c| u16::from_be_bytes([c[0], c[1]]))
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&c| u16::from_be_bytes(c))
         .take_while(|&v| v != 0)
         .collect();
     let dpis: Vec<i64> = values
@@ -481,6 +493,54 @@ W 11 06 00 1a 00 00 5a -> 10 06 8f 00 1a 09
                 candidate("short", VENDOR, 0xC539, 0xFF00, 0x0001),
             ]);
         HidppModule::default().discover(&host).unwrap()
+    }
+
+    /// Replay a real capture on one candidate interface.
+    fn discover_real(fixture: &str, pid: u16, page: u16, usage: u16) -> Vec<Box<dyn Device>> {
+        let host = ScriptedBackend::new()
+            .with_device("d", ScriptedHid::from_fixture(fixture).unwrap())
+            .into_host(vec![candidate("d", VENDOR, pid, page, usage)]);
+        HidppModule::default().discover(&host).unwrap()
+    }
+
+    #[test]
+    fn real_capture_g502_hero_wired() {
+        // Recorded with `openperiph capture 046d:c08b` on the dev machine:
+        // a directly connected mouse answers in slot 0xFF, has no battery.
+        let mut devs = discover_real(
+            include_str!("../fixtures/g502-hero-wired.txt"),
+            0xC08B,
+            0xFF00,
+            0x0002,
+        );
+        assert_eq!(devs.len(), 1);
+        let m = &mut devs[0];
+        assert_eq!(m.info().name, "G502 HERO Gaming Mouse");
+        assert_eq!(m.info().kind, DeviceKind::Mouse);
+        assert_eq!(m.battery().unwrap(), None);
+        assert!(!m.has_events());
+        match &m.settings()[0].kind {
+            SettingKind::Range { min, max, step } => {
+                assert_eq!((*min, *max, *step), (100, 25600, 50))
+            }
+            k => panic!("{k:?}"),
+        }
+        assert_eq!(m.get("dpi").unwrap(), Value::Int(1600));
+    }
+
+    #[test]
+    fn real_capture_g610_keyboard_on_ff43() {
+        // Recorded with `openperiph capture 046d:c333`: HID++ on page 0xFF43.
+        let devs = discover_real(
+            include_str!("../fixtures/g610-keyboard.txt"),
+            0xC333,
+            0xFF43,
+            0x0602,
+        );
+        assert_eq!(devs.len(), 1);
+        assert_eq!(devs[0].info().name, "Logitech Gaming Keyboard G610");
+        assert_eq!(devs[0].info().kind, DeviceKind::Keyboard);
+        assert!(devs[0].settings().is_empty());
     }
 
     #[test]
