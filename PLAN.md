@@ -123,6 +123,7 @@ Tools: `/impeccable` and `/apple-design` (both installed).
   - Events (subscribe): `DeviceAdded`, `DeviceRemoved`, `BatteryChanged`, `SettingChanged`, `ModuleChanged`
 - [ ] CLI switches from in-process discovery to talking to the service (falls back to in-process if the service isn't running)
 - [ ] Extend the settings schema for the UI: `section`, `order`, `unit` (DPI, Hz, %), `advanced` flag, `description`, optional `icon`
+- [ ] Add a `Color` setting kind (RGB value, rendered as a colour picker) so Phase 5b needs no UI rework
 - [ ] `crates/ui` → `openperiph-ui` in Slint, built from `DESIGN.md` tokens; tray "Open" launches it, closing the window exits it
 - [ ] Generic device page + tray popup + app settings screens
 - [ ] Resource budget check in CI (idle RAM/CPU of the service, binary sizes)
@@ -138,6 +139,20 @@ Tools: `/impeccable` and `/apple-design` (both installed).
 - [ ] Import/export profiles
 
 **Done when:** unplug/replug and reboot keep all settings without user action.
+
+### Phase 5b — Lighting
+
+Per-device lighting through the normal settings schema: brightness, a few effects, one colour per zone. Profiles (Phase 5) remember it, and the generic device page shows it with no lighting-specific UI.
+
+- [ ] Schema: a "Lighting" section per zone (logo, scroll wheel, underglow, backlight…) with `effect` (Choice: off, static, breathing, spectrum…), `color` (Color) and `brightness` (Range). Modules expose only what the device supports
+- [ ] `razer`: Basilisk V3 Pro zones (logo, scroll wheel, underglow), static / breathing / spectrum / off, brightness. Protocol facts from openrazer
+- [ ] `logitech-hidpp`: G502 HERO via the colour LED effects features (`0x8070` / `0x8071`); G610 white backlight brightness and effects. Check against real captures from the dev machine
+- [ ] VIA: QwertyKey75 lighting needs the keyboard definition file and comes with Phase 8
+- [ ] `openperiph set` works for every lighting setting; fixture tests from `openperiph capture`
+- [ ] Later, if there is demand: an MSI Mystic Light module (motherboard RGB, `1462:7d77`)
+- Out of scope: per-key colour painting, effects synced across brands, audio- or screen-reactive lighting, an "RGB studio". They need a constantly running effects engine, which goes against the idle budget
+
+**Done when:** the Razer and Logitech mice on the dev machine can change effect, colour and brightness from the CLI and the UI, and the setting survives replug (Phase 5 profiles).
 
 ### Phase 6 — WASM module runtime
 
@@ -207,14 +222,15 @@ Tools: `/impeccable` and `/apple-design` (both installed).
 ## Order and milestones
 
 ```
-Phase 0 ─► Phase 1 ─► Phase 2 ─► Phase 4 ─► Phase 5 ─► Phase 6 ─► Phase 7 ─► Phase 10 (v1.0)
-              Phase 3 (design) ──┘                          Phase 8, 9, 11 run alongside 6–10
+Phase 0 ─► Phase 1 ─► Phase 2 ─► Phase 4 ─► Phase 5 ─► Phase 5b ─► Phase 6 ─► Phase 7 ─► Phase 10 (v1.0)
+              Phase 3 (design) ──┘                                       Phase 8, 9, 11 run alongside 6–10
 ```
 
 | Milestone | Phases | What you get |
 |---|---|---|
 | **v0.1 "Battery"** | 0–2 | Tray with battery for all your devices, CLI for settings |
 | **v0.2 "Window"** | 3–5 | Full UI, profiles that stick |
+| **v0.2.x "Lighting"** | 5b | Effects, colour and brightness for mice and keyboards |
 | **v0.3 "Modules"** | 6–7 | Install support for any brand from the app |
 | **v0.4 "Keys"** | 8 | VIA keymap editor |
 | **v1.0** | 9–11 | Signed installers on 3 OSes, contributor guide |

@@ -9,7 +9,7 @@
 2. **Vendor-neutral.** Mice, keyboards, headsets, monitors — any brand, via modules.
 3. **Modular.** The core knows nothing about Logitech, Razer, etc. Everything device-specific is a module you can install or remove from onboarding/settings.
 4. **Community-friendly but safe.** A module can talk to your keyboard, so a malicious one is a keylogger. Modules are sandboxed and get only the devices they declare.
-5. **Do the 90% case well:** battery level, DPI, polling rate, lighting brightness, sidetone/EQ, monitor brightness/input, VIA keymaps. Macro editors and RGB effect studios come later, if ever.
+5. **Do the 90% case well:** battery level, DPI, polling rate, lighting (brightness, a few effects, one colour per zone), sidetone/EQ, monitor brightness/input, VIA keymaps. Macro editors and RGB effect studios (per-key painting, cross-brand sync) come later, if ever.
 
 ## Process layout
 
