@@ -3,7 +3,7 @@
 One small, open app for mice, keyboards, headsets and monitors of any brand.
 Background service + on-demand UI + installable modules. See [ARCHITECTURE.md](ARCHITECTURE.md) for the design.
 
-Status: **Phases 0–1 done.** **Phase 2 in review**: SteelSeries, Razer and Logitech (wired G502 HERO, G610) work on the dev machine. **Phase 3 (design) in review**: [DESIGN.md](DESIGN.md) and mockups in `design/mockups/`. Next: Phase 4.
+Status: **Phases 0–1 done.** **Phase 2 in review**: SteelSeries, Razer and Logitech (wired G502 HERO, G610) work on the dev machine. **Phase 3 (design) done**: [DESIGN.md](DESIGN.md) and mockups in `design/mockups/`, approved 2026-12-01. Next: Phase 4.
 
 ---
 
@@ -115,7 +115,7 @@ Tools: `/impeccable` and `/apple-design` (both installed).
 - [x] Accessibility: contrast AA (computed table in DESIGN.md), keyboard-only navigation (roving sidebar focus, F6, arrow keys in segmented/tabs), screen reader names on every control (checked by script on every screen), Windows text size (checked at 150 % and 200 %) and contrast themes
 - [x] Map each `SettingKind` to a component so the UI stays generic: Range → slider + number field, Toggle → switch, Choice → segmented or menu, Info → read-only value (+ copy), Color → swatch + popover (DESIGN.md › Components). Proposes a `quick` schema flag for the tray
 
-**Done when:** `DESIGN.md` and the approved mockups exist for every screen above, and the apple-design review has no Critical/High findings left.
+**Done when:** `DESIGN.md` and the approved mockups exist for every screen above, and the apple-design review has no Critical/High findings left. ✅ Mockups approved by the maintainer on 2026-12-01.
 
 ### Phase 4 — Communication + UI app
 
