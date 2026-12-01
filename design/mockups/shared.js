@@ -76,11 +76,17 @@ function ring(dev, size = 28) {
 }
 
 // App mark: an open ring (the battery ring, left open) with a dot in the gap.
-function appMark(size = 20) {
-  return `<svg class="mark-logo" width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true">
+// `low`: some battery is at or below the alert threshold → the mark turns red.
+function appMark(size = 20, low = false) {
+  return `<svg class="mark-logo${low ? ' low' : ''}" width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true">
     <path class="m-arc" d="M19.36 7.75A8.5 8.5 0 1 1 12 3.5" fill="none" stroke-width="3" stroke-linecap="round"/>
     <circle class="m-dot" cx="16.6" cy="4.2" r="1.9"/>
   </svg>`;
+}
+
+// True when any device is at or below the low-battery alert (default 15 %) and not charging.
+function anyLow(devices, threshold = 15) {
+  return devices.some((d) => d.battery && !d.battery.charging && !d.offline && d.battery.percent <= threshold);
 }
 
 function batteryText(dev) {

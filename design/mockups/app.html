@@ -29,7 +29,7 @@
 </div>
 <div class="sr-only" aria-live="polite" id="live"></div>
 <script>
-document.getElementById('tb-mark').innerHTML = appMark(16);
+document.getElementById('tb-mark').innerHTML = appMark(16, !location.hash.includes('empty') && anyLow(DEVICES));
 const qw = new URLSearchParams(location.search).get('w');
 if (qw) document.querySelector('.window').style.width = qw + 'px';
 
@@ -247,6 +247,8 @@ function pageSettings() {
     { label: 'Accent colour', section: 'General', kind: { Choice: ['OpenPeriph', 'Windows'] }, value: 'OpenPeriph', description: 'Use your Windows accent colour instead' },
     { label: 'Low-battery alerts', section: 'Notifications', kind: 'Toggle', value: true, description: 'One notification per discharge' },
     { label: 'Alert at', section: 'Notifications', kind: { Range: { min: 5, max: 50, step: 5 } }, value: 15, unit: '%' },
+    { label: 'Show alerts as', section: 'Notifications', kind: { Choice: ['On screen', 'Windows'] }, value: 'On screen', description: 'An overlay above the taskbar, or a Windows notification' },
+    { label: 'Show changes made on the device', section: 'Notifications', kind: 'Toggle', value: true, description: 'For example DPI when you press the mouse’s DPI button' },
     { label: 'Check for updates', section: 'Updates', kind: 'Toggle', value: false,
       description: 'Off by default. When on, compares versions with GitHub once a day. Never downloads by itself.' },
   ];

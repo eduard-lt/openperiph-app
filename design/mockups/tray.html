@@ -55,7 +55,9 @@
   <span class="clock num">18:42<br>01/12/2026</span>
 </div>
 <script>
-document.getElementById('tray-ic').innerHTML = appMark(18);
+const low = anyLow(DEVICES);
+document.getElementById('tray-ic').innerHTML = appMark(18, low);
+document.getElementById('tray-ic').title = low ? 'OpenPeriph: Arctis Nova 7 battery low (14 %)' : 'OpenPeriph';
 const withBattery = DEVICES.filter((d) => d.battery);
 const others = DEVICES.filter((d) => !d.battery);
 const quick = [];
@@ -77,7 +79,7 @@ function compactRow(d) {
 }
 
 document.getElementById('fly').innerHTML = `
-  <div class="fly-head">${appMark(18)}<h1>OpenPeriph</h1>
+  <div class="fly-head">${appMark(18, low)}<h1>OpenPeriph</h1>
     <a class="btn subtle icon-btn" href="app.html#settings" aria-label="Settings" title="Settings">${icon('settings')}</a></div>
   <div class="fly-sec"><h2>Battery</h2>${withBattery.map(devRow).join('')}</div>
   <div class="quick" role="group" aria-label="Quick settings">${quick.map(renderSetting).join('')}</div>

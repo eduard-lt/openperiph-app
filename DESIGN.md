@@ -304,7 +304,9 @@ Radii: 4 px (segments, swatches, presets), **6 px controls** (buttons, fields, m
 
 ### App mark
 
-The battery ring left open: a 300° arc (stroke 3 on a 24 grid, round caps) with a dot in the gap, in the accent colour. Used in the title bar (16 px), tray icon (16/20 px), onboarding (56–72 px) and About. Tray icon variants: monochrome white/black for the taskbar, amber dot when any battery is low (Phase 1 behaviour).
+The battery ring left open: a 300° arc (stroke 3 on a 24 grid, round caps) with a dot in the gap, in the accent colour. Used in the title bar (16 px), tray icon (16/20 px), onboarding (56–72 px) and About.
+
+**Low battery:** while any device is at or below the alert threshold and not charging, the whole mark turns `crit` red in the tray icon, the tray popup header and the window title bar, and the tray tooltip names the device and its level ("OpenPeriph: Arctis Nova 7 battery low (14 %)"). It returns to the accent as soon as the device charges or is removed. Red replaces Phase 1's amber tray icon. The tooltip carries the meaning, so the colour is never the only signal.
 
 ## Components
 
@@ -356,6 +358,17 @@ Full-width inside the page, 10 px radius, icon + bold title + one or two sentenc
 ### Tray popup
 
 Opens on tray left-click, closes on Esc, focus loss or a second click. Battery devices as 52 px rows (40 px ring, name, status text, large percentage). Quick settings use the normal row components in a group; a write-only device's row says "· last set" after the device name. At large text sizes the footer note wraps above the button. Other devices as compact 36 px rows. Every row opens the device in the main window.
+
+### On-screen overlay (OSD)
+
+Mockup: `design/mockups/osd.html`. A small borderless panel (340 px, level 2 flyout surface) centred 24 px above the taskbar, where Windows 11 shows volume and brightness. Two triggers only:
+
+1. **A device changed a setting itself** (the mouse's DPI button, a headset's own sidetone button) and the module reports it as a `SettingChanged` event. Changes made from OpenPeriph's own UI never show it. Rendered by `SettingKind`, like the rows: Range → big tabular value + unit, "was …", a fill bar with min/max; Choice → value + one segment per option; Toggle → On/Off. Hides 1.6 s after the last change; each new change replaces the content and restarts the timer (rapid DPI presses don't stack).
+2. **Low battery**, once per discharge with the existing rules (threshold from Settings, re-armed by charging or +5 %). `crit` variant: red-tinted border, percentage in `crit-text`, one sentence. Stays 5 s.
+
+Header: the device's 40 px battery ring, the setting name (caption) and the device name. Hovering keeps it open; clicking opens that device in the main window. It never takes focus or steals keyboard input, and is announced to screen readers (UIA notification event, "Basilisk V3 Pro DPI 2200"). Reduced motion: no rise, just appears. Settings › Notifications: **Show alerts as** On screen / Windows (notification centre), **Show changes made on the device** (on by default).
+
+Implementation note: the service (`openperiphd`) shows it, because the UI process isn't running most of the time. Draw it with a plain Win32 layered, topmost, no-activate window (`WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TOOLWINDOW`) and GDI/Direct2D, created on demand and destroyed after hiding, so the idle budget is untouched; do not load Slint into the service.
 
 ### Dialogs
 

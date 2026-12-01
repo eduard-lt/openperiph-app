@@ -110,6 +110,7 @@ Tools: `/impeccable` and `/apple-design` (both installed).
   - Unknown device page: VID/PID with copy button, capture command, "Help add support" link
   - App settings: start with Windows, theme, accent, notifications, updates (off), about
   - Empty, loading, error, "device busy (vendor app running)" and "device off" states; narrow window (sidebar rail) and 200 % text size
+  - On-screen overlay: DPI changed with the mouse's button, low battery; red app mark while a battery is low
 - [x] apple-design review of the mockups (HIG: layout, accessibility, dark mode, controls). All Critical/High findings fixed; report in [design/reviews/apple-design-review.md](design/reviews/apple-design-review.md)
 - [x] Accessibility: contrast AA (computed table in DESIGN.md), keyboard-only navigation (roving sidebar focus, F6, arrow keys in segmented/tabs), screen reader names on every control (checked by script on every screen), Windows text size (checked at 150 % and 200 %) and contrast themes
 - [x] Map each `SettingKind` to a component so the UI stays generic: Range → slider + number field, Toggle → switch, Choice → segmented or menu, Info → read-only value (+ copy), Color → swatch + popover (DESIGN.md › Components). Proposes a `quick` schema flag for the tray
@@ -126,6 +127,8 @@ Tools: `/impeccable` and `/apple-design` (both installed).
 - [ ] Add a `Color` setting kind (RGB value, rendered as a colour picker) so Phase 5b needs no UI rework
 - [ ] `crates/ui` → `openperiph-ui` in Slint, built from `DESIGN.md` tokens; tray "Open" launches it, closing the window exits it
 - [ ] Generic device page + tray popup + app settings screens
+- [ ] On-screen overlay from the service (DESIGN.md › On-screen overlay): small Win32 no-activate window, shown when a device changes a setting itself (Razer DPI button first; check with `openperiph capture` that the Basilisk V3 Pro reports the new DPI when its button is pressed, otherwise the module has to poll after the button event) and for low battery; Settings › Notifications chooses overlay or Windows notification
+- [ ] Tray icon turns red (was amber) while a battery is at or below the alert threshold; tooltip names the device
 - [ ] Resource budget check in CI (idle RAM/CPU of the service, binary sizes)
 
 **Done when:** every Phase 2 setting can be changed from the UI, and closing the UI returns memory use to the service-only budget.
