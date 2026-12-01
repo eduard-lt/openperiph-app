@@ -85,6 +85,7 @@ impl Module for ViaModule {
                     manufacturer: c.manufacturer.clone(),
                     kind: DeviceKind::Keyboard,
                     module: "via",
+                    usb_id: Some((c.vendor_id, c.product_id)),
                 },
                 hid,
                 protocol: 0,
@@ -179,27 +180,26 @@ impl Device for ViaKeyboard {
 
     fn settings(&self) -> Vec<SettingDescriptor> {
         let mut s = vec![
-            SettingDescriptor {
-                id: "protocol",
-                label: "VIA protocol",
-                kind: SettingKind::Info,
-            },
-            SettingDescriptor {
-                id: "layers",
-                label: "Keymap layers",
-                kind: SettingKind::Info,
-            },
+            SettingDescriptor::new("protocol", "VIA protocol", SettingKind::Info)
+                .section("Keyboard"),
+            SettingDescriptor::new("layers", "Keymap layers", SettingKind::Info)
+                .section("Keyboard"),
         ];
         if self.lighting != Lighting::None {
-            s.push(SettingDescriptor {
-                id: "rgb_brightness",
-                label: "Lighting brightness",
-                kind: SettingKind::Range {
-                    min: 0,
-                    max: 255,
-                    step: 1,
-                },
-            });
+            s.push(
+                SettingDescriptor::new(
+                    "rgb_brightness",
+                    "Brightness",
+                    SettingKind::Range {
+                        min: 0,
+                        max: 255,
+                        step: 1,
+                    },
+                )
+                .section("Lighting")
+                .icon("sun")
+                .live(),
+            );
         }
         s
     }

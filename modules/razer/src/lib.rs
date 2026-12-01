@@ -116,6 +116,7 @@ impl Module for RazerModule {
                     manufacturer: Some("Razer".into()),
                     kind: DeviceKind::Mouse,
                     module: "razer",
+                    usb_id: Some((c.vendor_id, c.product_id)),
                 },
                 hid,
                 model,
@@ -204,20 +205,27 @@ impl Device for Mouse {
 
     fn settings(&self) -> Vec<SettingDescriptor> {
         vec![
-            SettingDescriptor {
-                id: "dpi",
-                label: "DPI",
-                kind: SettingKind::Range {
+            SettingDescriptor::new(
+                "dpi",
+                "DPI",
+                SettingKind::Range {
                     min: 100,
                     max: self.model.dpi_max,
                     step: 50,
                 },
-            },
-            SettingDescriptor {
-                id: "polling_rate",
-                label: "Polling rate",
-                kind: SettingKind::Choice(POLLING.iter().map(|p| p.1.to_string()).collect()),
-            },
+            )
+            .section("Sensor")
+            .unit("DPI")
+            .describe("Pointer speed of the sensor")
+            .icon("gauge"),
+            SettingDescriptor::new(
+                "polling_rate",
+                "Polling rate",
+                SettingKind::Choice(POLLING.iter().map(|p| p.1.to_string()).collect()),
+            )
+            .section("Sensor")
+            .describe("Higher is smoother and uses more battery")
+            .icon("activity"),
         ]
     }
 

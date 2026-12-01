@@ -105,6 +105,7 @@ impl BatteryDevice {
                 manufacturer: c.manufacturer.clone(),
                 kind: guess_kind(c, all),
                 module: "hid-battery",
+                usb_id: Some((c.vendor_id, c.product_id)),
             },
             hid,
             level: fields.level?,

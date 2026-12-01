@@ -365,6 +365,7 @@ impl LogiDevice {
                 manufacturer: Some("Logitech".into()),
                 kind,
                 module: "logitech-hidpp",
+                usb_id: Some((c.vendor_id, c.product_id)),
             },
             link,
             battery,
@@ -420,15 +421,19 @@ impl Device for LogiDevice {
 
     fn settings(&self) -> Vec<SettingDescriptor> {
         match self.dpi {
-            Some(d) => vec![SettingDescriptor {
-                id: "dpi",
-                label: "DPI",
-                kind: SettingKind::Range {
+            Some(d) => vec![SettingDescriptor::new(
+                "dpi",
+                "DPI",
+                SettingKind::Range {
                     min: d.min,
                     max: d.max,
                     step: d.step,
                 },
-            }],
+            )
+            .section("Sensor")
+            .unit("DPI")
+            .describe("Pointer speed of the sensor")
+            .icon("gauge")],
             None => Vec::new(),
         }
     }

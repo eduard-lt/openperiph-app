@@ -68,6 +68,7 @@ impl Module for DdcModule {
                     manufacturer: display.info.manufacturer_id.clone(),
                     kind: DeviceKind::Monitor,
                     module: "ddc",
+                    usb_id: None,
                 },
                 display: SendDisplay(display),
                 brightness_max: b.maximum(),
@@ -110,25 +111,47 @@ impl Device for Monitor {
     }
 
     fn settings(&self) -> Vec<SettingDescriptor> {
-        let mut s = vec![SettingDescriptor {
-            id: "brightness",
-            label: "Brightness",
-            kind: SettingKind::Range {
+        // DDC/CI writes take ~50 ms and monitors dislike floods: apply on release.
+        let mut s = vec![SettingDescriptor::new(
+            "brightness",
+            "Brightness",
+            SettingKind::Range {
                 min: 0,
                 max: self.brightness_max as i64,
                 step: 1,
             },
-        }];
+        )
+        .section("Display")
+        .icon("sun")
+        .quick()];
         if let Some(max) = self.contrast_max {
-            s.push(SettingDescriptor {
-                id: "contrast",
-                label: "Contrast",
-                kind: SettingKind::Range {
+            s.push(
+                SettingDescriptor::new(
+                    "contrast",
+                    "Contrast",
+                    SettingKind::Range {
+                        min: 0,
+                        max: max as i64,
+                        step: 1,
+                    },
+                )
+                .section("Display")
+                .icon("contrast"),
+            );
+        }
+        // Most monitors count 0–100, which reads as a percentage; others
+        // (one dev-machine monitor stops at 50) get a bare number.
+        for d in &mut s {
+            if matches!(
+                d.kind,
+                SettingKind::Range {
                     min: 0,
-                    max: max as i64,
-                    step: 1,
-                },
-            });
+                    max: 100,
+                    ..
+                }
+            ) {
+                d.unit = Some("%");
+            }
         }
         s
     }

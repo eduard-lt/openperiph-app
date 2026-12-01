@@ -9,9 +9,11 @@ use std::sync::mpsc::Sender;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use openperiph_core::{suggest_module_for_vendor, HidCandidate};
 use openperiph_core::{Battery, DeviceInfo, DeviceKind, HidHost, Manifest, Module, Value};
 use openperiph_ipc::{
     ChangeSource, DeviceSummary, Event as Notice, ModuleInfo, Reply, Request, ServiceLine,
+    UnknownDevice,
 };
 use tracing::{info, warn};
 
@@ -121,7 +123,7 @@ impl Entry {
             module: self.info.module.into(),
             battery: self.battery,
             offline: self.offline,
-            usb_id: None,
+            usb_id: self.info.usb_id,
         }
     }
 }
@@ -145,6 +147,8 @@ pub struct Service {
     next_worker: u64,
     /// Clients that subscribed to events, by connection.
     subscribers: HashMap<u64, Sender<ServiceLine>>,
+    /// HID products with a vendor-defined interface that no module claimed.
+    unknown: Vec<UnknownDevice>,
 }
 
 impl Service {
@@ -168,6 +172,7 @@ impl Service {
             rescan: None,
             next_worker: 0,
             subscribers: HashMap::new(),
+            unknown: Vec::new(),
         }
     }
 
@@ -236,6 +241,13 @@ impl Service {
                 .collect::<Vec<_>>()
                 .join(", ")
         );
+
+        if classes.contains(&DeviceClass::Hid) {
+            let claimed: Vec<(u16, u16)> =
+                self.entries.iter().filter_map(|e| e.info.usb_id).collect();
+            let installed: Vec<&str> = self.modules.iter().map(|m| m.manifest().id).collect();
+            self.unknown = unknown_devices(self.hid.candidates(), &claimed, &installed);
+        }
 
         // Tell clients what really came and went (a rescan reopens devices
         // that stayed plugged in; those aren't news).
@@ -348,7 +360,7 @@ impl Service {
         match request {
             Request::ListDevices => reply.ok(Reply::Devices {
                 devices: self.summaries(),
-                unknown: vec![],
+                unknown: self.unknown.clone(),
             }),
             Request::GetSettings { device } => self.to_worker(&device, reply, Command::Settings),
             Request::Get { device, setting } => {
@@ -498,6 +510,53 @@ impl Service {
     }
 }
 
+/// HID products no module claimed that look configurable: they have a
+/// vendor-defined interface (usage page `ff00`–`ffff`), which is where vendor
+/// protocols live. Plain keyboards and mice without one are left out; they
+/// work without OpenPeriph.
+fn unknown_devices(
+    candidates: &[HidCandidate],
+    claimed: &[(u16, u16)],
+    installed: &[&str],
+) -> Vec<UnknownDevice> {
+    let mut out: Vec<UnknownDevice> = Vec::new();
+    for c in candidates {
+        let key = (c.vendor_id, c.product_id);
+        if c.vendor_id == 0 || claimed.contains(&key) {
+            continue;
+        }
+        let iface = format!(
+            "if{} {:04x}/{:04x}",
+            c.interface_number, c.usage_page, c.usage
+        );
+        match out.iter_mut().find(|u| (u.vendor_id, u.product_id) == key) {
+            Some(u) => u.interfaces.push(iface),
+            None => out.push(UnknownDevice {
+                vendor_id: c.vendor_id,
+                product_id: c.product_id,
+                name: format!(
+                    "{} {}",
+                    c.manufacturer.as_deref().unwrap_or(""),
+                    c.product.as_deref().unwrap_or("")
+                )
+                .trim()
+                .to_owned(),
+                interfaces: vec![iface],
+                suggested_module: suggest_module_for_vendor(c.vendor_id)
+                    .map(|(id, _)| id)
+                    .filter(|id| !installed.contains(id))
+                    .map(str::to_owned),
+            }),
+        }
+    }
+    out.retain(|u| {
+        candidates.iter().any(|c| {
+            (c.vendor_id, c.product_id) == (u.vendor_id, u.product_id) && c.usage_page >= 0xff00
+        })
+    });
+    out
+}
+
 /// A module's HID and DDC permissions in words, for the Modules page.
 fn permissions(m: &Manifest) -> Vec<String> {
     let mut v: Vec<String> = m
@@ -613,6 +672,7 @@ mod tests {
                                 DeviceKind::Mouse
                             },
                             module: self.manifest.id,
+                            usb_id: None,
                         },
                         battery: battery.clone(),
                         dpi: 800,
@@ -639,15 +699,15 @@ mod tests {
             }
         }
         fn settings(&self) -> Vec<SettingDescriptor> {
-            vec![SettingDescriptor {
-                id: "dpi",
-                label: "DPI",
-                kind: SettingKind::Range {
+            vec![SettingDescriptor::new(
+                "dpi",
+                "DPI",
+                SettingKind::Range {
                     min: 100,
                     max: 3200,
                     step: 100,
                 },
-            }]
+            )]
         }
         fn get(&mut self, id: &str) -> Result<Value> {
             match id {
@@ -1057,5 +1117,29 @@ mod tests {
         h.mice.plug("m2", None);
         h.service.rescan(&[DeviceClass::Hid]);
         assert!(h.service.subscribers.is_empty());
+    }
+
+    #[test]
+    fn unknown_devices_are_unclaimed_vendor_interfaces() {
+        use openperiph_core::testing::candidate;
+        let mut msi = candidate("a", 0x1462, 0x7d77, 0xff00, 0x01);
+        msi.product = Some("MYSTIC LIGHT".into());
+        msi.manufacturer = Some("MSI".into());
+        let cands = [
+            msi,
+            candidate("b", 0x1462, 0x7d77, 0x0001, 0x00),
+            // A plain office mouse: no vendor interface, not listed.
+            candidate("c", 0x093a, 0x2510, 0x0001, 0x02),
+            // Claimed by a module.
+            candidate("d", 0x1532, 0x00ab, 0xff00, 0x01),
+            // Corsair: a module exists but isn't installed.
+            candidate("e", 0x1b1c, 0x1b2e, 0xffc2, 0x04),
+        ];
+        let u = unknown_devices(&cands, &[(0x1532, 0x00ab)], &["razer"]);
+        assert_eq!(u.len(), 2);
+        assert_eq!(u[0].name, "MSI MYSTIC LIGHT");
+        assert_eq!(u[0].interfaces.len(), 2);
+        assert_eq!(u[0].suggested_module, None);
+        assert_eq!(u[1].suggested_module.as_deref(), Some("corsair"));
     }
 }

@@ -36,6 +36,8 @@ pub struct DeviceInfo {
     pub kind: DeviceKind,
     /// Id of the module that owns this device.
     pub module: &'static str,
+    /// USB vendor and product id, for HID devices.
+    pub usb_id: Option<(u16, u16)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -59,13 +61,111 @@ pub enum SettingKind {
     Choice(Vec<String>),
     /// Read-only information (firmware version, layer count...).
     Info,
+    /// An RGB colour ([`Value::Color`]), shown as a swatch and colour picker.
+    Color,
 }
 
+/// One setting of a device. Modules describe *what* a setting is; the UI
+/// decides how it looks (DESIGN.md › Components). Build with
+/// [`SettingDescriptor::new`] and the chained methods:
+///
+/// ```
+/// # use openperiph_core::{SettingDescriptor, SettingKind};
+/// let dpi = SettingDescriptor::new("dpi", "DPI", SettingKind::Range { min: 100, max: 30000, step: 50 })
+///     .section("Sensor")
+///     .unit("DPI")
+///     .describe("Pointer speed of the sensor");
+/// ```
 #[derive(Debug, Clone, Serialize)]
 pub struct SettingDescriptor {
     pub id: &'static str,
     pub label: &'static str,
     pub kind: SettingKind,
+    /// Heading the setting is grouped under ("Sensor", "Audio"). Sections
+    /// appear in the order their first setting appears.
+    pub section: &'static str,
+    /// Order within the section; ties keep the module's order.
+    pub order: i32,
+    /// Shown after the value: "DPI", "Hz", "%".
+    pub unit: Option<&'static str>,
+    /// One short sentence under the label.
+    pub description: Option<&'static str>,
+    /// Hidden under "More settings" at the end of its section.
+    pub advanced: bool,
+    /// A Lucide icon name, for places that show one (the tray).
+    pub icon: Option<&'static str>,
+    /// Offer it in the tray popup's Quick settings.
+    pub quick: bool,
+    /// The device can't report it: `get` returns the value last set through
+    /// OpenPeriph, and the UI says so.
+    pub write_only: bool,
+    /// Cheap to write: the UI may apply a Range while the slider is dragged,
+    /// not only on release.
+    pub live: bool,
+}
+
+impl SettingDescriptor {
+    pub fn new(id: &'static str, label: &'static str, kind: SettingKind) -> Self {
+        Self {
+            id,
+            label,
+            kind,
+            section: "Settings",
+            order: 0,
+            unit: None,
+            description: None,
+            advanced: false,
+            icon: None,
+            quick: false,
+            write_only: false,
+            live: false,
+        }
+    }
+
+    pub fn section(mut self, section: &'static str) -> Self {
+        self.section = section;
+        self
+    }
+
+    pub fn order(mut self, order: i32) -> Self {
+        self.order = order;
+        self
+    }
+
+    pub fn unit(mut self, unit: &'static str) -> Self {
+        self.unit = Some(unit);
+        self
+    }
+
+    pub fn describe(mut self, description: &'static str) -> Self {
+        self.description = Some(description);
+        self
+    }
+
+    pub fn advanced(mut self) -> Self {
+        self.advanced = true;
+        self
+    }
+
+    pub fn icon(mut self, icon: &'static str) -> Self {
+        self.icon = Some(icon);
+        self
+    }
+
+    pub fn quick(mut self) -> Self {
+        self.quick = true;
+        self
+    }
+
+    pub fn write_only(mut self) -> Self {
+        self.write_only = true;
+        self
+    }
+
+    pub fn live(mut self) -> Self {
+        self.live = true;
+        self
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -73,6 +173,8 @@ pub enum Value {
     Int(i64),
     Bool(bool),
     Text(String),
+    /// Red, green, blue.
+    Color([u8; 3]),
 }
 
 impl std::fmt::Display for Value {
@@ -81,8 +183,19 @@ impl std::fmt::Display for Value {
             Value::Int(v) => write!(f, "{v}"),
             Value::Bool(v) => write!(f, "{v}"),
             Value::Text(v) => write!(f, "{v}"),
+            Value::Color([r, g, b]) => write!(f, "#{r:02X}{g:02X}{b:02X}"),
         }
     }
+}
+
+/// Parse `#RRGGBB` or `RRGGBB`.
+pub fn parse_color(raw: &str) -> Result<[u8; 3]> {
+    let hex = raw.trim().trim_start_matches('#');
+    if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        bail!("expected a colour like #00FF6A");
+    }
+    let n = u32::from_str_radix(hex, 16)?;
+    Ok([(n >> 16) as u8, (n >> 8) as u8, n as u8])
 }
 
 impl Value {
@@ -103,6 +216,7 @@ impl Value {
                 None => bail!("expected one of: {}", opts.join(", ")),
             },
             SettingKind::Info => bail!("setting is read-only"),
+            SettingKind::Color => Value::Color(parse_color(raw)?),
         })
     }
 
@@ -123,6 +237,7 @@ impl Value {
                 })
             }
             (SettingKind::Toggle, v @ Value::Bool(_)) => v,
+            (SettingKind::Color, v @ Value::Color(_)) => v,
             (SettingKind::Choice(opts), Value::Text(t)) => match opts.iter().find(|o| **o == t) {
                 Some(o) => Value::Text(o.clone()),
                 None => bail!("expected one of: {}", opts.join(", ")),
@@ -320,6 +435,34 @@ mod tests {
         assert!(Value::parse_for(&choice, "VGA").is_err());
 
         assert!(Value::parse_for(&SettingKind::Info, "1").is_err());
+
+        assert_eq!(
+            Value::parse_for(&SettingKind::Color, "#00ff6a").unwrap(),
+            Value::Color([0, 0xff, 0x6a])
+        );
+        assert_eq!(
+            Value::parse_for(&SettingKind::Color, "FF0000").unwrap(),
+            Value::Color([0xff, 0, 0])
+        );
+        assert!(Value::parse_for(&SettingKind::Color, "#fff").is_err());
+        assert!(Value::parse_for(&SettingKind::Color, "#gg0000").is_err());
+        assert_eq!(Value::Color([0, 0xff, 0x6a]).to_string(), "#00FF6A");
+        assert!(Value::Color([1, 2, 3])
+            .check_for(&SettingKind::Color)
+            .is_ok());
+        assert!(Value::Text("#010203".into())
+            .check_for(&SettingKind::Color)
+            .is_err());
+    }
+
+    #[test]
+    fn descriptor_builder_defaults() {
+        let s = SettingDescriptor::new("x", "X", SettingKind::Toggle);
+        assert_eq!(s.section, "Settings");
+        assert!(!s.quick && !s.advanced && !s.write_only && !s.live);
+        let s = s.section("Audio").unit("%").quick().write_only().order(2);
+        assert_eq!((s.section, s.unit, s.order), ("Audio", Some("%"), 2));
+        assert!(s.quick && s.write_only);
     }
 
     #[test]

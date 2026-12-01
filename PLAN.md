@@ -123,8 +123,8 @@ Tools: `/impeccable` and `/apple-design` (both installed).
   - Requests: `ListDevices`, `GetSettings`, `Get`, `Set`, `ListModules`, `InstallModule`, `RemoveModule`, `GetConfig`, `SetConfig` (+ `Rescan`). Install/remove answer with a clear error until Phases 6–7
   - Events (subscribe): `DeviceAdded`, `DeviceRemoved`, `BatteryChanged`, `SettingChanged` (source: client or device), `ModuleChanged` (+ `ConfigChanged`)
 - [x] CLI switches from in-process discovery to talking to the service (falls back to in-process if the service isn't running; `--local` forces it). `scan` and `capture` stay in-process
-- [ ] Extend the settings schema for the UI: `section`, `order`, `unit` (DPI, Hz, %), `advanced` flag, `description`, optional `icon`
-- [ ] Add a `Color` setting kind (RGB value, rendered as a colour picker) so Phase 5b needs no UI rework
+- [x] Extend the settings schema for the UI: `section`, `order`, `unit` (DPI, Hz, %), `advanced` flag, `description`, optional `icon`, plus `quick` (tray), `write_only` ("last set", the Arctis Nova 7) and `live` (cheap to write while dragging). Built with `SettingDescriptor::new(..).section(..).unit(..)`; every module annotated. `DeviceInfo` carries the USB id; `ListDevices` also returns unclaimed HID products with a vendor-defined interface (the Unknown device page)
+- [x] Add a `Color` setting kind (RGB value, rendered as a colour picker) so Phase 5b needs no UI rework (`SettingKind::Color`, `Value::Color([r, g, b])`, `#RRGGBB` on the CLI)
 - [ ] `crates/ui` → `openperiph-ui` in Slint, built from `DESIGN.md` tokens; tray "Open" launches it, closing the window exits it
 - [ ] Generic device page + tray popup + app settings screens
 - [ ] On-screen overlay from the service (DESIGN.md › On-screen overlay): small Win32 no-activate window, shown when a device changes a setting itself (Razer DPI button first; check with `openperiph capture` that the Basilisk V3 Pro reports the new DPI when its button is pressed, otherwise the module has to poll after the button event) and for low battery; Settings › Notifications chooses overlay or Windows notification

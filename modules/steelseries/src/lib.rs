@@ -139,6 +139,7 @@ impl Module for SteelSeriesModule {
                     manufacturer: c.manufacturer.clone(),
                     kind: DeviceKind::Headset,
                     module: "steelseries",
+                    usb_id: Some((c.vendor_id, c.product_id)),
                 },
                 hid,
                 model,
@@ -225,26 +226,34 @@ impl Device for Headset {
     }
 
     fn settings(&self) -> Vec<SettingDescriptor> {
+        // The headset can't report any of these: `get` returns what was last set.
         vec![
-            SettingDescriptor {
-                id: "sidetone",
-                label: "Sidetone",
-                kind: choice(SIDETONE),
-            },
-            SettingDescriptor {
-                id: "mic_volume",
-                label: "Microphone volume",
-                kind: SettingKind::Range {
+            SettingDescriptor::new("sidetone", "Sidetone", choice(SIDETONE))
+                .section("Audio")
+                .describe("How much of your own voice you hear")
+                .icon("ear")
+                .quick()
+                .write_only(),
+            SettingDescriptor::new(
+                "mic_volume",
+                "Microphone volume",
+                SettingKind::Range {
                     min: 0,
                     max: MIC_VOLUME_MAX,
                     step: 1,
                 },
-            },
-            SettingDescriptor {
-                id: "auto_off",
-                label: "Turn off when idle",
-                kind: SettingKind::Choice(AUTO_OFF.iter().map(|a| a.0.to_string()).collect()),
-            },
+            )
+            .section("Audio")
+            .icon("mic")
+            .write_only(),
+            SettingDescriptor::new(
+                "auto_off",
+                "Turn off when idle",
+                SettingKind::Choice(AUTO_OFF.iter().map(|a| a.0.to_string()).collect()),
+            )
+            .section("Power")
+            .icon("power")
+            .write_only(),
         ]
     }
 

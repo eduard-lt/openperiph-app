@@ -247,12 +247,48 @@ pub struct SettingState {
     pub error: Option<String>,
 }
 
-/// Owned copy of [`openperiph_core::SettingDescriptor`].
+/// Owned copy of [`openperiph_core::SettingDescriptor`]; see there for what
+/// each field means.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Setting {
     pub id: String,
     pub label: String,
     pub kind: SettingKind,
+    #[serde(default = "default_section")]
+    pub section: String,
+    #[serde(default)]
+    pub order: i32,
+    #[serde(default)]
+    pub unit: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub advanced: bool,
+    #[serde(default)]
+    pub icon: Option<String>,
+    #[serde(default)]
+    pub quick: bool,
+    #[serde(default)]
+    pub write_only: bool,
+    #[serde(default)]
+    pub live: bool,
+}
+
+fn default_section() -> String {
+    "Settings".into()
+}
+
+impl Setting {
+    /// A setting with only the required fields (tests, simple callers).
+    pub fn new(id: &str, label: &str, kind: SettingKind) -> Self {
+        Self::from(&openperiph_core::SettingDescriptor::new("", "", kind)).with(id, label)
+    }
+
+    fn with(mut self, id: &str, label: &str) -> Self {
+        self.id = id.into();
+        self.label = label.into();
+        self
+    }
 }
 
 impl From<&openperiph_core::SettingDescriptor> for Setting {
@@ -261,6 +297,15 @@ impl From<&openperiph_core::SettingDescriptor> for Setting {
             id: d.id.to_owned(),
             label: d.label.to_owned(),
             kind: d.kind.clone(),
+            section: d.section.to_owned(),
+            order: d.order,
+            unit: d.unit.map(str::to_owned),
+            description: d.description.map(str::to_owned),
+            advanced: d.advanced,
+            icon: d.icon.map(str::to_owned),
+            quick: d.quick,
+            write_only: d.write_only,
+            live: d.live,
         }
     }
 }

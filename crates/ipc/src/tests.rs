@@ -137,24 +137,30 @@ fn every_message_round_trips() {
         Reply::Settings {
             settings: vec![
                 SettingState {
-                    setting: Setting {
-                        id: "dpi".into(),
-                        label: "DPI".into(),
-                        kind: SettingKind::Range {
-                            min: 100,
-                            max: 30000,
-                            step: 50,
-                        },
-                    },
+                    setting: Setting::from(
+                        &openperiph_core::SettingDescriptor::new(
+                            "dpi",
+                            "DPI",
+                            SettingKind::Range {
+                                min: 100,
+                                max: 30000,
+                                step: 50,
+                            },
+                        )
+                        .section("Sensor")
+                        .unit("DPI")
+                        .describe("Pointer speed")
+                        .quick(),
+                    ),
                     value: Some(Value::Int(1600)),
                     error: None,
                 },
                 SettingState {
-                    setting: Setting {
-                        id: "sidetone".into(),
-                        label: "Sidetone".into(),
-                        kind: SettingKind::Choice(vec!["Off".into(), "High".into()]),
-                    },
+                    setting: Setting::new(
+                        "sidetone",
+                        "Sidetone",
+                        SettingKind::Choice(vec!["Off".into(), "High".into()]),
+                    ),
                     value: None,
                     error: Some("device is off".into()),
                 },
@@ -216,6 +222,13 @@ fn unknown_fields_are_ignored_and_missing_ones_default() {
             .unwrap();
     assert_eq!(d.battery, None);
     assert!(!d.offline);
+
+    // A Phase-4-start setting without the schema fields.
+    let s: Setting = decode(r#"{"id":"dpi","label":"DPI","kind":"Toggle"}"#).unwrap();
+    assert_eq!(s.section, "Settings");
+    assert!(!s.quick && s.unit.is_none());
+    let c: Value = decode(r#"{"Color":[0,255,106]}"#).unwrap();
+    assert_eq!(c, Value::Color([0, 255, 106]));
 
     let c: Config = decode(r#"{"low_battery_percent":20}"#).unwrap();
     assert_eq!(c.low_battery_percent, 20);
