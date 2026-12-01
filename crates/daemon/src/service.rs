@@ -39,6 +39,8 @@ impl DeviceClass {
 
 #[derive(Debug)]
 pub enum Event {
+    /// Only Windows reports hotplug so far (udev/IOKit come later).
+    #[cfg_attr(not(windows), allow(dead_code))]
     Hotplug(DeviceClass),
     Battery {
         worker: u64,
@@ -270,6 +272,7 @@ impl Service {
         v
     }
 
+    #[cfg_attr(not(windows), allow(dead_code))] // tray only
     pub fn low_battery_percent(&self) -> u8 {
         self.settings.low_battery_percent
     }

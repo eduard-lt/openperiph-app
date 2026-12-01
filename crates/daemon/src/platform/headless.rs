@@ -28,11 +28,11 @@ pub fn run(_paths: &Paths, config: Config) -> Result<()> {
             Some(d) => match rx.recv_timeout(d.saturating_duration_since(Instant::now())) {
                 Ok(e) => Some(e),
                 Err(RecvTimeoutError::Timeout) => None,
-                Err(RecvTimeoutError::Disconnected) => return Ok(()),
+                Err(RecvTimeoutError::Disconnected) => break,
             },
             None => match rx.recv() {
                 Ok(e) => Some(e),
-                Err(_) => return Ok(()),
+                Err(_) => break,
             },
         };
         let mut changed = event.is_some_and(|e| service.handle(e));
@@ -44,4 +44,6 @@ pub fn run(_paths: &Paths, config: Config) -> Result<()> {
             );
         }
     }
+    service.shutdown();
+    Ok(())
 }
