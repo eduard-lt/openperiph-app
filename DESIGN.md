@@ -1,0 +1,398 @@
+---
+name: OpenPeriph
+description: Calm, utility-first peripheral app at home on Windows 11, Apple-inspired, every device drawn from one generic settings schema.
+colors:
+  # Light
+  mica: "#EEF0F5"
+  layer: "#F7F8FB"
+  group: "#FFFFFF"
+  flyout: "#FBFBFD"
+  selected: "#E3E6F7"
+  stroke-layer: "#E1E4EC"
+  stroke-divider: "#ECEEF3"
+  stroke-control: "#7E8496"
+  track: "#D5D9E3"
+  text-1: "#1A1C22"
+  text-2: "#5A5F6E"
+  text-3: "#656A7A"
+  text-disabled: "#A3A8B5"
+  accent: "#4F5BD5"
+  accent-hover: "#4450C6"
+  accent-pressed: "#3A45B1"
+  on-accent: "#FFFFFF"
+  accent-subtle: "#E8EAFB"
+  accent-text: "#3F4BC4"
+  ok: "#278A4F"
+  ok-text: "#1F7A45"
+  ok-subtle: "#E3F3E9"
+  warn: "#C07800"
+  warn-text: "#9A5B00"
+  warn-subtle: "#FBF0DC"
+  crit: "#D93A3A"
+  crit-text: "#C0262D"
+  crit-subtle: "#FBE5E5"
+  ring-track: "#DADDE6"
+  # Dark
+  dark-mica: "#1B1D23"
+  dark-layer: "#202329"
+  dark-group: "#2A2D35"
+  dark-flyout: "#2A2D35"
+  dark-selected: "#30344A"
+  dark-stroke-layer: "#31343D"
+  dark-stroke-divider: "#353843"
+  dark-stroke-control: "#7A7F8F"
+  dark-track: "#454956"
+  dark-text-1: "#F2F3F7"
+  dark-text-2: "#B4B8C5"
+  dark-text-3: "#9499A8"
+  dark-text-disabled: "#5E6270"
+  dark-accent: "#8B95FF"
+  dark-accent-hover: "#9CA5FF"
+  dark-accent-pressed: "#7A84EE"
+  dark-on-accent: "#10133A"
+  dark-accent-subtle: "#30344A"
+  dark-accent-text: "#A3ABFF"
+  dark-ok: "#5BD08A"
+  dark-ok-text: "#6FD898"
+  dark-ok-subtle: "#213A2D"
+  dark-warn: "#F0B44C"
+  dark-warn-text: "#F3BE62"
+  dark-warn-subtle: "#3D3221"
+  dark-crit: "#FF7A7A"
+  dark-crit-text: "#FF8A8A"
+  dark-crit-subtle: "#42272A"
+  dark-ring-track: "#3B3F4A"
+  # Mockup desktop only (not part of the app)
+  stage-wallpaper: "#C9D1E2"
+  dark-stage-wallpaper: "#12141A"
+typography:
+  display:
+    fontFamily: "Inter, Segoe UI Variable Text, sans-serif"
+    fontSize: "28px"
+    fontWeight: 650
+    lineHeight: "34px"
+    letterSpacing: "-0.02em"
+  title:
+    fontFamily: "Inter, Segoe UI Variable Text, sans-serif"
+    fontSize: "20px"
+    fontWeight: 600
+    lineHeight: "26px"
+    letterSpacing: "-0.01em"
+  subtitle:
+    fontFamily: "Inter, Segoe UI Variable Text, sans-serif"
+    fontSize: "16px"
+    fontWeight: 600
+    lineHeight: "22px"
+  body:
+    fontFamily: "Inter, Segoe UI Variable Text, sans-serif"
+    fontSize: "14px"
+    fontWeight: 400
+    lineHeight: "20px"
+  body-strong:
+    fontFamily: "Inter, Segoe UI Variable Text, sans-serif"
+    fontSize: "14px"
+    fontWeight: 600
+    lineHeight: "20px"
+  caption:
+    fontFamily: "Inter, Segoe UI Variable Text, sans-serif"
+    fontSize: "12px"
+    fontWeight: 400
+    lineHeight: "16px"
+  code:
+    fontFamily: "Cascadia Mono, Consolas, monospace"
+    fontSize: "13px"
+    fontWeight: 400
+    lineHeight: "20px"
+rounded:
+  segment: "4px"
+  control: "6px"
+  window: "8px"
+  group: "10px"
+  pill: "999px"
+spacing:
+  "1": "4px"
+  "2": "8px"
+  "3": "12px"
+  "4": "16px"
+  "5": "20px"
+  "6": "24px"
+  "8": "32px"
+  "10": "40px"
+  "12": "48px"
+components:
+  button-standard:
+    backgroundColor: "{colors.group}"
+    textColor: "{colors.text-1}"
+    typography: "{typography.body-strong}"
+    rounded: "{rounded.control}"
+    padding: "0 14px"
+    height: "32px"
+  button-primary:
+    backgroundColor: "{colors.accent}"
+    textColor: "{colors.on-accent}"
+    typography: "{typography.body-strong}"
+    rounded: "{rounded.control}"
+    padding: "0 14px"
+    height: "32px"
+  button-primary-hover:
+    backgroundColor: "{colors.accent-hover}"
+  button-primary-pressed:
+    backgroundColor: "{colors.accent-pressed}"
+  setting-row:
+    backgroundColor: "{colors.group}"
+    textColor: "{colors.text-1}"
+    typography: "{typography.body}"
+    padding: "10px 16px"
+    height: "56px"
+  setting-group:
+    backgroundColor: "{colors.group}"
+    rounded: "{rounded.group}"
+  sidebar-item-selected:
+    backgroundColor: "{colors.selected}"
+    textColor: "{colors.text-1}"
+    rounded: "{rounded.control}"
+    height: "40px"
+  chip-ok:
+    backgroundColor: "{colors.ok-subtle}"
+    textColor: "{colors.ok-text}"
+    typography: "{typography.caption}"
+    rounded: "{rounded.pill}"
+    height: "22px"
+  chip-crit:
+    backgroundColor: "{colors.crit-subtle}"
+    textColor: "{colors.crit-text}"
+    typography: "{typography.caption}"
+    rounded: "{rounded.pill}"
+    height: "22px"
+  segmented-track:
+    backgroundColor: "{colors.mica}"
+    rounded: "{rounded.control}"
+  segmented-selected:
+    backgroundColor: "{colors.group}"
+    textColor: "{colors.text-1}"
+    rounded: "4px"
+    height: "26px"
+  flyout:
+    backgroundColor: "{colors.flyout}"
+    rounded: "{rounded.window}"
+    width: "360px"
+---
+
+# OpenPeriph design system
+
+Mockups: [`design/mockups/`](design/mockups/index.html) (open `index.html` through any local web server; every screen has light and dark). The CSS there (`tokens.css`, `ui.css`) is the reference implementation of this file. Product context: [PRODUCT.md](PRODUCT.md).
+
+## Overview
+
+A peripheral utility that feels like part of Windows 11, not a gamer dashboard. No RGB-lit panels, no product renders, no per-vendor screens: one generic device page renders every device from the settings schema its module provides.
+
+- **Calm.** Neutral Mica surfaces, one indigo accent, colour only where it means something (value, selection, primary action, battery state).
+- **Apple-inspired structure.** Inset grouped rows like Apple's Settings, a sidebar of devices, values changed in place with no Save buttons.
+- **At home on Windows 11.** Windows title bar and caption buttons, 8 px window corners, Mica-style base layer with a content layer on top, two-tone focus ring, standard Windows keyboard behaviour.
+- **Signature: the battery ring.** Every device glyph sits inside a thin ring that is also its battery gauge. It appears in the sidebar (28 px), the tray (40 px) and the device header (72 px), and the app mark is the same ring left open. Nothing else in the UI is decorative.
+
+Everything must be drawable in **Slint** without web-only effects: flat colours, 1 px strokes, one drop shadow per element, no backdrop blur. "Mica-like" means a flat tinted base colour; Phase 4 may switch the window backdrop to real Mica (DWM `DWMSBT_MAINWINDOW`) where the toolkit allows, with these colours as the fallback.
+
+## Colors
+
+Strategy: **restrained**. Cool-tinted neutrals (hue ≈ 230°) plus one accent. Light and dark are both first-class; the app follows the Windows app mode by default.
+
+### Primary
+
+- **Accent** `#4F5BD5` light / `#8B95FF` dark: slider fill, switch on, selected sidebar bar, primary buttons, links, focus of fields. Distinct from Windows' default blue so OpenPeriph is recognisable; **Settings › Accent colour › Windows** swaps it for the system accent (then derive hover/pressed by ±8 % lightness and re-check 4.5:1 for text on it).
+- Accent text on surfaces uses `accent-text` (`#3F4BC4` / `#A3ABFF`), not `accent`.
+
+### Neutral
+
+| Role | Light | Dark | Used for |
+|---|---|---|---|
+| `mica` | `#EEF0F5` | `#1B1D23` | Window base, sidebar, footers |
+| `layer` | `#F7F8FB` | `#202329` | Content layer (rounded top-left corner, 1 px stroke) |
+| `group` | `#FFFFFF` | `#2A2D35` | Grouped rows, cards, field and button fills |
+| `flyout` | `#FBFBFD` | `#2A2D35` | Tray popup, menus, popovers, dialogs |
+| `selected` | `#E3E6F7` | `#30344A` | Selected sidebar item |
+| `stroke-layer` | `#E1E4EC` | `#31343D` | Outline of layers, groups, flyouts |
+| `stroke-divider` | `#ECEEF3` | `#353843` | Between rows |
+| `stroke-control` | `#7E8496` | `#7A7F8F` | Boundaries that identify a control (switch off, slider thumb, field underline): ≥ 3:1 |
+| `text-1` | `#1A1C22` | `#F2F3F7` | Primary text |
+| `text-2` | `#5A5F6E` | `#B4B8C5` | Secondary text, descriptions |
+| `text-3` | `#656A7A` | `#9499A8` | Tertiary text, section labels, slider bounds |
+
+### Status (battery only, plus banners)
+
+| State | Rule | Ring / icon | Text | Subtle fill |
+|---|---|---|---|---|
+| ok | > 30 % | `#278A4F` / `#5BD08A` | `#1F7A45` / `#6FD898` | `#E3F3E9` / `#213A2D` |
+| warn | 16–30 % | `#C07800` / `#F0B44C` | `#9A5B00` / `#F3BE62` | `#FBF0DC` / `#3D3221` |
+| crit | ≤ 15 % | `#D93A3A` / `#FF7A7A` | `#C0262D` / `#FF8A8A` | `#FBE5E5` / `#42272A` |
+
+### Named rules
+
+- **One colour, one meaning.** Green/amber/red only ever mean battery state or the matching banner (error = crit, busy/community = warn). Never decoration.
+- **Never colour alone.** Every battery state also has a number (“14 %”) and, when low or charging, a text chip or label (“Low battery”, “Charging”); charging adds a bolt badge.
+
+### Contrast (WCAG 2.2, computed from the hex values)
+
+| Pair | Light | Dark |
+|---|---|---|
+| text-1 on mica | 14.9:1 | 15.2:1 |
+| text-2 on group | 6.4:1 | 7.0:1 |
+| text-3 on mica / group | 4.7:1 / 5.4:1 | 5.9:1 / 4.8:1 |
+| accent on group (fill vs surface) | 5.5:1 | 5.1:1 |
+| on-accent on accent (button text) | 5.5:1 | 6.7:1 |
+| accent-text on accent-subtle | 5.8:1 | — |
+| ok-text / warn-text / crit-text on group | 5.4 / 5.4 / 5.9:1 | 7.1 / 7.4 / 5.5:1 |
+| stroke-control on group (UI boundary) | 3.7:1 | 3.5:1 |
+| warn ring / crit ring on group | 3.8:1 / 4.6:1 | 7.4:1 / 5.5:1 |
+
+Disabled content (busy, off) is exempt but stays readable at 50 % opacity and is still announced by screen readers.
+
+**Windows contrast themes:** when high contrast is on, drop the palette and use system colours (Slint: read the contrast theme and map `Canvas`, `CanvasText`, `Highlight`, `HighlightText`, `ButtonText`, `GrayText`). Rings use `Highlight` on a `GrayText` track. See the `forced-colors` block in `ui.css`.
+
+## Typography
+
+**Inter** (variable, bundled under OFL, `design/mockups/fonts/`), with Segoe UI Variable as the Windows fallback. Never SF Pro. Two weights carry hierarchy (400, 600; 650 for the device name). Tabular numerals (`tnum`) on every value, percentage and ID so numbers don't jump while a slider moves. Monospace (Cascadia Mono → Consolas) is only for identifiers and commands: device IDs, USB IDs, module ids, `openperiph capture`.
+
+### Hierarchy
+
+| Token | Size / line | Weight | Use |
+|---|---|---|---|
+| display | 28 / 34, −0.02 em | 650 | Device name in the page header, onboarding titles |
+| title | 20 / 26, −0.01 em | 600 | Page title (Modules, Settings), empty-state title |
+| subtitle | 16 / 22 | 600 | Battery percentage, dialog title, onboarding lead (400) |
+| body | 14 / 20 | 400 | Everything else; setting labels |
+| body-strong | 14 / 20 | 600 | Section headings, buttons (500), module names |
+| caption | 12 / 16 | 400–500 | Descriptions, sidebar group label, units, bounds, chips |
+
+Minimum size is 12 px (≥ Windows' 9 pt minimum; Apple desktop minimum 10 pt).
+
+### Text size
+
+All type tokens multiply by `text-scale` = Windows **Settings › Accessibility › Text size** (100–225 %, `UISettings.TextScaleFactor`). Control and row heights scale with it; the sidebar widens up to 1.4×. Rows wrap: when a label and its control no longer fit side by side the control moves under the label, and a segmented Choice becomes a menu. Checked at 150 % (tray) and 200 % (window) in the mockups.
+
+## Layout
+
+- **4 px grid.** Spacing tokens 4, 8, 12, 16, 20, 24, 32, 40, 48.
+- **Main window:** default 1040 × 680, minimum 600 × 460, resizable. Title bar 40 px (Windows caption buttons 46 × 40, close hover `#C42B1C`). Sidebar 248 px on `mica`; content layer on `layer` with an 8 px top-left radius. Page content max 720 px wide, centred, padding 28/32.
+- **Narrow window (< 860 px):** the sidebar collapses to a 64 px rail of battery rings and icons; names move to tooltips and accessible names. The Windows "hide/show navigation" convention: no separate toggle needed.
+- **Sidebar order:** Devices (in discovery order, battery devices first is not enforced), then Unknown devices directly under the list, then a spacer, then Modules and Settings at the bottom (Windows NavigationView convention; nothing critical lives there).
+- **Device page:** header (72 px ring, name, maker · kind · module, battery %, state chip) → banner if any → one section per schema `section`, in module order → "About this device" (module, device ID, USB ID, all copyable). 28 px between sections, 8 px between a section heading and its group.
+- **Setting row:** min 56 px, padding 10 × 16, label + optional description on the left, control right-aligned. Range rows stack: label and number field on the first line, slider full width below.
+- **Tray popup:** 360 px wide, anchored 12 px above the taskbar's right end, max height = screen − 72 px with internal scrolling and a sticky footer. Order: Battery (rings 40 px) → Quick settings → Also connected → footer (Open OpenPeriph).
+- **Onboarding:** its own 760 × 600 window, stepper (Scan · Devices · Modules · Permissions · Done), content column padding 24/64, footer with Back / primary on the right.
+
+## Elevation & Depth
+
+Three levels, never more:
+
+| Level | Surface | Depth cue |
+|---|---|---|
+| 0 Base | `mica` | none |
+| 1 Layer | `layer`, `group` | 1 px `stroke-layer`, no shadow |
+| 2 Flyout | tray popup, menus, popovers | 1 px stroke + `0 8px 24px` shadow at 14 % (dark 45 %) |
+| 3 Dialog / window | confirm dialogs, the window itself | 1 px stroke + `0 24px 48px` at 22 % (dark 55 %) |
+
+Slider thumbs carry a small `0 1px 3px` shadow. One shadow per element (Slint `drop-shadow-*`).
+
+## Shapes
+
+Radii: 4 px (segments, swatches, presets), **6 px controls** (buttons, fields, menus, segmented track), **8 px windows and flyouts** (Windows 11), **10 px grouped rows**, pill for chips, switches and counts. Circles for rings, slider thumbs and empty-state marks.
+
+### Icons
+
+**Lucide** (ISC licence, lucide.dev), 24-unit grid, **1.75 stroke**, round caps and joins, drawn at 16 px (rows, buttons), 20 px (sidebar), 24 px (empty states), 30 px inside the 72 px ring. Icons inherit text colour. Device kinds: Mouse → `mouse`, Keyboard → `keyboard`, Headset → `headphones`, Monitor → `monitor`, Receiver/Other/unknown → `cpu`. Modules → `package`, Settings → `settings-2`, Unknown → `circle-help`, Charging → `zap`, Busy → `lock`, Error → `circle-alert`, Off → `power`, Verified → `shield-check`, Community → `users`. The mockups inline hand-copied paths; Phase 4 imports the official SVGs into Slint (`@image-url`) with the licence file.
+
+### App mark
+
+The battery ring left open: a 300° arc (stroke 3 on a 24 grid, round caps) with a dot in the gap, in the accent colour. Used in the title bar (16 px), tray icon (16/20 px), onboarding (56–72 px) and About. Tray icon variants: monochrome white/black for the taskbar, amber dot when any battery is low (Phase 1 behaviour).
+
+## Components
+
+### SettingKind → component (the contract that keeps the UI generic)
+
+Each `SettingKind` maps to exactly **one** component. Modules choose the kind and the optional schema fields; the UI chooses the presentation. No component knows a vendor.
+
+| SettingKind | Component | Presentation rules | Accessibility |
+|---|---|---|---|
+| `Range { min, max, step }` | **RangeRow**: slider + number field | Stacked row. Field shows the value with `unit`; slider full width with min/max bounds below (thousands separated). Tick marks when (max − min) / step ≤ 10. Field accepts typing; Up/Down step, Shift ×10; out-of-range input clamps to the nearest step. Changes apply on release / Enter, live while dragging only if the module marks it cheap | Slider: role slider, name = label, value text "1600 DPI". Field: "DPI value in DPI" |
+| `Toggle` | **ToggleRow**: switch | Switch 40 × 20 on the right with an "On"/"Off" text beside it, so state never relies on fill colour alone | role switch, checked state, name = label |
+| `Choice(options)` | **ChoiceRow**: segmented *or* menu | Segmented control (equal-width segments) when ≤ 4 options, each ≤ 10 characters, **and** it fits the row at the current text size; otherwise a menu button (ComboBox). Same component, same value | Segmented: radio group, one tab stop, arrows move and select. Menu: combobox |
+| `Info` | **InfoRow**: read-only value | Value right-aligned in `text-2`, selectable. Identifiers (`mono`) in code type with a Copy button that confirms with a check for 1.5 s | Text with its label; Copy button named "Copy <label>" |
+| `Color` *(planned, Phase 4/5b)* | **ColorRow**: swatch button + popover | 24 px swatch + hex. Popover (264 px, level 2): saturation/value area, hue strip, hex field, 8 presets. Applies on release; Esc restores the previous colour | Button "Logo colour, current #00FF6A"; area and hue are sliders with value text; presets a radio group |
+
+Planned schema fields (Phase 4) and how the UI uses them: `section` → groups rows under a heading, module order kept; `order` → order within a section; `unit` → number field suffix and value text; `description` → caption under the label; `advanced` → hidden under a "More settings" disclosure at the end of the section; `icon` → unused on rows for now (kept for the tray). Proposed addition: **`quick: bool`** — the shell shows quick settings in the tray popup (at most 4 across all devices).
+
+Row states:
+
+- **Live** (default): value read from the device.
+- **Last set:** when the device can't report its settings (Arctis Nova 7), every section gets the footnote "This headset can't report its settings, so these are the values OpenPeriph last set." Values are never presented as read.
+- **Disabled:** device busy or off. Rows stay visible at 50 % opacity and are disabled (not removed), so screen readers still read the values; the banner above explains why.
+- **Write failed:** the control returns to its previous value and an inline caption in `crit-text` says what happened ("The mouse didn't accept the change. Try again.").
+
+### Battery ring
+
+Stroke 2.25 / 3 / 4 px at 28 / 40 / 72 px; the 28 and 40 px rings scale with text size up to 1.5× so the mark never shrinks below its label. Track `ring-track`; level arc from 12 o'clock clockwise, round caps, colour by state. Charging adds a bolt badge (bottom-right, `group` fill, 1 px stroke). No battery (wired, monitors) → track only in `stroke-layer`. Device off → track only, glyph in `text-3`. Last known (read failed) → level arc in `text-3`, no charging badge, chip "Last read 2 min ago". When a new level arrives the arc sweeps to it (400 ms, ease-out); reduced motion jumps.
+
+### Buttons
+
+Standard (group fill, 1 px stroke), primary (accent fill; one per view, the action that moves forward), subtle (transparent, hover fill), icon-only (32 × 32, always with an accessible name and tooltip), danger (subtle with `crit-text`; always followed by a confirmation). Height 32 (× text scale), padding 0 14, 8 px icon gap, label in sentence case.
+
+### Banners
+
+Full-width inside the page, 10 px radius, icon + bold title + one or two sentences + up to two actions. Kinds: neutral (loading, device off), info (`accent-subtle`), warn (busy, community module), crit (error). Copy says what happened and what to do; it never apologises.
+
+### States
+
+| State | Where | Pattern |
+|---|---|---|
+| Empty (no devices) | Main window | Centred mark, "No devices found", one sentence, **Scan again** (primary) + Browse modules |
+| No settings | Device page | Inline empty card: "No settings yet" + why (module knows the device, no settings described) |
+| Loading | Device page | Header shows at once; banner with spinner "Reading settings…" + reason (DDC/CI is slow); skeleton rows matching the expected count, pulsing gently (opacity 1 → 0.55, 1.6 s; static with reduced motion) |
+| Error | Device page | Crit banner "Couldn't read settings from <device>" + Try again (primary) + Open log folder; About section still shown |
+| Device busy | Device page | Warn banner "<Vendor app> is using this mouse" + how to stop it (tray icon, Task Manager › Startup apps) + Try again; settings disabled |
+| Device off | Device page | Neutral banner "The headset is off"; settings disabled; ring shows track only |
+| Unknown device | Own page | USB ID with copy, usage page, capture command with copy, "Open on GitHub" for a Support my device issue; matching community module offered |
+
+### Tray popup
+
+Opens on tray left-click, closes on Esc, focus loss or a second click. Battery devices as 52 px rows (40 px ring, name, status text, large percentage). Quick settings use the normal row components in a group; a write-only device's row says "· last set" after the device name. At large text sizes the footer note wraps above the button. Other devices as compact 36 px rows. Every row opens the device in the main window.
+
+### Dialogs
+
+Only for destructive confirmations (remove module). Title as a question, one sentence of consequence, **Cancel** focused by default, destructive action on the right. Esc cancels.
+
+### Motion
+
+| Token | Value | Use |
+|---|---|---|
+| fast | 120 ms, `cubic-bezier(0.2, 0, 0, 1)` | Hover, press, switch fill |
+| standard | 200 ms, `cubic-bezier(0.16, 1, 0.3, 1)` | Page change (fade + 4 px rise), flyout open (fade + 8 px rise), switch knob |
+| slow | 400 ms, ease-out | Battery ring sweep |
+
+One moment of character: the ring sweep. Reduced motion (Windows **Animation effects** off) sets every duration to 0 and stops spinners and shimmer.
+
+### Keyboard
+
+- Tab order: sidebar (one tab stop; Up/Down/Home/End move, Enter opens) → page content top to bottom → footer actions. **F6** jumps between sidebar and page.
+- Segmented controls and tabs: one tab stop, arrows move. Sliders: arrows step, Page Up/Down ×10, Home/End min/max. Number fields: Up/Down step.
+- Two-tone focus ring on everything: 2 px `text-1` outside + 1 px `group` inside (inverted in dark), offset 1 px.
+- Ctrl+, opens Settings; Esc closes popovers, dialogs and the tray popup.
+
+## Do's and Don'ts
+
+**Do**
+
+- Render every device through the five row components. If a device needs something they can't show, extend the schema, not the UI.
+- Show the battery as ring + number + words.
+- Say where a value came from ("last set") and why something is unavailable (busy, off, slow).
+- Keep one primary button per view.
+- Use real device and module names; brand names only to describe compatibility, never logos.
+
+**Don't**
+
+- No vendor-specific screens, colours, logos or product renders.
+- No RGB/neon decoration, gradients, glass or blur in content.
+- No Save buttons: settings apply when changed.
+- No telemetry prompts, accounts, ratings prompts or "what's new" on launch.
+- No colour-only meaning, no state hidden in a tooltip only.
+- No SF Pro, SF Symbols or Apple artwork.

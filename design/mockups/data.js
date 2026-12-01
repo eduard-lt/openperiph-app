@@ -1,0 +1,86 @@
+// Sample data from the dev machine (PLAN.md hardware table, modules/*/src).
+// Shape mirrors crates/core: DeviceInfo + Battery + SettingDescriptor, plus the
+// Phase 4 schema fields (section, unit, description, quick). Values are mock.
+
+const DEVICES = [
+  {
+    id: 'steelseries:1038:22a1', slug: 'nova7', name: 'Arctis Nova 7', maker: 'SteelSeries', kind: 'Headset',
+    icon: 'headphones', module: 'steelseries', usb: '1038:22a1', battery: { percent: 14, charging: false },
+    writeOnly: true,
+    settings: [
+      { id: 'sidetone', label: 'Sidetone', section: 'Audio', kind: { Choice: ['Off', 'Low', 'Medium', 'High'] },
+        value: 'Low', description: 'How much of your own voice you hear', quick: true },
+      { id: 'mic_volume', label: 'Microphone volume', section: 'Audio', kind: { Range: { min: 0, max: 7, step: 1 } }, value: 5 },
+      { id: 'auto_off', label: 'Turn off when idle', section: 'Power',
+        kind: { Choice: ['Never', '1 min', '5 min', '10 min', '15 min', '30 min', '60 min'] }, value: '30 min' },
+    ],
+  },
+  {
+    id: 'razer:1532:00ab', slug: 'basilisk', name: 'Basilisk V3 Pro', maker: 'Razer', kind: 'Mouse',
+    icon: 'mouse', module: 'razer', usb: '1532:00ab', battery: { percent: 71, charging: true },
+    settings: [
+      { id: 'dpi', label: 'DPI', section: 'Sensor', kind: { Range: { min: 100, max: 30000, step: 50 } }, value: 1600,
+        unit: 'DPI', description: 'Pointer speed of the sensor' },
+      { id: 'polling_rate', label: 'Polling rate', section: 'Sensor', kind: { Choice: ['125 Hz', '500 Hz', '1000 Hz'] },
+        value: '1000 Hz', description: 'Higher is smoother and uses more battery' },
+    ],
+  },
+  {
+    id: 'logitech-hidpp:046d:c08b:ff', slug: 'g502', name: 'G502 HERO', maker: 'Logitech', kind: 'Mouse',
+    icon: 'mouse', module: 'logitech-hidpp', usb: '046d:c08b', battery: null, connection: 'Wired',
+    busyBy: 'Logitech G HUB',
+    settings: [
+      { id: 'dpi', label: 'DPI', section: 'Sensor', kind: { Range: { min: 100, max: 25600, step: 50 } }, value: 2400,
+        unit: 'DPI', description: 'Pointer speed of the sensor' },
+    ],
+  },
+  {
+    id: 'logitech-hidpp:046d:c333:ff', slug: 'g610', name: 'G610 Orion', maker: 'Logitech', kind: 'Keyboard',
+    icon: 'keyboard', module: 'logitech-hidpp', usb: '046d:c333', battery: null, connection: 'Wired',
+    settings: [],
+    noSettingsNote: 'The Logitech module recognises this keyboard but has no settings for it yet. Backlight support is planned.',
+  },
+  {
+    id: 'via:320f:5055', slug: 'qk75', name: 'QwertyKey75', maker: 'RDR', kind: 'Keyboard',
+    icon: 'keyboard', module: 'via', usb: '320f:5055', battery: null, connection: 'Wired',
+    settings: [
+      { id: 'protocol', label: 'VIA protocol', section: 'Keyboard', kind: 'Info', value: '11' },
+      { id: 'layers', label: 'Keymap layers', section: 'Keyboard', kind: 'Info', value: '4' },
+    ],
+  },
+  {
+    id: 'ddc:monitor-1', slug: 'mon1', name: 'Monitor 1', maker: 'DDC/CI', kind: 'Monitor',
+    icon: 'monitor', module: 'ddc', usb: null, battery: null, connection: 'DisplayPort',
+    settings: [
+      { id: 'brightness', label: 'Brightness', section: 'Display', kind: { Range: { min: 0, max: 100, step: 1 } }, value: 70, unit: '%', quick: true },
+      { id: 'contrast', label: 'Contrast', section: 'Display', kind: { Range: { min: 0, max: 100, step: 1 } }, value: 75, unit: '%' },
+    ],
+  },
+  {
+    id: 'ddc:monitor-2', slug: 'mon2', name: 'Monitor 2', maker: 'DDC/CI', kind: 'Monitor',
+    icon: 'monitor', module: 'ddc', usb: null, battery: null, connection: 'HDMI',
+    settings: [
+      { id: 'brightness', label: 'Brightness', section: 'Display', kind: { Range: { min: 0, max: 100, step: 1 } }, value: 55, unit: '%', quick: true },
+      { id: 'contrast', label: 'Contrast', section: 'Display', kind: { Range: { min: 0, max: 100, step: 1 } }, value: 75, unit: '%' },
+    ],
+  },
+];
+
+const UNKNOWN = [
+  { slug: 'mystic', name: 'MYSTIC LIGHT', maker: 'MSI', usb: '1462:7d77', usagePage: '0xff00', interfaces: 1, icon: 'cpu' },
+];
+
+const MODULES = {
+  installed: [
+    { id: 'via', name: 'VIA keyboards', version: '0.1.0', tier: 'Built-in', perm: 'Keyboards with the VIA raw HID interface (page ff60)', devices: 1 },
+    { id: 'ddc', name: 'Monitors (DDC/CI)', version: '0.1.0', tier: 'Built-in', perm: 'Monitors over DDC/CI, no USB access', devices: 2 },
+    { id: 'hid-battery', name: 'Standard HID battery', version: '0.1.0', tier: 'Built-in', perm: 'Battery reports from any HID device, read only', devices: 0 },
+    { id: 'steelseries', name: 'SteelSeries', version: '0.1.0', tier: 'Verified', perm: 'SteelSeries devices (1038), page ffc0', devices: 1 },
+    { id: 'razer', name: 'Razer', version: '0.1.0', tier: 'Verified', perm: 'Razer devices (1532), interface 0', devices: 1, update: '0.2.0' },
+    { id: 'logitech-hidpp', name: 'Logitech HID++', version: '0.1.0', tier: 'Verified', perm: 'Logitech devices (046d), pages ff00 and ff43', devices: 2 },
+  ],
+  available: [
+    { id: 'msi-mystic-light', name: 'MSI Mystic Light', version: '0.1.0', tier: 'Community', perm: 'MSI devices (1462), page ff00', match: true },
+    { id: 'corsair', name: 'Corsair', version: '0.1.0', tier: 'Community', perm: 'Corsair devices (1b1c)' },
+  ],
+};

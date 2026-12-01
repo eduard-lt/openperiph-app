@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenPeriph — tray popup</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="ui.css">
+<script src="shared.js"></script>
+<script src="data.js"></script>
+<script src="render.js"></script>
+<style>
+  body { min-height: 100vh; }
+  .desk { position: fixed; inset: 0; background: var(--wallpaper); }
+  .taskbar { position: fixed; left: 0; right: 0; bottom: 0; height: 48px; background: var(--bg-mica);
+    border-top: 1px solid var(--stroke-layer); display: flex; align-items: center; justify-content: flex-end; padding: 0 12px; gap: 4px; }
+  .taskbar .tray-icon { width: 40px; height: 40px; border-radius: 4px; display: grid; place-items: center; background: var(--bg-hover); }
+  .taskbar .clock { font-size: var(--fs-caption); line-height: 16px; text-align: right; padding: 0 8px; color: var(--text-1); }
+  .flyout { position: fixed; right: 12px; bottom: 60px; width: 360px; background: var(--bg-flyout); border: 1px solid var(--stroke-layer);
+    border-radius: var(--r-window); box-shadow: var(--shadow-flyout); display: flex; flex-direction: column;
+    max-height: calc(100vh - 72px); overflow: auto; scrollbar-width: thin;
+    animation: fly-in var(--dur-std) var(--ease-out); }
+  @keyframes fly-in { from { opacity: 0; transform: translateY(8px); } }
+  .fly-head { display: flex; align-items: center; gap: 8px; padding: 14px 16px 6px; }
+  .fly-head h1 { font-size: var(--fs-body); font-weight: var(--fw-semibold); flex: 1; }
+  .fly-sec { padding: 4px 8px; }
+  .fly-sec h2 { font-size: var(--fs-caption); line-height: var(--lh-caption); color: var(--text-3); font-weight: var(--fw-medium); padding: 8px 8px 4px; }
+  .dev { display: flex; align-items: center; gap: 12px; padding: 6px 8px; border-radius: var(--r-control); text-decoration: none; color: inherit; }
+  .dev:hover { background: var(--bg-hover); }
+  .dev .t { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .dev .t small { font-size: var(--fs-caption); line-height: var(--lh-caption); color: var(--text-2); }
+  .dev .t small.crit { color: var(--crit-text); }
+  .dev .pct { font-size: var(--fs-subtitle); font-weight: var(--fw-semibold); }
+  .dev.compact { padding: 4px 8px; }
+  .quick { margin: 4px 8px 8px; background: var(--bg-group); border: 1px solid var(--stroke-layer); border-radius: var(--r-group); }
+  .quick .row { min-height: 48px; padding: 8px 12px; }
+  .quick .row.stack { gap: 4px; }
+  .quick .numfield { height: 28px; }
+  .quick .numfield input { width: 40px; }
+  .quick .segmented button { padding: 0 9px; }
+  .quick .bounds { display: none; }
+  .fly-foot { position: sticky; bottom: 0; margin-top: auto; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--stroke-divider);
+    background: var(--bg-mica); border-radius: 0 0 var(--r-window) var(--r-window); }
+  /* Scroll cue: the footer lifts with an upward shadow while content continues underneath it */
+  .fly-foot.more { box-shadow: 0 -6px 14px rgba(0, 0, 0, 0.14); border-top-color: var(--stroke-layer); }
+  [data-theme="dark"] .fly-foot.more { box-shadow: 0 -6px 14px rgba(0, 0, 0, 0.5); }
+  .fly-foot .note { flex: 1 1 calc(150px * var(--text-scale)); font-size: var(--fs-caption); color: var(--text-2); }
+</style>
+</head>
+<body>
+<div class="desk"></div>
+<section class="flyout" role="dialog" aria-label="OpenPeriph devices" id="fly"></section>
+<div class="taskbar" aria-hidden="true">
+  <span class="tray-icon" id="tray-ic"></span>
+  <span class="clock num">18:42<br>01/12/2026</span>
+</div>
+<script>
+document.getElementById('tray-ic').innerHTML = appMark(18);
+const withBattery = DEVICES.filter((d) => d.battery);
+const others = DEVICES.filter((d) => !d.battery);
+const quick = [];
+// Write-only devices say so here too: the value is the last one set, not read.
+for (const d of DEVICES) for (const s of d.settings) if (s.quick) quick.push({ ...s, description: d.writeOnly ? `${d.name} · last set` : d.name, section: 'Quick' });
+
+function devRow(d) {
+  const st = batteryState(d.battery);
+  const status = d.battery
+    ? `<small class="${st === 'crit' ? 'crit' : ''}">${d.battery.charging ? 'Charging' : st === 'crit' ? 'Low battery, charge soon' : 'On battery'}</small>`
+    : `<small>${esc(d.connection)}</small>`;
+  return `<a class="dev" href="app.html#device/${d.slug}" aria-label="${esc(d.name)}, ${batteryText(d)}${st === 'crit' ? ', low battery' : ''}. Open settings">
+    ${ring(d, 40)}<span class="t"><span>${esc(d.name)}</span>${status}</span>
+    <span class="pct num" aria-hidden="true">${d.battery.percent} %</span></a>`;
+}
+function compactRow(d) {
+  return `<a class="dev compact" href="app.html#device/${d.slug}" aria-label="${esc(d.name)}, ${esc(d.connection)}. Open settings">
+    ${ring(d, 28)}<span class="t"><span>${esc(d.name)}</span></span><small style="color:var(--text-2);font-size:var(--fs-caption)">${esc(d.kind)}</small></a>`;
+}
+
+document.getElementById('fly').innerHTML = `
+  <div class="fly-head">${appMark(18)}<h1>OpenPeriph</h1>
+    <a class="btn subtle icon-btn" href="app.html#settings" aria-label="Settings" title="Settings">${icon('settings')}</a></div>
+  <div class="fly-sec"><h2>Battery</h2>${withBattery.map(devRow).join('')}</div>
+  <div class="quick" role="group" aria-label="Quick settings">${quick.map(renderSetting).join('')}</div>
+  <div class="fly-sec" style="padding-bottom:8px"><h2>Also connected</h2>${others.map(compactRow).join('')}</div>
+  <div class="fly-foot"><span class="note">Changes apply right away</span>
+    <a class="btn primary" href="app.html">${icon('appWindow')} Open OpenPeriph</a></div>`;
+wire(document.getElementById('fly'));
+// Scroll cue: fade above the footer while more content sits below it.
+const fly = document.getElementById('fly'), foot = fly.querySelector('.fly-foot');
+const cue = () => foot.classList.toggle('more', fly.scrollHeight - fly.scrollTop - fly.clientHeight > 4);
+fly.addEventListener('scroll', cue); new ResizeObserver(cue).observe(fly); document.fonts.ready.then(cue); cue();
+stageNote();
+</script>
+</body>
+</html>

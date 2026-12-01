@@ -3,7 +3,7 @@
 One small, open app for mice, keyboards, headsets and monitors of any brand.
 Background service + on-demand UI + installable modules. See [ARCHITECTURE.md](ARCHITECTURE.md) for the design.
 
-Status: **Phases 0–1 done.** **Phase 2 in review**: SteelSeries, Razer and Logitech (wired G502 HERO, G610) work on the dev machine. Next: Phase 3 / 4.
+Status: **Phases 0–1 done.** **Phase 2 in review**: SteelSeries, Razer and Logitech (wired G502 HERO, G610) work on the dev machine. **Phase 3 (design) in review**: [DESIGN.md](DESIGN.md) and mockups in `design/mockups/`. Next: Phase 4.
 
 ---
 
@@ -100,19 +100,19 @@ Measured on the dev machine (release build, 1 keyboard + 2 monitors): binary 0.8
 
 Tools: `/impeccable` and `/apple-design` (both installed).
 
-- [ ] Impeccable: design direction. Calm, utility-first, Apple-inspired, at home on Windows 11 (light/dark, Mica-like surfaces)
-- [ ] `DESIGN.md`: colour tokens (light/dark), type scale (Inter), spacing, radii, elevation, motion, icon set (open licence, e.g. Lucide/Phosphor)
-- [ ] HTML mockups of every screen:
-  - Tray popup: device list with battery rings, quick toggles
-  - Main window: device sidebar + device page rendered from the settings schema (slider, toggle, choice, info)
+- [x] Impeccable: design direction. Calm, utility-first, Apple-inspired, at home on Windows 11 (light/dark, Mica-like surfaces). Product context in [PRODUCT.md](PRODUCT.md); signature element: the **battery ring** (device glyph + charge in one arc), which is also the app mark
+- [x] `DESIGN.md`: colour tokens (light/dark), type scale (Inter, bundled under OFL in `design/mockups/fonts/`), spacing, radii, elevation, motion, icon set (Lucide, ISC), keyboard rules
+- [x] HTML mockups of every screen (`design/mockups/index.html`, light and dark, all sample data from the dev machine):
+  - Tray popup: device list with battery rings, quick settings
+  - Main window: device sidebar + device page rendered from the settings schema (slider, toggle, choice, info) by one generic renderer
   - Onboarding: scan → "We found…" → choose modules → permissions → done
-  - Modules page: installed / available, permissions, update, remove
-  - Unknown device page: VID/PID with copy button, "Help add support" link
-  - App settings: start with Windows, theme, notifications, updates (off), about
-  - Empty, loading, error and "device busy (vendor app running)" states
-- [ ] apple-design review of the mockups (HIG: layout, accessibility, dark mode, controls). Fix Critical/High findings
-- [ ] Accessibility: contrast AA, keyboard-only navigation, screen reader labels on every control
-- [ ] Map each `SettingKind` to a component so the UI stays generic
+  - Modules page: installed / available, permissions, update, remove (with confirmation)
+  - Unknown device page: VID/PID with copy button, capture command, "Help add support" link
+  - App settings: start with Windows, theme, accent, notifications, updates (off), about
+  - Empty, loading, error, "device busy (vendor app running)" and "device off" states; narrow window (sidebar rail) and 200 % text size
+- [x] apple-design review of the mockups (HIG: layout, accessibility, dark mode, controls). All Critical/High findings fixed; report in [design/reviews/apple-design-review.md](design/reviews/apple-design-review.md)
+- [x] Accessibility: contrast AA (computed table in DESIGN.md), keyboard-only navigation (roving sidebar focus, F6, arrow keys in segmented/tabs), screen reader names on every control (checked by script on every screen), Windows text size (checked at 150 % and 200 %) and contrast themes
+- [x] Map each `SettingKind` to a component so the UI stays generic: Range → slider + number field, Toggle → switch, Choice → segmented or menu, Info → read-only value (+ copy), Color → swatch + popover (DESIGN.md › Components). Proposes a `quick` schema flag for the tray
 
 **Done when:** `DESIGN.md` and the approved mockups exist for every screen above, and the apple-design review has no Critical/High findings left.
 
@@ -251,6 +251,6 @@ Phase 0 ─► Phase 1 ─► Phase 2 ─► Phase 4 ─► Phase 5 ─► Phase
 ## Open questions
 
 1. GitHub organisation/repo name (`openperiph-app`?).
-2. Logo and icon (do it in Phase 3 with Impeccable).
+2. ~~Logo and icon~~: Phase 3 proposes an app mark (the battery ring left open, DESIGN.md › Shapes); a final app icon for the installer is still open.
 3. Who reviews Verified modules once there are other contributors?
 4. Per-app profiles: Phase 5 or after v1.0?

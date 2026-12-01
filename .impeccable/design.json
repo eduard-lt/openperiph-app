@@ -1,0 +1,110 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-01T16:34:46.500050+00:00",
+  "title": "Design System: OpenPeriph",
+  "extensions": {
+    "colorMeta": {
+      "accent": {
+        "role": "primary",
+        "displayName": "OpenPeriph Indigo",
+        "canonical": "#4F5BD5",
+        "dark": "#8B95FF"
+      },
+      "mica": {
+        "role": "neutral",
+        "displayName": "Mica base",
+        "canonical": "#EEF0F5",
+        "dark": "#1B1D23"
+      },
+      "ok": {
+        "role": "status",
+        "displayName": "Battery ok",
+        "canonical": "#278A4F",
+        "dark": "#5BD08A"
+      },
+      "warn": {
+        "role": "status",
+        "displayName": "Battery getting low",
+        "canonical": "#C07800",
+        "dark": "#F0B44C"
+      },
+      "crit": {
+        "role": "status",
+        "displayName": "Battery low / error",
+        "canonical": "#D93A3A",
+        "dark": "#FF7A7A"
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "Device name and onboarding titles only."
+      },
+      "code": {
+        "displayName": "Code",
+        "purpose": "Identifiers and commands only."
+      }
+    },
+    "shadows": [
+      {
+        "name": "flyout",
+        "value": "0 8px 24px rgba(20,22,30,0.14)",
+        "dark": "0 8px 24px rgba(0,0,0,0.45)",
+        "purpose": "Tray popup, menus, popovers."
+      },
+      {
+        "name": "dialog",
+        "value": "0 24px 48px rgba(20,22,30,0.22)",
+        "dark": "0 24px 48px rgba(0,0,0,0.55)",
+        "purpose": "Windows and confirmation dialogs."
+      },
+      {
+        "name": "thumb",
+        "value": "0 1px 3px rgba(20,22,30,0.25)",
+        "purpose": "Slider thumb."
+      }
+    ],
+    "motion": [
+      {
+        "name": "fast",
+        "value": "120ms cubic-bezier(0.2,0,0,1)",
+        "purpose": "Hover, press."
+      },
+      {
+        "name": "standard",
+        "value": "200ms cubic-bezier(0.16,1,0.3,1)",
+        "purpose": "Page change, flyout open, switch knob."
+      },
+      {
+        "name": "slow",
+        "value": "400ms cubic-bezier(0.16,1,0.3,1)",
+        "purpose": "Battery ring sweep (signature)."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "rail",
+        "value": "860px",
+        "purpose": "Window width below which the sidebar collapses to a ring rail."
+      }
+    ],
+    "focusRing": {
+      "value": "2px solid text-1, offset 1px, plus 1px inner group-colour ring",
+      "purpose": "Every focusable element, both themes."
+    },
+    "textScale": {
+      "source": "Windows UISettings.TextScaleFactor",
+      "range": "1.0-2.25",
+      "purpose": "Multiplies type, control and row heights."
+    },
+    "narrative": {
+      "northStar": "A peripheral utility that feels like part of Windows 11; one generic page renders every device.",
+      "signature": "The battery ring: device glyph and battery gauge in one thin arc; the app mark is the ring left open.",
+      "rules": [
+        "One colour, one meaning: green/amber/red only for battery state and matching banners.",
+        "Never colour alone: ring + number + words.",
+        "Every SettingKind maps to exactly one component."
+      ]
+    }
+  }
+}

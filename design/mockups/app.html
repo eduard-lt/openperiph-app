@@ -1,0 +1,310 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenPeriph — main window</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="ui.css">
+<script src="shared.js"></script>
+<script src="data.js"></script>
+<script src="render.js"></script>
+</head>
+<body>
+<div class="stage">
+  <div class="window">
+    <header class="titlebar">
+      <span id="tb-mark"></span><span class="app-name">OpenPeriph</span>
+      <div class="caption" aria-hidden="true">
+        <button tabindex="-1" title="Minimise"><svg class="icon" viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
+        <button tabindex="-1" title="Maximise"><svg class="icon" viewBox="0 0 24 24"><rect width="13" height="13" x="5.5" y="5.5" rx="1.5"/></svg></button>
+        <button tabindex="-1" class="close" title="Close"><svg class="icon" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+      </div>
+    </header>
+    <div class="body">
+      <nav class="sidebar" id="sidebar" aria-label="Devices and app"></nav>
+      <main class="content" id="content" tabindex="-1"></main>
+    </div>
+  </div>
+</div>
+<div class="sr-only" aria-live="polite" id="live"></div>
+<script>
+document.getElementById('tb-mark').innerHTML = appMark(16);
+const qw = new URLSearchParams(location.search).get('w');
+if (qw) document.querySelector('.window').style.width = qw + 'px';
+
+function route() {
+  const h = location.hash.replace(/^#\/?/, '') || 'device/basilisk';
+  const [kind, slug, variant] = h.split('/');
+  return { kind, slug, variant };
+}
+
+function navItem(href, inner, current, label) {
+  return `<a class="nav-item" href="#${href}"${current ? ' aria-current="page"' : ''}${label ? ` aria-label="${esc(label)}" title="${esc(label)}"` : ''}>${inner}</a>`;
+}
+
+function renderSidebar(r) {
+  const empty = r.kind === 'empty';
+  const devs = empty ? [] : DEVICES;
+  let html = `<div class="nav-label" id="nav-dev">Devices</div>`;
+  if (!devs.length) html += `<p class="nav-item" style="color:var(--text-3)">No devices</p>`;
+  for (const d of devs) {
+    const offline = r.slug === d.slug && r.variant === 'offline';
+    const stale = r.slug === d.slug && r.variant === 'error';
+    const dd = offline ? { ...d, offline: true, offlineText: 'Headset off' } : stale ? { ...d, stale: true } : d;
+    const cur = r.kind === 'device' && r.slug === d.slug;
+    const meta = d.battery && !offline ? `<span class="meta num">${d.battery.percent} %</span>` : '';
+    html += navItem(`device/${d.slug}`, `${ring(dd, 28)}<span class="name">${esc(d.name)}</span>${meta}`, cur,
+      `${d.name}, ${batteryText(dd)}`);
+  }
+  if (!empty) html += navItem(`unknown/${UNKNOWN[0].slug}`,
+    `${icon('help', 'icon-20')}<span class="name">Unknown devices</span><span class="count num" aria-hidden="true">${UNKNOWN.length}</span>`,
+    r.kind === 'unknown', `Unknown devices, ${UNKNOWN.length}`);
+  html += `<div class="spacer"></div>`;
+  html += navItem('modules', `${icon('package', 'icon-20')}<span class="name">Modules</span>`, r.kind === 'modules');
+  html += navItem('settings', `${icon('settings', 'icon-20')}<span class="name">Settings</span>`, r.kind === 'settings');
+  const sb = document.getElementById('sidebar');
+  sb.innerHTML = html;
+  // One tab stop for the whole list; Up/Down/Home/End move inside it (Windows NavigationView).
+  const items = [...sb.querySelectorAll('a.nav-item')];
+  const cur = items.find((a) => a.getAttribute('aria-current')) || items[0];
+  items.forEach((a, i) => {
+    a.tabIndex = a === cur ? 0 : -1;
+    a.addEventListener('keydown', (e) => {
+      const j = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: items.length - 1 }[e.key];
+      if (j === undefined) return;
+      e.preventDefault();
+      const t = items[(j + items.length) % items.length];
+      items.forEach((x) => { x.tabIndex = x === t ? 0 : -1; });
+      t.focus();
+    });
+  });
+}
+// F6 moves focus between the sidebar and the page.
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'F6') return;
+  e.preventDefault();
+  const inSide = document.getElementById('sidebar').contains(document.activeElement);
+  if (inSide) document.getElementById('content').focus();
+  else document.querySelector('#sidebar a[tabindex="0"]').focus();
+});
+
+function deviceHeader(d) {
+  const b = d.battery;
+  const st = batteryState(b);
+  let chips = '';
+  if (d.offline) chips = `<span class="chip">${icon('power')} ${esc(d.offlineText)}</span>`;
+  else if (d.stale) chips = `<span class="chip">Last read 2 min ago</span>`;
+  else if (b && b.charging) chips = `<span class="chip ok">${icon('zap')} Charging</span>`;
+  else if (st === 'crit') chips = `<span class="chip crit">${icon('alert')} Low battery</span>`;
+  else if (st === 'warn') chips = `<span class="chip warn">Battery getting low</span>`;
+  const charge = b && !d.offline ? `<span class="charge num">${b.percent} %</span>` :
+    `<span class="sub">${esc(d.offline ? '' : d.connection || '')}</span>`;
+  return `<header class="page-header">${ring(d, 72)}
+    <div class="titles"><h1>${esc(d.name)}</h1>
+      <span class="sub">${esc(d.maker)} · ${esc(d.kind)} · <span style="white-space:nowrap"><code>${esc(d.module)}</code>&nbsp;module</span></span>
+      <div class="status">${charge}${chips}</div></div></header>`;
+}
+
+function aboutSection(d) {
+  const rows = [
+    { id: 'module', label: 'Module', kind: 'Info', value: d.module, section: 'About this device', mono: true },
+    { id: 'devid', label: 'Device ID', kind: 'Info', value: d.id, section: 'About this device', mono: true, copy: true },
+  ];
+  if (d.usb) rows.push({ id: 'usb', label: 'USB ID', kind: 'Info', value: d.usb, section: 'About this device', mono: true, copy: true });
+  return renderSections(rows);
+}
+
+function skeletonSection(n) {
+  const row = `<div class="row"><div class="label" style="gap:6px"><span class="skeleton" style="width:120px;height:12px"></span>
+    <span class="skeleton" style="width:200px;height:10px"></span></div><span class="skeleton" style="width:140px;height:24px"></span></div>`;
+  return `<section class="section"><span class="skeleton" style="width:80px;height:12px;margin:4px"></span>
+    <div class="group">${row.repeat(n)}</div></section>`;
+}
+
+function pageDevice(r) {
+  let d = DEVICES.find((x) => x.slug === r.slug) || DEVICES[0];
+  const v = r.variant;
+  if (v === 'offline') d = { ...d, offline: true, offlineText: 'Headset off' };
+  if (v === 'error') d = { ...d, stale: true };
+  let body = '';
+
+  if (v === 'busy') {
+    body += `<div class="banner warn" role="status">${icon('lock')}<div class="text">
+      <strong>${esc(d.busyBy || 'Another app')} is using this ${esc(d.kind.toLowerCase())}</strong>
+      <p>While it runs, OpenPeriph can't read or change settings. Quit ${esc(d.busyBy || 'it')} from its tray icon, or stop it starting with Windows in Task Manager → Startup apps.</p>
+      <div class="actions"><button class="btn primary">${icon('refresh')} Try again</button>
+      <button class="btn subtle">${icon('external')} How to stop ${esc(d.busyBy || 'it')}</button></div></div></div>`;
+  }
+  if (v === 'error') {
+    body += `<div class="banner crit" role="alert">${icon('alertCircle')}<div class="text">
+      <strong>Couldn't read settings from ${esc(d.name)}</strong>
+      <p>The ${esc(d.kind.toLowerCase())} didn't answer. Unplug it and plug it back in, then try again. If it keeps happening, the log shows what went wrong.</p>
+      <div class="actions"><button class="btn primary">${icon('refresh')} Try again</button>
+      <button class="btn subtle">${icon('folder')} Open log folder</button></div></div></div>`;
+    body += aboutSection(d);
+    return deviceHeader(d) + body;
+  }
+  if (v === 'loading') {
+    body += `<div class="banner" role="status" aria-live="polite"><span class="spinner" aria-hidden="true"></span><div class="text">
+      <strong>Reading settings…</strong><p>Monitors answer over DDC/CI, which can take a few seconds.</p></div></div>`;
+    body += skeletonSection(2);
+    return deviceHeader(d) + body;
+  }
+  if (v === 'offline') {
+    body += `<div class="banner" role="status">${icon('power')}<div class="text"><strong>The headset is off</strong>
+      <p>The wireless receiver is connected, but the headset isn't. Turn it on to change its settings.</p></div></div>`;
+  }
+
+  if (d.settings.length) {
+    const note = 'This headset can’t report its settings, so these are the values OpenPeriph last set.';
+    const foot = d.writeOnly ? Object.fromEntries(d.settings.map((s) => [s.section, note])) : {};
+    body += renderSections(d.settings, { foot, disabled: v === 'busy' || v === 'offline' });
+  } else {
+    body += `<div class="group"><div class="empty inline"><div class="mark">${icon('settings', 'icon-20')}</div>
+      <h2>No settings yet</h2><p>${esc(d.noSettingsNote || 'This module doesn’t describe any settings for this device.')}</p></div></div>`;
+  }
+  body += aboutSection(d);
+  return deviceHeader(d) + body;
+}
+
+function pageUnknown(r) {
+  const u = UNKNOWN.find((x) => x.slug === r.slug) || UNKNOWN[0];
+  const cmd = `openperiph capture ${u.usb}`;
+  return `<header class="page-header">${ring({ icon: u.icon, battery: null }, 72)}
+      <div class="titles"><h1>${esc(u.name)}</h1><span class="sub">${esc(u.maker)} · Unknown device</span>
+      <div class="status"><span class="chip">No module supports this device yet</span></div></div></header>
+    <div class="banner info" role="note">${icon('package')}<div class="text"><strong>A community module may support it</strong>
+      <p>“MSI Mystic Light” matches this USB ID. Community modules aren’t reviewed by the OpenPeriph maintainers.</p>
+      <div class="actions"><a class="btn" href="#modules/available">View in Modules</a></div></div></div>
+    ${renderSections([
+      { label: 'USB ID', kind: 'Info', value: u.usb, section: 'Identification', mono: true, copy: true, description: 'Vendor ID and product ID' },
+      { label: 'Usage page', kind: 'Info', value: u.usagePage, section: 'Identification', mono: true },
+      { label: 'Interfaces', kind: 'Info', value: String(u.interfaces), section: 'Identification' },
+    ])}
+    <section class="section" aria-labelledby="help-h"><h2 id="help-h">Help add support</h2>
+      <div class="group">
+        <div class="row stack"><div class="label"><span>Record what the device says</span>
+          <span class="desc">Run this in a terminal. It only reads from the device and never changes its settings.</span></div>
+          <div class="info-value" style="justify-content:space-between;background:var(--bg-mica);border-radius:6px;padding:6px 6px 6px 12px">
+            <code class="v" style="color:var(--text-1)">${esc(cmd)}</code>
+            <button class="btn subtle icon-btn" aria-label="Copy command" title="Copy" data-copy="${esc(cmd)}">${icon('copy')}</button></div></div>
+        <div class="row"><div class="label"><span>Open a “Support my device” request</span>
+          <span class="desc">Attach the capture files. You can read them first: they’re plain text.</span></div>
+          <div class="control"><button class="btn">${icon('external')} Open on GitHub</button></div></div>
+      </div></section>`;
+}
+
+function moduleRow(m, avail) {
+  const tierChip = m.tier === 'Community'
+    ? `<span class="chip warn">Community</span>`
+    : m.tier === 'Verified' ? `<span class="chip accent">Verified</span>` : `<span class="chip">Built-in</span>`;
+  let actions = '';
+  if (avail) actions = `<button class="btn${m.match ? ' primary' : ''}" aria-label="Install ${esc(m.name)}">${icon('download')} Install</button>`;
+  else if (m.tier !== 'Built-in') {
+    actions = (m.update ? `<button class="btn primary" aria-label="Update ${esc(m.name)} to ${m.update}">Update to ${m.update}</button>` : '') +
+      `<button class="btn subtle icon-btn danger" aria-label="Remove ${esc(m.name)}" title="Remove" data-remove="${esc(m.name)}" data-count="${m.devices}">${icon('trash')}</button>`;
+  }
+  const used = avail ? (m.match ? 'Matches 1 unknown device' : 'No matching devices') :
+    m.devices ? `${m.devices} device${m.devices > 1 ? 's' : ''}` : 'No devices connected';
+  const lead = { 'Built-in': 'package', Verified: 'shield', Community: 'users' }[m.tier];
+  return `<div class="row"><span class="mod-icon" title="${m.tier}">${icon(lead, 'icon-20')}</span>
+    <div class="label" style="gap:2px"><span style="display:flex;gap:8px;align-items:center"><strong style="font-weight:600">${esc(m.name)}</strong>
+      <span class="num" style="color:var(--text-3);font-size:var(--fs-caption)">${m.version}</span>${tierChip}</span>
+      <span class="perm">${icon('lock')} Can talk to: ${esc(m.perm)}</span>
+      <span class="desc" style="font-size:var(--fs-caption);color:var(--text-2)">${used}</span></div>
+    <div class="control">${actions}</div></div>`;
+}
+
+function pageModules(r) {
+  const avail = r.slug === 'available';
+  return `<header class="page-header"><div class="titles"><h1 class="title">Modules</h1>
+      <span class="sub">Device support you’ve installed. A module can only talk to the devices it lists.</span></div></header>
+    <div>
+      <div style="display:flex;align-items:flex-end;gap:8px;border-bottom:1px solid var(--stroke-layer)">
+      <div class="tabs" role="tablist" aria-label="Modules" style="flex:1;border:0">
+        <button role="tab" id="t-inst" aria-controls="p-inst" aria-selected="${!avail}" tabindex="${avail ? -1 : 0}">Installed <span class="num" style="color:var(--text-3)">${MODULES.installed.length}</span></button>
+        <button role="tab" id="t-av" aria-controls="p-av" aria-selected="${avail}" tabindex="${avail ? 0 : -1}">Available <span class="num" style="color:var(--text-3)">${MODULES.available.length}</span></button>
+      </div>
+      <button class="btn subtle" style="margin-bottom:4px">${icon('file')} Install from file…</button>
+      <button class="btn subtle" style="margin-bottom:4px">${icon('refresh')} Check for updates</button></div>
+      <div id="p-inst" role="tabpanel" aria-labelledby="t-inst" ${avail ? 'hidden' : ''} style="padding-top:16px">
+        <div class="group">${MODULES.installed.map((m) => moduleRow(m, false)).join('')}</div>
+      </div>
+      <div id="p-av" role="tabpanel" aria-labelledby="t-av" ${avail ? '' : 'hidden'} style="padding-top:16px;display:flex;flex-direction:column;gap:12px">
+        <div class="banner warn">${icon('users')}<div class="text"><strong>Community modules aren’t reviewed</strong>
+          <p>They run in a sandbox and can only open the devices they list, but nobody has checked what they send to those devices.</p></div></div>
+        <div class="group">${MODULES.available.map((m) => moduleRow(m, true)).join('')}</div>
+        <p class="foot" style="font-size:var(--fs-caption);color:var(--text-2);padding:0 4px">The module list is downloaded from GitHub only when you open this tab.</p>
+      </div>
+    </div>`;
+}
+
+function pageSettings() {
+  const S = [
+    { label: 'Start with Windows', section: 'General', kind: 'Toggle', value: false, description: 'Runs the background service when you sign in' },
+    { label: 'Appearance', section: 'General', kind: { Choice: ['System', 'Light', 'Dark'] }, value: 'System' },
+    { label: 'Accent colour', section: 'General', kind: { Choice: ['OpenPeriph', 'Windows'] }, value: 'OpenPeriph', description: 'Use your Windows accent colour instead' },
+    { label: 'Low-battery alerts', section: 'Notifications', kind: 'Toggle', value: true, description: 'One notification per discharge' },
+    { label: 'Alert at', section: 'Notifications', kind: { Range: { min: 5, max: 50, step: 5 } }, value: 15, unit: '%' },
+    { label: 'Check for updates', section: 'Updates', kind: 'Toggle', value: false,
+      description: 'Off by default. When on, compares versions with GitHub once a day. Never downloads by itself.' },
+  ];
+  return `<header class="page-header"><div class="titles"><h1 class="title">Settings</h1></div></header>
+    ${renderSections(S)}
+    <section class="section" aria-labelledby="ab-h"><h2 id="ab-h">About</h2><div class="group">
+      <div class="row"><span class="mod-icon" style="background:var(--accent-subtle);border:0">${appMark(22)}</span>
+        <div class="label"><strong style="font-weight:600">OpenPeriph</strong><span class="desc num">Version 0.1.0 · MIT OR Apache-2.0</span></div>
+        <div class="control"><button class="btn">${icon('external')} Source code</button></div></div>
+      <div class="row"><div class="label"><span>Privacy</span><span class="desc">No telemetry and no account. Nothing leaves this PC unless you check for updates or open the module list.</span></div></div>
+      <div class="row"><div class="label"><span>Logs</span><span class="desc">Kept for 7 days on this PC</span></div>
+        <div class="control"><button class="btn">${icon('folder')} Open folder</button></div></div>
+    </div></section>`;
+}
+
+function pageEmpty() {
+  return `<div class="empty" style="padding-top:120px"><div class="mark">${icon('search', 'icon-24')}</div>
+    <h2>No devices found</h2>
+    <p>OpenPeriph looks for mice, keyboards, headsets and monitors whenever they connect. Plug one in, or scan again.</p>
+    <div class="actions"><button class="btn primary">${icon('refresh')} Scan again</button>
+    <a class="btn" href="#modules/available">Browse modules</a></div></div>`;
+}
+
+function render() {
+  const r = route();
+  renderSidebar(r);
+  const page = { device: pageDevice, unknown: pageUnknown, modules: pageModules, settings: pageSettings, empty: pageEmpty }[r.kind] || pageDevice;
+  const c = document.getElementById('content');
+  c.innerHTML = `<div class="page enter">${page(r)}</div>`;
+  // Disabled, not hidden: screen readers still read the last values.
+  c.querySelectorAll('.disabled-group').forEach((g) => g.querySelectorAll('input, button, select').forEach((el) => { el.disabled = true; }));
+  wire(c);
+  c.querySelectorAll('[data-remove]').forEach((b) => b.addEventListener('click', () => confirmRemove(b)));
+  c.scrollTop = 0;
+  const h1 = c.querySelector('h1, h2');
+  document.getElementById('live').textContent = h1 ? h1.textContent : '';
+}
+function confirmRemove(btn) {
+  const name = btn.dataset.remove, n = +btn.dataset.count;
+  const d = document.createElement('dialog');
+  d.className = 'confirm';
+  d.setAttribute('aria-labelledby', 'dlg-h');
+  d.innerHTML = `<div class="d-body"><h2 id="dlg-h">Remove the ${esc(name)} module?</h2>
+    <p>${n ? `${n} device${n > 1 ? 's' : ''} will stop showing settings and battery.` : 'No connected devices use it.'} Saved profiles are kept, so you can install it again later.</p></div>
+    <div class="d-foot"><button class="btn" autofocus>Cancel</button><button class="btn primary">Remove</button></div>`;
+  document.body.appendChild(d);
+  d.querySelectorAll('button').forEach((x) => x.addEventListener('click', () => { d.close(); d.remove(); btn.focus(); }));
+  d.addEventListener('cancel', () => { d.remove(); btn.focus(); });
+  d.showModal();
+}
+window.addEventListener('hashchange', () => {
+  const fromSide = document.getElementById('sidebar').contains(document.activeElement);
+  render();
+  if (fromSide) document.querySelector('#sidebar a[tabindex="0"]').focus({ preventScroll: true });
+  else document.getElementById('content').focus({ preventScroll: true });
+});
+render();
+stageNote(' · <a href="#device/basilisk">Device</a><a href="#device/g502/busy">Busy</a><a href="#device/basilisk/error">Error</a><a href="#device/mon2/loading">Loading</a><a href="#device/nova7/offline">Offline</a><a href="#empty">Empty</a>');
+</script>
+</body>
+</html>
