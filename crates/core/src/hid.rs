@@ -12,7 +12,9 @@ use anyhow::{bail, Result};
 use crate::Manifest;
 
 /// An open HID interface. Implemented by hidapi devices and by test doubles.
-pub trait HidTransport {
+///
+/// `Send` because the service moves each open device to its own worker thread.
+pub trait HidTransport: Send {
     /// Write an output report. Byte 0 is the report id (0 if unused).
     fn write(&mut self, data: &[u8]) -> Result<usize>;
     /// Read an input report. Returns 0 on timeout.
@@ -21,6 +23,11 @@ pub trait HidTransport {
     fn send_feature_report(&mut self, data: &[u8]) -> Result<()>;
     /// Get a feature report. Set `buf[0]` to the report id before calling.
     fn get_feature_report(&mut self, buf: &mut [u8]) -> Result<usize>;
+    /// Ask the device for an input report. Set `buf[0]` to the report id.
+    /// Not every device supports this; many only push input reports.
+    fn get_input_report(&mut self, buf: &mut [u8]) -> Result<usize>;
+    /// The interface's report descriptor (reconstructed by the OS on Windows).
+    fn get_report_descriptor(&mut self, buf: &mut [u8]) -> Result<usize>;
 }
 
 impl HidTransport for hidapi::HidDevice {
@@ -36,11 +43,19 @@ impl HidTransport for hidapi::HidDevice {
     fn get_feature_report(&mut self, buf: &mut [u8]) -> Result<usize> {
         Ok(hidapi::HidDevice::get_feature_report(self, buf)?)
     }
+    fn get_input_report(&mut self, buf: &mut [u8]) -> Result<usize> {
+        Ok(hidapi::HidDevice::get_input_report(self, buf)?)
+    }
+    fn get_report_descriptor(&mut self, buf: &mut [u8]) -> Result<usize> {
+        Ok(hidapi::HidDevice::get_report_descriptor(self, buf)?)
+    }
 }
 
-/// Opens HID interfaces by path. Real hidapi in production, scripted in tests.
+/// Enumerates and opens HID interfaces. Real hidapi in production, scripted in tests.
 pub trait HidBackend {
     fn open(&self, path: &CStr) -> Result<Box<dyn HidTransport>>;
+    /// Re-enumerate the interfaces currently present.
+    fn enumerate(&mut self) -> Result<Vec<HidCandidate>>;
 }
 
 struct HidApiBackend(hidapi::HidApi);
@@ -49,6 +64,30 @@ impl HidBackend for HidApiBackend {
     fn open(&self, path: &CStr) -> Result<Box<dyn HidTransport>> {
         Ok(Box::new(self.0.open_path(path)?))
     }
+
+    fn enumerate(&mut self) -> Result<Vec<HidCandidate>> {
+        self.0.refresh_devices()?;
+        Ok(candidates_from(&self.0))
+    }
+}
+
+fn candidates_from(api: &hidapi::HidApi) -> Vec<HidCandidate> {
+    api.device_list()
+        .map(|d| HidCandidate {
+            vendor_id: d.vendor_id(),
+            product_id: d.product_id(),
+            usage_page: d.usage_page(),
+            usage: d.usage(),
+            interface_number: d.interface_number(),
+            manufacturer: d.manufacturer_string().map(str::to_owned),
+            product: d.product_string().map(str::to_owned),
+            serial: d
+                .serial_number()
+                .map(str::to_owned)
+                .filter(|s| !s.is_empty()),
+            path: d.path().to_owned(),
+        })
+        .collect()
 }
 
 /// One HID interface found during enumeration.
@@ -75,23 +114,7 @@ impl HidHost {
     /// Enumerate real HID devices through hidapi.
     pub fn new() -> Result<Self> {
         let api = hidapi::HidApi::new()?;
-        let candidates = api
-            .device_list()
-            .map(|d| HidCandidate {
-                vendor_id: d.vendor_id(),
-                product_id: d.product_id(),
-                usage_page: d.usage_page(),
-                usage: d.usage(),
-                interface_number: d.interface_number(),
-                manufacturer: d.manufacturer_string().map(str::to_owned),
-                product: d.product_string().map(str::to_owned),
-                serial: d
-                    .serial_number()
-                    .map(str::to_owned)
-                    .filter(|s| !s.is_empty()),
-                path: d.path().to_owned(),
-            })
-            .collect();
+        let candidates = candidates_from(&api);
         Ok(Self::with_backend(candidates, Box::new(HidApiBackend(api))))
     }
 
@@ -101,6 +124,12 @@ impl HidHost {
             backend,
             candidates,
         }
+    }
+
+    /// Re-enumerate after a hotplug event. Open handles stay valid.
+    pub fn refresh(&mut self) -> Result<()> {
+        self.candidates = self.backend.enumerate()?;
+        Ok(())
     }
 
     pub fn candidates(&self) -> &[HidCandidate] {

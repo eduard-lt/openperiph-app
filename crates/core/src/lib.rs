@@ -37,7 +37,7 @@ pub struct DeviceInfo {
     pub module: &'static str,
 }
 
-#[derive(Debug, Clone, Copy, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Battery {
     pub percent: u8,
     pub charging: bool,
@@ -146,9 +146,29 @@ pub trait Module {
     fn discover(&self, host: &HidHost) -> Result<Vec<Box<dyn Device>>>;
 }
 
-pub trait Device {
+/// Something a device reported on its own, without being asked.
+#[derive(Debug, Clone, PartialEq)]
+pub enum DeviceEvent {
+    Battery(Battery),
+}
+
+/// An open device. `Send` because the service gives each device its own
+/// worker thread (blocking HID reads never stall the tray).
+pub trait Device: Send {
     fn info(&self) -> &DeviceInfo;
+    /// Ask the device for its battery state. `None` = no battery.
+    /// The service calls this every few minutes, never in a tight loop.
     fn battery(&mut self) -> Result<Option<Battery>> {
+        Ok(None)
+    }
+    /// True if the device pushes reports (e.g. battery changes) that the
+    /// service should wait for with [`Device::wait_event`].
+    fn has_events(&self) -> bool {
+        false
+    }
+    /// Block for up to `timeout_ms` waiting for a pushed report.
+    /// An error means the device is gone or unusable; the worker stops.
+    fn wait_event(&mut self, _timeout_ms: i32) -> Result<Option<DeviceEvent>> {
         Ok(None)
     }
     fn settings(&self) -> Vec<SettingDescriptor>;

@@ -10,17 +10,6 @@ use std::collections::BTreeMap;
 use anyhow::{anyhow, bail, Result};
 use openperiph_core::{suggest_module_for_vendor, Device, HidHost, Module, Value};
 
-// Entries depend on cargo features, so the vec can't be built with `vec![]`.
-#[allow(unused_mut, clippy::vec_init_then_push)]
-fn builtin_modules() -> Vec<Box<dyn Module>> {
-    let mut v: Vec<Box<dyn Module>> = Vec::new();
-    #[cfg(feature = "via")]
-    v.push(Box::new(openperiph_module_via::ViaModule::default()));
-    #[cfg(feature = "ddc")]
-    v.push(Box::new(openperiph_module_ddc::DdcModule::default()));
-    v
-}
-
 fn discover(host: &HidHost, modules: &[Box<dyn Module>]) -> Vec<Box<dyn Device>> {
     let mut devices = Vec::new();
     for m in modules {
@@ -45,7 +34,7 @@ fn find<'a>(devices: &'a mut [Box<dyn Device>], key: &str) -> Result<&'a mut Box
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let host = HidHost::new()?;
-    let modules = builtin_modules();
+    let modules = openperiph_builtin::modules();
 
     match args.first().map(String::as_str) {
         None | Some("list") => {

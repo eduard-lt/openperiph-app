@@ -22,19 +22,51 @@ use anyhow::{anyhow, bail, Result};
 
 use crate::{HidBackend, HidCandidate, HidHost, HidTransport};
 
+/// How the module talks to the device in one [`Exchange`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Op {
+    /// `write` or `send_feature_report`; the reply is queued for `read_timeout`.
+    Write,
+    /// `get_feature_report`; the reply is returned directly.
+    GetFeature,
+    /// `get_input_report`; the reply is returned directly.
+    GetInput,
+}
+
 /// One request the module is expected to send, and the device's reply.
 #[derive(Debug, Clone)]
 pub struct Exchange {
-    /// Bytes the written report must start with (byte 0 = report id).
+    pub op: Op,
+    /// Bytes the request must start with (byte 0 = report id).
     pub expect: Vec<u8>,
     /// Report the device answers with. Empty = no answer (read times out).
     pub reply: Vec<u8>,
 }
 
 impl Exchange {
+    /// A written report and the input report the device answers with.
     pub fn new(expect: &[u8], reply: &[u8]) -> Self {
         Self {
+            op: Op::Write,
             expect: expect.to_vec(),
+            reply: reply.to_vec(),
+        }
+    }
+
+    /// A `get_feature_report` for `report_id`. Empty reply = request fails.
+    pub fn get_feature(report_id: u8, reply: &[u8]) -> Self {
+        Self {
+            op: Op::GetFeature,
+            expect: vec![report_id],
+            reply: reply.to_vec(),
+        }
+    }
+
+    /// A `get_input_report` for `report_id`. Empty reply = request fails.
+    pub fn get_input(report_id: u8, reply: &[u8]) -> Self {
+        Self {
+            op: Op::GetInput,
+            expect: vec![report_id],
             reply: reply.to_vec(),
         }
     }
@@ -49,6 +81,7 @@ impl Exchange {
 pub struct ScriptedHid {
     script: VecDeque<Exchange>,
     replies: VecDeque<Vec<u8>>,
+    descriptor: Vec<u8>,
 }
 
 impl ScriptedHid {
@@ -56,36 +89,67 @@ impl ScriptedHid {
         Self {
             script: script.into(),
             replies: VecDeque::new(),
+            descriptor: Vec::new(),
         }
     }
 
-    fn take_write(&mut self, data: &[u8]) -> Result<()> {
+    /// Report descriptor returned by `get_report_descriptor`.
+    pub fn with_descriptor(mut self, descriptor: &[u8]) -> Self {
+        self.descriptor = descriptor.to_vec();
+        self
+    }
+
+    /// Input reports the device pushes on its own, returned by `read_timeout`
+    /// before any replies to writes.
+    pub fn with_pushed(mut self, reports: &[&[u8]]) -> Self {
+        self.replies.extend(reports.iter().map(|r| r.to_vec()));
+        self
+    }
+
+    fn take(&mut self, op: Op, data: &[u8]) -> Result<Vec<u8>> {
         let next = self
             .script
             .pop_front()
-            .ok_or_else(|| anyhow!("unexpected write {data:02x?}: script finished"))?;
-        if !data.starts_with(&next.expect) {
+            .ok_or_else(|| anyhow!("unexpected {op:?} {data:02x?}: script finished"))?;
+        if next.op != op || !data.starts_with(&next.expect) {
             bail!(
-                "unexpected write {data:02x?}, expected {:02x?}",
+                "unexpected {op:?} {data:02x?}, expected {:?} {:02x?}",
+                next.op,
                 next.expect
             );
         }
-        if !next.reply.is_empty() {
-            self.replies.push_back(next.reply);
+        Ok(next.reply)
+    }
+
+    fn take_write(&mut self, data: &[u8]) -> Result<()> {
+        let reply = self.take(Op::Write, data)?;
+        if !reply.is_empty() {
+            self.replies.push_back(reply);
         }
         Ok(())
     }
 
+    fn take_get(&mut self, op: Op, buf: &mut [u8]) -> Result<usize> {
+        let id = buf.first().copied().unwrap_or(0);
+        let reply = self.take(op, &[id])?;
+        if reply.is_empty() {
+            bail!("{op:?} {id:#04x} failed (scripted)");
+        }
+        Ok(copy_into(&reply, buf))
+    }
+
     fn take_reply(&mut self, buf: &mut [u8]) -> usize {
         match self.replies.pop_front() {
-            Some(r) => {
-                let n = r.len().min(buf.len());
-                buf[..n].copy_from_slice(&r[..n]);
-                n
-            }
+            Some(r) => copy_into(&r, buf),
             None => 0,
         }
     }
+}
+
+fn copy_into(src: &[u8], buf: &mut [u8]) -> usize {
+    let n = src.len().min(buf.len());
+    buf[..n].copy_from_slice(&src[..n]);
+    n
 }
 
 impl Drop for ScriptedHid {
@@ -112,7 +176,16 @@ impl HidTransport for ScriptedHid {
         self.take_write(data)
     }
     fn get_feature_report(&mut self, buf: &mut [u8]) -> Result<usize> {
-        Ok(self.take_reply(buf))
+        self.take_get(Op::GetFeature, buf)
+    }
+    fn get_input_report(&mut self, buf: &mut [u8]) -> Result<usize> {
+        self.take_get(Op::GetInput, buf)
+    }
+    fn get_report_descriptor(&mut self, buf: &mut [u8]) -> Result<usize> {
+        if self.descriptor.is_empty() {
+            bail!("no report descriptor (scripted)");
+        }
+        Ok(copy_into(&self.descriptor, buf))
     }
 }
 
@@ -120,6 +193,7 @@ impl HidTransport for ScriptedHid {
 #[derive(Default)]
 pub struct ScriptedBackend {
     devices: RefCell<HashMap<CString, ScriptedHid>>,
+    candidates: Vec<HidCandidate>,
 }
 
 impl ScriptedBackend {
@@ -134,7 +208,9 @@ impl ScriptedBackend {
         self
     }
 
-    pub fn into_host(self, candidates: Vec<HidCandidate>) -> HidHost {
+    /// `candidates` is also what [`HidHost::refresh`] returns later.
+    pub fn into_host(mut self, candidates: Vec<HidCandidate>) -> HidHost {
+        self.candidates = candidates.clone();
         HidHost::with_backend(candidates, Box::new(self))
     }
 }
@@ -147,6 +223,10 @@ impl HidBackend for ScriptedBackend {
             .remove(path)
             .ok_or_else(|| anyhow!("no scripted device at {path:?} (or already opened)"))?;
         Ok(Box::new(hid))
+    }
+
+    fn enumerate(&mut self) -> Result<Vec<HidCandidate>> {
+        Ok(self.candidates.clone())
     }
 }
 

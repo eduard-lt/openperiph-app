@@ -1,0 +1,18 @@
+[package]
+name = "openperiph-builtin"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The modules compiled into OpenPeriph, selected by cargo features"
+
+[features]
+default = ["via", "ddc", "hid-battery"]
+via = ["dep:openperiph-module-via"]
+ddc = ["dep:openperiph-module-ddc"]
+hid-battery = ["dep:openperiph-module-hid-battery"]
+
+[dependencies]
+openperiph-core.workspace = true
+openperiph-module-via = { path = "../../modules/via", optional = true }
+openperiph-module-ddc = { path = "../../modules/ddc", optional = true }
+openperiph-module-hid-battery = { path = "../../modules/hid-battery", optional = true }
