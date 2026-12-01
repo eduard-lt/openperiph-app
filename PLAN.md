@@ -119,10 +119,10 @@ Tools: `/impeccable` and `/apple-design` (both installed).
 
 ### Phase 4 — Communication + UI app
 
-- [ ] Communication between processes: Windows named pipe / Unix socket (`interprocess` crate), JSON lines, versioned protocol
-  - Requests: `ListDevices`, `GetSettings`, `Get`, `Set`, `ListModules`, `InstallModule`, `RemoveModule`, `GetConfig`, `SetConfig`
-  - Events (subscribe): `DeviceAdded`, `DeviceRemoved`, `BatteryChanged`, `SettingChanged`, `ModuleChanged`
-- [ ] CLI switches from in-process discovery to talking to the service (falls back to in-process if the service isn't running)
+- [x] Communication between processes: Windows named pipe / Unix socket (`interprocess` crate), JSON lines, versioned protocol (`crates/ipc`: `\.\pipe\openperiph-<user>`, Hello handshake with `PROTOCOL_VERSION`, replies matched by id, golden-line and real-pipe tests). Device reads and writes run on the device's worker thread; values are checked against the setting's kind before a module sees them
+  - Requests: `ListDevices`, `GetSettings`, `Get`, `Set`, `ListModules`, `InstallModule`, `RemoveModule`, `GetConfig`, `SetConfig` (+ `Rescan`). Install/remove answer with a clear error until Phases 6–7
+  - Events (subscribe): `DeviceAdded`, `DeviceRemoved`, `BatteryChanged`, `SettingChanged` (source: client or device), `ModuleChanged` (+ `ConfigChanged`)
+- [x] CLI switches from in-process discovery to talking to the service (falls back to in-process if the service isn't running; `--local` forces it). `scan` and `capture` stay in-process
 - [ ] Extend the settings schema for the UI: `section`, `order`, `unit` (DPI, Hz, %), `advanced` flag, `description`, optional `icon`
 - [ ] Add a `Color` setting kind (RGB value, rendered as a colour picker) so Phase 5b needs no UI rework
 - [ ] `crates/ui` → `openperiph-ui` in Slint, built from `DESIGN.md` tokens; tray "Open" launches it, closing the window exits it

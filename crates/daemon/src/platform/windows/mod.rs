@@ -24,6 +24,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::config::{Config, Paths};
+use crate::ipc::ClientEvent;
 use crate::service::{Event, Notifier, Service, Waker};
 use tray::{Tray, TrayState};
 
@@ -109,6 +110,9 @@ pub fn run(paths: &Paths, mut config: Config) -> Result<()> {
     let mut tray = Tray::new()?;
     let mut service =
         crate::build_service(&config, Box::new(ToastNotifier), tx.clone(), waker.clone())?;
+    if let Err(e) = crate::ipc::start(tx.clone(), waker.clone()) {
+        warn!("clients can't connect: {e:#}");
+    }
     let hotplug = hotplug::register(tx, waker)
         .inspect_err(|e| warn!("hotplug notifications unavailable: {e:#}"))
         .ok();
@@ -163,11 +167,15 @@ fn message_loop(
                     tray::ID_QUIT => return Ok(()),
                     tray::ID_OPEN => open_ui(),
                     tray::ID_START_AT_LOGIN => {
-                        toggle_start_at_login(config, paths);
+                        toggle_start_at_login(service, config, paths);
                         changed = true;
                     }
                     _ => {}
                 },
+                Event::Client(ClientEvent::Request { request, reply }) => {
+                    changed |=
+                        crate::control::client_request(service, config, paths, request, reply.0);
+                }
                 other => changed |= service.handle(other),
             }
         }
@@ -191,16 +199,21 @@ fn redraw(tray: &mut Tray, service: &Service, config: &Config) {
     }
 }
 
-fn toggle_start_at_login(config: &mut Config, paths: &Paths) {
+fn toggle_start_at_login(service: &mut Service, config: &mut Config, paths: &Paths) {
     let enabled = !config.start_at_login;
     if let Err(e) = autostart::apply(enabled) {
         warn!("start at login: {e:#}");
         return;
     }
     config.start_at_login = enabled;
-    if let Err(e) = config.save(&paths.config_file()) {
+    if let Err(e) = crate::config::save(config, &paths.config_file()) {
         warn!("saving config: {e:#}");
     }
+    service.config_changed(config);
+}
+
+pub fn set_start_at_login(enabled: bool) -> Result<()> {
+    autostart::apply(enabled)
 }
 
 fn open_ui() {

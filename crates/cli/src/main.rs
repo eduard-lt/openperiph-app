@@ -1,6 +1,9 @@
-//! `openperiph` CLI. Runs discovery in-process; talks to the service from Phase 4.
+//! `openperiph` CLI. `list`, `get` and `set` go through the running service
+//! (`openperiphd`), so they see the same devices as the tray and don't fight
+//! it for them; without a service they open the devices in-process.
+//! `scan` and `capture` always run in-process.
 //!
-//!   openperiph                      list devices and their settings
+//!   openperiph [--local]            list devices and their settings
 //!   openperiph scan                 list every HID interface + suggested modules
 //!   openperiph get <dev> <setting>  dev = index from `list` or device id
 //!   openperiph set <dev> <setting> <value>
@@ -13,6 +16,7 @@ use std::path::PathBuf;
 
 use anyhow::{anyhow, bail, Result};
 use openperiph_core::{suggest_module_for_vendor, Device, HidHost, Module, Value};
+use openperiph_ipc::{Client, DeviceSummary};
 
 fn discover(host: &HidHost, modules: &[Box<dyn Module>]) -> Vec<Box<dyn Device>> {
     let mut devices = Vec::new();
@@ -84,8 +88,110 @@ fn capture(
     Ok(())
 }
 
+/// `list`, `get` and `set` through the service. `None` = the command isn't
+/// one of those; the caller runs it in-process.
+fn via_service(client: &Client, args: &[String]) -> Option<Result<()>> {
+    Some(match args.first().map(String::as_str) {
+        None | Some("list") => service_list(client),
+        Some("get") => {
+            let [_, dev, setting] = args else {
+                return Some(Err(anyhow!("usage: get <dev> <setting>")));
+            };
+            resolve(client, dev)
+                .and_then(|id| client.get(&id, setting))
+                .map(|v| println!("{v}"))
+        }
+        Some("set") => {
+            let [_, dev, setting, raw] = args else {
+                return Some(Err(anyhow!("usage: set <dev> <setting> <value>")));
+            };
+            (|| {
+                let id = resolve(client, dev)?;
+                let desc = client
+                    .get_settings(&id)?
+                    .into_iter()
+                    .find(|s| s.setting.id == *setting)
+                    .ok_or_else(|| anyhow!("unknown setting '{setting}'"))?;
+                client.set(&id, setting, Value::parse_for(&desc.setting.kind, raw)?)?;
+                println!("ok");
+                Ok(())
+            })()
+        }
+        _ => return None,
+    })
+}
+
+/// A device index from `list`, or a device id.
+fn resolve(client: &Client, key: &str) -> Result<String> {
+    let (devices, _) = client.list_devices()?;
+    if let Ok(i) = key.parse::<usize>() {
+        return devices
+            .get(i)
+            .map(|d| d.id.clone())
+            .ok_or_else(|| anyhow!("no device #{i}"));
+    }
+    devices
+        .iter()
+        .find(|d| d.id == key)
+        .map(|d| d.id.clone())
+        .ok_or_else(|| anyhow!("no device '{key}'"))
+}
+
+fn service_list(client: &Client) -> Result<()> {
+    let (devices, unknown) = client.list_devices()?;
+    if devices.is_empty() {
+        println!("No supported devices found. Try `openperiph scan`.");
+    }
+    for (i, d) in devices.iter().enumerate() {
+        print_header(i, d);
+        for s in client.get_settings(&d.id)? {
+            let v = match (s.value, s.error) {
+                (Some(v), _) => v.to_string(),
+                (None, Some(e)) => format!("<{e}>"),
+                (None, None) => "?".into(),
+            };
+            println!("    {:<16} {:<8} {:?}", s.setting.id, v, s.setting.kind);
+        }
+    }
+    for u in unknown {
+        println!(
+            "unknown: {:04x}:{:04x} {} (no module)",
+            u.vendor_id, u.product_id, u.name
+        );
+    }
+    Ok(())
+}
+
+fn print_header(i: usize, d: &DeviceSummary) {
+    println!("#{i} {} [{:?}] ({})", d.name, d.kind, d.id);
+    match d.battery {
+        Some(b) => println!(
+            "    battery: {}%{}",
+            b.percent,
+            if b.charging { " (charging)" } else { "" }
+        ),
+        None if d.offline => println!("    battery: unavailable (off or asleep)"),
+        None => {}
+    }
+}
+
 fn main() -> Result<()> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    let local = match args.iter().position(|a| a == "--local") {
+        Some(i) => {
+            args.remove(i);
+            true
+        }
+        None => false,
+    };
+    if !local {
+        if let Ok(client) = Client::connect("openperiph-cli", false) {
+            if let Some(r) = via_service(&client, &args) {
+                return r;
+            }
+        }
+    }
+
     let mut host = HidHost::new()?;
     let modules = openperiph_builtin::modules();
 

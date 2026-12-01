@@ -1,0 +1,13 @@
+[package]
+name = "openperiph-ipc"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The protocol between openperiphd and its clients (UI, CLI): JSON lines over a named pipe / Unix socket"
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+interprocess = "2"
+openperiph-core.workspace = true

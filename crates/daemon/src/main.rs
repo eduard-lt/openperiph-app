@@ -7,7 +7,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod config;
+mod control;
 mod instance;
+mod ipc;
 mod logging;
 mod platform;
 mod service;
@@ -39,11 +41,11 @@ fn run() -> Result<()> {
     let paths = Paths::detect()?;
     paths.create_all()?;
 
-    let (config, config_error) = match Config::load(&paths.config_file()) {
+    let (config, config_error) = match config::load(&paths.config_file()) {
         Ok(Some(c)) => (c, None),
         Ok(None) => {
             let c = Config::default();
-            let err = c.save(&paths.config_file()).err();
+            let err = config::save(&c, &paths.config_file()).err();
             (c, err)
         }
         // Keep the user's file untouched so they can fix it.

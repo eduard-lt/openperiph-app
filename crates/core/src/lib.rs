@@ -38,7 +38,7 @@ pub struct DeviceInfo {
     pub module: &'static str,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Battery {
     pub percent: u8,
     pub charging: bool,
@@ -48,7 +48,7 @@ pub struct Battery {
 // Generic settings schema: the UI renders these, it never sees vendor code.
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum SettingKind {
     Range {
         min: i64,
@@ -105,6 +105,32 @@ impl Value {
             SettingKind::Info => bail!("setting is read-only"),
         })
     }
+
+    /// Check a value that arrived already typed (from the UI over IPC)
+    /// against the setting's kind. Ranges are clamped to the nearest step;
+    /// anything else that doesn't fit is an error, so a module never sees
+    /// a value of the wrong shape.
+    pub fn check_for(self, kind: &SettingKind) -> Result<Value> {
+        Ok(match (kind, self) {
+            (SettingKind::Range { min, max, step }, Value::Int(v)) => {
+                let step = (*step).max(1);
+                let v = v.clamp(*min, *max);
+                let snapped = min + ((v - min) + step / 2) / step * step;
+                Value::Int(if snapped > *max {
+                    snapped - step
+                } else {
+                    snapped
+                })
+            }
+            (SettingKind::Toggle, v @ Value::Bool(_)) => v,
+            (SettingKind::Choice(opts), Value::Text(t)) => match opts.iter().find(|o| **o == t) {
+                Some(o) => Value::Text(o.clone()),
+                None => bail!("expected one of: {}", opts.join(", ")),
+            },
+            (SettingKind::Info, _) => bail!("setting is read-only"),
+            (kind, v) => bail!("value {v:?} doesn't fit a {kind:?} setting"),
+        })
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -151,6 +177,11 @@ pub trait Module {
 #[derive(Debug, Clone, PartialEq)]
 pub enum DeviceEvent {
     Battery(Battery),
+    /// The device changed a setting itself (a DPI button), with the new value.
+    Setting {
+        id: &'static str,
+        value: Value,
+    },
 }
 
 /// An open device. `Send` because the service gives each device its own
@@ -289,6 +320,38 @@ mod tests {
         assert!(Value::parse_for(&choice, "VGA").is_err());
 
         assert!(Value::parse_for(&SettingKind::Info, "1").is_err());
+    }
+
+    #[test]
+    fn typed_values_are_checked_against_the_kind() {
+        let dpi = SettingKind::Range {
+            min: 100,
+            max: 30000,
+            step: 50,
+        };
+        assert_eq!(Value::Int(1600).check_for(&dpi).unwrap(), Value::Int(1600));
+        assert_eq!(Value::Int(1624).check_for(&dpi).unwrap(), Value::Int(1600));
+        assert_eq!(Value::Int(1625).check_for(&dpi).unwrap(), Value::Int(1650));
+        assert_eq!(Value::Int(5).check_for(&dpi).unwrap(), Value::Int(100));
+        assert_eq!(
+            Value::Int(99999).check_for(&dpi).unwrap(),
+            Value::Int(30000)
+        );
+        // A step that doesn't divide the range never rounds past max.
+        let odd = SettingKind::Range {
+            min: 0,
+            max: 7,
+            step: 3,
+        };
+        assert_eq!(Value::Int(7).check_for(&odd).unwrap(), Value::Int(6));
+        assert!(Value::Text("1600".into()).check_for(&dpi).is_err());
+
+        let choice = SettingKind::Choice(vec!["Off".into(), "High".into()]);
+        assert!(Value::Text("High".into()).check_for(&choice).is_ok());
+        assert!(Value::Text("high".into()).check_for(&choice).is_err());
+        assert!(Value::Bool(true).check_for(&SettingKind::Toggle).is_ok());
+        assert!(Value::Int(1).check_for(&SettingKind::Toggle).is_err());
+        assert!(Value::Int(1).check_for(&SettingKind::Info).is_err());
     }
 
     #[test]

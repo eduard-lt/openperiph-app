@@ -12,3 +12,4 @@ path = "src/main.rs"
 anyhow.workspace = true
 openperiph-core.workspace = true
 openperiph-builtin.workspace = true
+openperiph-ipc.workspace = true

@@ -1,0 +1,298 @@
+//! The protocol between `openperiphd` and its clients (the UI, the CLI).
+//!
+//! # Transport
+//!
+//! A local socket from the `interprocess` crate: a named pipe on Windows
+//! (`\\.\pipe\openperiph-<user>`), a Unix socket elsewhere. One connection
+//! per client. `OPENPERIPH_PIPE` overrides the name (tests, portable setups).
+//!
+//! # Framing
+//!
+//! JSON lines: one UTF-8 JSON object per `\n`-terminated line, both ways.
+//!
+//! # Conversation
+//!
+//! 1. The client sends a [`ClientLine`] with `request: Hello { version, .. }`.
+//! 2. The service answers `Hello { version, service }`, or an error if it does
+//!    not speak that version, and closes.
+//! 3. The client sends any requests, each with its own `id`; replies carry the
+//!    same `id` and may arrive out of order (a slow DDC read doesn't hold up a
+//!    battery list).
+//! 4. If the client asked to `subscribe`, the service also pushes [`Event`]s
+//!    as `{"event": ...}` lines at any time.
+//!
+//! ```text
+//! → {"id":1,"request":{"type":"Hello","version":1,"client":"openperiph-ui","subscribe":true}}
+//! ← {"reply":{"id":1,"result":{"Ok":{"type":"Hello","version":1,"service":"0.1.0"}}}}
+//! → {"id":2,"request":{"type":"Set","device":"razer:1532:00ab","setting":"dpi","value":{"Int":1600}}}
+//! ← {"reply":{"id":2,"result":{"Ok":{"type":"Done"}}}}
+//! ← {"event":{"type":"SettingChanged","device":"razer:1532:00ab","setting":"dpi","value":{"Int":1600},"source":"Client"}}
+//! ```
+//!
+//! # Versioning
+//!
+//! [`PROTOCOL_VERSION`] changes only for incompatible changes (a field or
+//! variant removed or changing meaning). New optional fields carry
+//! `#[serde(default)]`, so older clients and services ignore or default them.
+
+mod client;
+mod config;
+mod server;
+
+use serde::{Deserialize, Serialize};
+
+pub use client::Client;
+pub use config::{AccentChoice, AlertStyle, Config, ThemeChoice};
+pub use openperiph_core::{Battery, DeviceKind, SettingKind, Value};
+pub use server::{bind, Connection, Listener};
+
+pub const PROTOCOL_VERSION: u32 = 1;
+
+/// The pipe / socket name for this user, so two people logged in at once
+/// (fast user switching) each talk to their own service.
+pub fn socket_name() -> String {
+    if let Ok(n) = std::env::var("OPENPERIPH_PIPE") {
+        return n;
+    }
+    let user = std::env::var("USERNAME")
+        .or_else(|_| std::env::var("USER"))
+        .unwrap_or_default();
+    let user: String = user
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
+    format!("openperiph-{user}")
+}
+
+// ---------------------------------------------------------------------------
+// Requests
+// ---------------------------------------------------------------------------
+
+/// One line from a client.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ClientLine {
+    pub id: u64,
+    pub request: Request,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub enum Request {
+    /// Must be the first request on a connection.
+    Hello {
+        version: u32,
+        /// For the log only, e.g. "openperiph-ui".
+        client: String,
+        /// Push [`Event`]s on this connection.
+        #[serde(default)]
+        subscribe: bool,
+    },
+    ListDevices,
+    /// Every setting of a device with its current value. Reads the device,
+    /// so it can take a moment (DDC/CI monitors).
+    GetSettings {
+        device: String,
+    },
+    Get {
+        device: String,
+        setting: String,
+    },
+    Set {
+        device: String,
+        setting: String,
+        value: Value,
+    },
+    ListModules,
+    /// Install a module from a local `.wasm` file (Phase 6–7).
+    InstallModule {
+        path: String,
+    },
+    RemoveModule {
+        id: String,
+    },
+    GetConfig,
+    SetConfig {
+        config: Config,
+    },
+    /// Rescan every device class now ("Scan again" in the UI).
+    Rescan,
+}
+
+// ---------------------------------------------------------------------------
+// Replies and events
+// ---------------------------------------------------------------------------
+
+/// One line from the service.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ServiceLine {
+    Reply {
+        id: u64,
+        result: Result<Reply, String>,
+    },
+    Event(Event),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub enum Reply {
+    Hello {
+        version: u32,
+        /// The service's crate version.
+        service: String,
+    },
+    Devices {
+        devices: Vec<DeviceSummary>,
+        /// HID products no module claimed (the "Unknown device" page).
+        #[serde(default)]
+        unknown: Vec<UnknownDevice>,
+    },
+    Settings {
+        settings: Vec<SettingState>,
+    },
+    Value {
+        value: Value,
+    },
+    Modules {
+        modules: Vec<ModuleInfo>,
+    },
+    Config {
+        config: Config,
+    },
+    /// The request worked and has nothing to return.
+    Done,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub enum Event {
+    DeviceAdded {
+        device: DeviceSummary,
+    },
+    DeviceRemoved {
+        id: String,
+    },
+    /// `battery: None` = the device stopped answering (off, asleep, out of range).
+    BatteryChanged {
+        device: String,
+        battery: Option<Battery>,
+    },
+    SettingChanged {
+        device: String,
+        setting: String,
+        value: Value,
+        source: ChangeSource,
+    },
+    ModuleChanged {
+        id: String,
+    },
+    ConfigChanged {
+        config: Config,
+    },
+}
+
+/// Who changed a setting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ChangeSource {
+    /// A client (UI, CLI, tray popup) through the service.
+    Client,
+    /// The device itself (a DPI button, a headset's own sidetone button).
+    Device,
+}
+
+// ---------------------------------------------------------------------------
+// Data
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DeviceSummary {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub manufacturer: Option<String>,
+    pub kind: DeviceKind,
+    pub module: String,
+    /// Last known battery; `None` for devices without one, or while `offline`.
+    #[serde(default)]
+    pub battery: Option<Battery>,
+    /// The device has a battery but stopped answering (switched off, asleep).
+    #[serde(default)]
+    pub offline: bool,
+    /// USB vendor and product id, for "About this device".
+    #[serde(default)]
+    pub usb_id: Option<(u16, u16)>,
+}
+
+/// A HID product with no module.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UnknownDevice {
+    pub vendor_id: u16,
+    pub product_id: u16,
+    pub name: String,
+    /// "if0 ff00/0001" per interface.
+    pub interfaces: Vec<String>,
+    /// A module known to support this vendor that isn't installed.
+    #[serde(default)]
+    pub suggested_module: Option<String>,
+}
+
+/// A setting as the UI sees it: the module's descriptor (owned, so it can
+/// travel) plus the current value or why it couldn't be read.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SettingState {
+    pub setting: Setting,
+    #[serde(default)]
+    pub value: Option<Value>,
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+/// Owned copy of [`openperiph_core::SettingDescriptor`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Setting {
+    pub id: String,
+    pub label: String,
+    pub kind: SettingKind,
+}
+
+impl From<&openperiph_core::SettingDescriptor> for Setting {
+    fn from(d: &openperiph_core::SettingDescriptor) -> Self {
+        Self {
+            id: d.id.to_owned(),
+            label: d.label.to_owned(),
+            kind: d.kind.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ModuleInfo {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    /// Compiled into OpenPeriph (can't be removed).
+    pub builtin: bool,
+    /// What the module may talk to, in words ("SteelSeries devices (1038)").
+    pub permissions: Vec<String>,
+    /// How many connected devices it drives.
+    pub devices: usize,
+}
+
+// ---------------------------------------------------------------------------
+// Framing
+// ---------------------------------------------------------------------------
+
+/// Serialize one message as a line (with the trailing `\n`).
+pub fn encode<T: Serialize>(msg: &T) -> String {
+    let mut s = serde_json::to_string(msg).expect("protocol types always serialize");
+    s.push('\n');
+    s
+}
+
+/// Parse one line (with or without the trailing newline).
+pub fn decode<'a, T: Deserialize<'a>>(line: &'a str) -> anyhow::Result<T> {
+    Ok(serde_json::from_str(line.trim_end())?)
+}
+
+#[cfg(test)]
+mod tests;

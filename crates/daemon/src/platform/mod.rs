@@ -4,9 +4,9 @@
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
-pub use windows::run;
+pub use windows::{run, set_start_at_login};
 
 #[cfg(not(windows))]
 mod headless;
 #[cfg(not(windows))]
-pub use headless::run;
+pub use headless::{run, set_start_at_login};

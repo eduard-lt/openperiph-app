@@ -4,11 +4,12 @@
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::Instant;
 
-use anyhow::Result;
+use anyhow::{bail, Result};
 use tracing::{info, warn};
 
 use crate::config::{Config, Paths};
-use crate::service::{Notifier, Waker};
+use crate::ipc::ClientEvent;
+use crate::service::{Event, Notifier, Waker};
 use crate::summary;
 
 struct LogNotifier;
@@ -19,9 +20,24 @@ impl Notifier for LogNotifier {
     }
 }
 
-pub fn run(_paths: &Paths, config: Config) -> Result<()> {
+pub fn set_start_at_login(enabled: bool) -> Result<()> {
+    if enabled {
+        bail!("not supported on this OS yet");
+    }
+    Ok(())
+}
+
+pub fn run(paths: &Paths, mut config: Config) -> Result<()> {
     let (tx, rx) = mpsc::channel();
-    let mut service = crate::build_service(&config, Box::new(LogNotifier), tx, Waker::new(|| {}))?;
+    let mut service = crate::build_service(
+        &config,
+        Box::new(LogNotifier),
+        tx.clone(),
+        Waker::new(|| {}),
+    )?;
+    if let Err(e) = crate::ipc::start(tx, Waker::new(|| {})) {
+        warn!("clients can't connect: {e:#}");
+    }
     service.scan_all();
     loop {
         let event = match service.deadline() {
@@ -35,7 +51,13 @@ pub fn run(_paths: &Paths, config: Config) -> Result<()> {
                 Err(_) => break,
             },
         };
-        let mut changed = event.is_some_and(|e| service.handle(e));
+        let mut changed = match event {
+            Some(Event::Client(ClientEvent::Request { request, reply })) => {
+                crate::control::client_request(&mut service, &mut config, paths, request, reply.0)
+            }
+            Some(e) => service.handle(e),
+            None => false,
+        };
         changed |= service.on_timer(Instant::now());
         if changed {
             info!(

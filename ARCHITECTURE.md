@@ -122,7 +122,8 @@ See [PLAN.md](PLAN.md) for phases, tasks and milestones.
 crates/core         device model, Module/Device traits, settings schema, HID host + permission filter
 crates/builtin      the built-in module list (cargo features), shared by CLI and service
 crates/daemon       `openperiphd`: tray, hotplug, one worker thread per device, low-battery alerts
-crates/cli          `openperiph` binary (runs discovery in-process; talks to the service from Phase 4)
+crates/ipc          protocol between the service and its clients: JSON lines over a named pipe / Unix socket
+crates/cli          `openperiph` binary (talks to the service; in-process when it isn't running)
 modules/via         built-in: QMK/VIA keyboards over raw HID
 modules/ddc         built-in: monitors over DDC/CI
 modules/hid-battery built-in: battery from the standard HID battery usages, any brand
