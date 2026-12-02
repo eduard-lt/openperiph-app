@@ -40,3 +40,15 @@ jobs:
       - run: cargo test --workspace
       - name: Release build
         run: cargo build --workspace --release
+
+  budget:
+    name: resource budgets (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release -p openperiph-daemon -p openperiph-ui
+      # Service idle RAM/CPU, binary sizes, UI open RAM and the service back
+      # at its idle figure once the window closes (PLAN.md › Resource budgets).
+      - run: pwsh -NoProfile -File scripts/budget.ps1
