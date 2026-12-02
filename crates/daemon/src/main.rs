@@ -11,6 +11,7 @@ mod control;
 mod instance;
 mod ipc;
 mod logging;
+mod osd;
 mod platform;
 mod service;
 mod summary;
@@ -25,8 +26,12 @@ use tracing::{info, warn};
 
 use config::{Config, Paths};
 use service::{Event, Notifier, Service, Settings, Waker};
+use worker::Watch;
 
 const BATTERY_POLL: Duration = Duration::from_secs(5 * 60);
+/// How often settings a device changes by itself are re-read, while the
+/// user is active (DPI button on mice that don't report it).
+const WATCH_EVERY: Duration = Duration::from_secs(2);
 
 fn main() {
     if let Err(e) = run() {
@@ -38,6 +43,14 @@ fn main() {
 }
 
 fn run() -> Result<()> {
+    // `openperiphd --demo-overlay dpi|choice|battery [dark]`: show the
+    // overlay with the mockups' sample data and exit (design checks).
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("--demo-overlay") {
+        let kind = args.get(1).map(String::as_str).unwrap_or("dpi");
+        let dark = args.get(2).map(String::as_str) == Some("dark");
+        return platform::demo_overlay(&osd::demo(kind), dark);
+    }
     let paths = Paths::detect()?;
     paths.create_all()?;
 
@@ -77,7 +90,15 @@ pub(crate) fn build_service(
         Settings {
             low_battery_percent: config.low_battery_percent,
             notifications: config.notifications,
+            alert_style: config.alert_style,
             battery_poll: BATTERY_POLL,
+            watch: Watch {
+                enabled: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(
+                    config.show_device_changes,
+                )),
+                active: std::sync::Arc::new(platform::user_active_within),
+                every: WATCH_EVERY,
+            },
         },
         notifier,
         events,

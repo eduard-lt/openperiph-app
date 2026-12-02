@@ -319,6 +319,13 @@ pub trait Device: Send {
         Ok(None)
     }
     fn settings(&self) -> Vec<SettingDescriptor>;
+    /// Settings the device can change on its own (a DPI button) without
+    /// reporting it anywhere the host can read. While the user is active,
+    /// the service re-reads these every few seconds to notice the change;
+    /// an idle PC never triggers a read.
+    fn watched(&self) -> &'static [&'static str] {
+        &[]
+    }
     fn get(&mut self, id: &str) -> Result<Value>;
     fn set(&mut self, id: &str, value: Value) -> Result<()>;
 }

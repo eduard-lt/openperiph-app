@@ -18,7 +18,8 @@ use openperiph_ipc::{
 use tracing::{info, warn};
 
 use crate::ipc::{ClientEvent, Responder};
-use crate::worker::{Command, Worker};
+use crate::worker::{Command, Watch, Worker};
+use openperiph_ipc::{AlertStyle, Setting};
 
 /// How long to wait after the last hotplug notification before rescanning.
 /// One USB device announces each of its interfaces separately.
@@ -62,6 +63,10 @@ pub enum Event {
         setting: String,
         value: Value,
         source: ChangeSource,
+        /// The value before, when known (device changes).
+        previous: Option<Value>,
+        /// The setting's descriptor, for the overlay.
+        descriptor: Option<Setting>,
     },
     /// A client connected, sent a request or left.
     Client(ClientEvent),
@@ -84,8 +89,56 @@ impl Waker {
     }
 }
 
+/// Something worth telling the user about right away.
+#[derive(Debug, Clone, PartialEq)]
+#[allow(clippy::large_enum_variant)] // one at a time, rarely
+pub enum Alert {
+    LowBattery {
+        device: String,
+        name: String,
+        kind: DeviceKind,
+        percent: u8,
+    },
+    /// The device changed a setting itself (a DPI button).
+    Changed {
+        device: String,
+        name: String,
+        kind: DeviceKind,
+        battery: Option<Battery>,
+        setting: Setting,
+        value: Value,
+        previous: Option<Value>,
+    },
+}
+
+impl Alert {
+    /// Title and body for a Windows notification.
+    pub fn text(&self) -> (String, String) {
+        match self {
+            Alert::LowBattery { name, percent, .. } => (
+                format!("{name}: battery low"),
+                format!("{percent}% left. Charge it soon."),
+            ),
+            Alert::Changed {
+                name,
+                setting,
+                value,
+                ..
+            } => (format!("{name}: {}", setting.label), value.to_string()),
+        }
+    }
+}
+
 pub trait Notifier {
-    fn notify(&mut self, title: &str, body: &str);
+    /// A Windows notification (notification centre).
+    fn toast(&mut self, title: &str, body: &str);
+    /// The on-screen overlay. Platforms without one fall back to a toast.
+    fn overlay(&mut self, alert: &Alert) {
+        let (title, body) = alert.text();
+        self.toast(&title, &body);
+    }
+    /// The app's settings changed (theme for the overlay).
+    fn configure(&mut self, _config: &crate::config::Config) {}
 }
 
 #[derive(Debug, Clone)]
@@ -93,7 +146,11 @@ pub struct Settings {
     /// 0 disables low-battery alerts.
     pub low_battery_percent: u8,
     pub notifications: bool,
+    pub alert_style: AlertStyle,
     pub battery_poll: Duration,
+    /// Settings devices change themselves; `enabled` is "Show changes made
+    /// on the device".
+    pub watch: Watch,
 }
 
 /// What the tray shows for one device.
@@ -227,6 +284,7 @@ impl Service {
                     self.next_worker,
                     device,
                     self.settings.battery_poll,
+                    self.settings.watch.clone(),
                     self.events.clone(),
                     self.waker.clone(),
                 ) {
@@ -306,8 +364,8 @@ impl Service {
                 e.battery = Some(battery);
                 e.offline = false;
                 info!(device = %e.info.id, percent = battery.percent, charging = battery.charging, "battery");
-                let (id, name) = (e.info.id.clone(), e.info.name.clone());
-                self.check_low(&id, &name, battery);
+                let (id, name, kind) = (e.info.id.clone(), e.info.name.clone(), e.info.kind);
+                self.check_low(&id, &name, kind, battery);
                 self.broadcast(Notice::BatteryChanged {
                     device: id,
                     battery: Some(battery),
@@ -334,11 +392,33 @@ impl Service {
                 setting,
                 value,
                 source,
+                previous,
+                descriptor,
             } => {
                 let Some(e) = self.entries.iter().find(|e| e.worker.id() == worker) else {
                     return false;
                 };
                 let device = e.info.id.clone();
+                // Changes made through OpenPeriph never show the overlay.
+                let watching = self
+                    .settings
+                    .watch
+                    .enabled
+                    .load(std::sync::atomic::Ordering::Relaxed);
+                if source == ChangeSource::Device && watching {
+                    if let Some(descriptor) = descriptor {
+                        let alert = Alert::Changed {
+                            device: device.clone(),
+                            name: e.info.name.clone(),
+                            kind: e.info.kind,
+                            battery: e.battery,
+                            setting: descriptor,
+                            value: value.clone(),
+                            previous,
+                        };
+                        self.notifier.overlay(&alert);
+                    }
+                }
                 self.broadcast(Notice::SettingChanged {
                     device,
                     setting,
@@ -443,9 +523,15 @@ impl Service {
     }
 
     /// Change the alert settings (from the app's Settings page).
-    pub fn set_alerts(&mut self, low_battery_percent: u8, notifications: bool) {
-        self.settings.low_battery_percent = low_battery_percent.min(100);
-        self.settings.notifications = notifications;
+    pub fn set_alerts(&mut self, c: &crate::config::Config) {
+        self.settings.low_battery_percent = c.low_battery_percent.min(100);
+        self.settings.notifications = c.notifications;
+        self.settings.alert_style = c.alert_style;
+        self.settings
+            .watch
+            .enabled
+            .store(c.show_device_changes, std::sync::atomic::Ordering::Relaxed);
+        self.notifier.configure(c);
     }
 
     /// Tell subscribers the config changed (after `SetConfig`).
@@ -455,7 +541,7 @@ impl Service {
         });
     }
 
-    fn check_low(&mut self, id: &str, name: &str, b: Battery) {
+    fn check_low(&mut self, id: &str, name: &str, kind: DeviceKind, b: Battery) {
         let threshold = self.settings.low_battery_percent;
         if threshold == 0 {
             return;
@@ -465,10 +551,19 @@ impl Service {
         } else if b.percent <= threshold && self.warned.insert(id.to_owned()) {
             warn!(device = %id, percent = b.percent, "low battery");
             if self.settings.notifications {
-                self.notifier.notify(
-                    &format!("{name}: battery low"),
-                    &format!("{}% left. Charge it soon.", b.percent),
-                );
+                let alert = Alert::LowBattery {
+                    device: id.to_owned(),
+                    name: name.to_owned(),
+                    kind,
+                    percent: b.percent,
+                };
+                match self.settings.alert_style {
+                    AlertStyle::OnScreen => self.notifier.overlay(&alert),
+                    AlertStyle::Windows => {
+                        let (title, body) = alert.text();
+                        self.notifier.toast(&title, &body);
+                    }
+                }
             }
         }
     }
@@ -741,8 +836,15 @@ mod tests {
     struct Recorder(Shared<Vec<String>>);
 
     impl Notifier for Recorder {
-        fn notify(&mut self, title: &str, body: &str) {
+        fn toast(&mut self, title: &str, body: &str) {
             self.0.lock().unwrap().push(format!("{title} | {body}"));
+        }
+        fn overlay(&mut self, alert: &Alert) {
+            let (title, body) = alert.text();
+            self.0
+                .lock()
+                .unwrap()
+                .push(format!("overlay: {title} | {body}"));
         }
     }
 
@@ -766,7 +868,9 @@ mod tests {
             Settings {
                 low_battery_percent: 15,
                 notifications: true,
+                alert_style: AlertStyle::Windows,
                 battery_poll: poll,
+                watch: Watch::off(),
             },
             Box::new(notes.clone()),
             tx,
@@ -1151,5 +1255,56 @@ mod tests {
         assert_eq!(u[0].interfaces.len(), 2);
         assert_eq!(u[0].suggested_module, None);
         assert_eq!(u[1].suggested_module.as_deref(), Some("corsair"));
+    }
+
+    #[test]
+    fn device_changes_show_the_overlay_but_our_own_dont() {
+        let mut h = harness(SLOW);
+        h.mice.plug("m1", None);
+        h.service.scan_all();
+        let worker = h.service.entries[0].worker.id();
+        let changed = |source, previous| Event::SettingChanged {
+            worker,
+            setting: "dpi".into(),
+            value: Value::Int(2200),
+            source,
+            previous,
+            descriptor: Some(openperiph_ipc::Setting::new(
+                "dpi",
+                "DPI",
+                SettingKind::Toggle,
+            )),
+        };
+        // "Show changes made on the device" off: nothing.
+        h.service
+            .handle(changed(ChangeSource::Device, Some(Value::Int(1600))));
+        assert!(h.notes().is_empty());
+
+        h.service
+            .settings
+            .watch
+            .enabled
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        h.service.handle(changed(ChangeSource::Client, None));
+        assert!(
+            h.notes().is_empty(),
+            "changes made in OpenPeriph never show it"
+        );
+        h.service
+            .handle(changed(ChangeSource::Device, Some(Value::Int(1600))));
+        assert_eq!(h.notes(), ["overlay: Device m1: DPI | 2200"]);
+    }
+
+    #[test]
+    fn low_battery_alert_follows_the_chosen_style() {
+        let mut h = harness(SLOW);
+        h.service.settings.alert_style = AlertStyle::OnScreen;
+        h.mice.plug("m1", bat(10, false));
+        h.service.scan_all();
+        h.pump();
+        assert_eq!(
+            h.notes(),
+            ["overlay: Device m1: battery low | 10% left. Charge it soon."]
+        );
     }
 }

@@ -35,7 +35,7 @@ pub fn client_request(
             }
             let mut new = new;
             new.low_battery_percent = new.low_battery_percent.min(100);
-            service.set_alerts(new.low_battery_percent, new.notifications);
+            service.set_alerts(&new);
             *config = new;
             if let Err(e) = config::save(config, &paths.config_file()) {
                 warn!("saving config: {e:#}");

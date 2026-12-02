@@ -15,9 +15,20 @@ use crate::summary;
 struct LogNotifier;
 
 impl Notifier for LogNotifier {
-    fn notify(&mut self, title: &str, body: &str) {
+    fn toast(&mut self, title: &str, body: &str) {
         warn!("{title}: {body}");
     }
+}
+
+/// No overlay here yet: print what it would show.
+pub fn demo_overlay(alert: &crate::service::Alert, _dark: bool) -> Result<()> {
+    println!("{:?}", crate::osd::view(alert));
+    Ok(())
+}
+
+/// No input-activity check here yet, so nothing is re-read.
+pub fn user_active_within(_: std::time::Duration) -> bool {
+    false
 }
 
 pub fn set_start_at_login(enabled: bool) -> Result<()> {

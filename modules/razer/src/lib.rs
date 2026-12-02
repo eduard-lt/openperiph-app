@@ -190,6 +190,14 @@ impl Mouse {
 }
 
 impl Device for Mouse {
+    /// The DPI button changes DPI on the mouse. On Windows the mouse says so
+    /// only on its keyboard and mouse collections, which the OS keeps to
+    /// itself (checked with `openperiph listen 1532:00ab` on the Basilisk V3
+    /// Pro: nothing arrives), so the service re-reads DPI while you're active.
+    fn watched(&self) -> &'static [&'static str] {
+        &["dpi"]
+    }
+
     fn info(&self) -> &DeviceInfo {
         &self.info
     }

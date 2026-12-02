@@ -8,7 +8,10 @@
 //! check for commands (every 100 ms for a while after one, so a slider being
 //! dragged in the UI feels immediate). Dropping the channel stops the thread.
 
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender, TryRecvError};
+use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -24,6 +27,37 @@ const ACTIVE_EVENT_WAIT_MS: i32 = 100;
 /// How long after a command the worker keeps checking for the next one fast.
 const ACTIVE_FOR: Duration = Duration::from_secs(30);
 const STACK_SIZE: usize = 256 * 1024;
+
+/// Re-reading settings a device changes on its own ([`Device::watched`]).
+#[derive(Clone)]
+pub struct Watch {
+    /// "Show changes made on the device" is on.
+    pub enabled: Arc<AtomicBool>,
+    /// Whether the user gave input within the given time (keyboard, mouse).
+    pub active: Arc<dyn Fn(Duration) -> bool + Send + Sync>,
+    pub every: Duration,
+}
+
+impl std::fmt::Debug for Watch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Watch")
+            .field("enabled", &self.enabled.load(Ordering::Relaxed))
+            .field("every", &self.every)
+            .finish()
+    }
+}
+
+impl Watch {
+    /// Never watches (tests).
+    #[cfg(test)]
+    pub fn off() -> Self {
+        Self {
+            enabled: Arc::new(AtomicBool::new(false)),
+            active: Arc::new(|_| false),
+            every: Duration::from_secs(2),
+        }
+    }
+}
 
 /// Work a client asked for, run on the device's own thread.
 pub enum Command {
@@ -43,6 +77,7 @@ impl Worker {
         id: u64,
         device: Box<dyn Device>,
         poll: Duration,
+        watch: Watch,
         events: Sender<Event>,
         waker: Waker,
     ) -> std::io::Result<Self> {
@@ -55,6 +90,8 @@ impl Worker {
                     id,
                     device,
                     poll,
+                    watch,
+                    seen: HashMap::new(),
                     commands: cmd_rx,
                     events,
                     waker,
@@ -103,6 +140,9 @@ struct Loop {
     id: u64,
     device: Box<dyn Device>,
     poll: Duration,
+    watch: Watch,
+    /// Last value read of each watched setting.
+    seen: HashMap<&'static str, Value>,
     commands: mpsc::Receiver<Command>,
     events: Sender<Event>,
     waker: Waker,
@@ -117,9 +157,19 @@ impl Loop {
         let mut failures = 0u32;
         let mut next_poll = Instant::now();
         let mut last_command: Option<Instant> = None;
+        let watched = self.device.watched();
+        let mut next_watch = Instant::now();
 
         'outer: loop {
             let now = Instant::now();
+            let watching = !watched.is_empty() && self.watch.enabled.load(Ordering::Relaxed);
+            if watching && now >= next_watch {
+                // Only while someone is using the PC: no reads when idle.
+                if (self.watch.active)(self.watch.every) {
+                    self.check_watched(watched);
+                }
+                next_watch = now + self.watch.every;
+            }
             if polling && now >= next_poll {
                 match self.device.battery() {
                     Ok(Some(b)) => {
@@ -160,10 +210,21 @@ impl Loop {
                 } else {
                     EVENT_WAIT_MS
                 };
+                let wait = if watching {
+                    wait.min(
+                        next_watch
+                            .saturating_duration_since(Instant::now())
+                            .as_millis() as i32
+                            + 1,
+                    )
+                } else {
+                    wait
+                };
                 match self.device.wait_event(wait) {
                     Ok(Some(DeviceEvent::Battery(b))) => self.report(b),
                     Ok(Some(DeviceEvent::Setting { id, value })) => {
-                        self.changed(id.to_owned(), value, ChangeSource::Device)
+                        let previous = self.seen.insert(id, value.clone());
+                        self.changed(id.to_owned(), value, ChangeSource::Device, previous)
                     }
                     Ok(None) => {}
                     Err(e) => {
@@ -173,9 +234,15 @@ impl Loop {
                     }
                 }
             } else {
-                let r = if polling {
+                let deadline = match (polling, watching) {
+                    (true, true) => Some(next_poll.min(next_watch)),
+                    (true, false) => Some(next_poll),
+                    (false, true) => Some(next_watch),
+                    (false, false) => None,
+                };
+                let r = if let Some(d) = deadline {
                     self.commands
-                        .recv_timeout(next_poll.saturating_duration_since(Instant::now()))
+                        .recv_timeout(d.saturating_duration_since(Instant::now()))
                 } else {
                     self.commands
                         .recv()
@@ -231,7 +298,11 @@ impl Loop {
                     Ok(()) => {
                         info!(device = %self.device.info().id, setting = %id, %value, "set");
                         reply.ok(Reply::Done);
-                        self.changed(id, value, ChangeSource::Client);
+                        // Our own change: not news for the watch.
+                        if let Some(w) = self.device.watched().iter().find(|w| **w == id) {
+                            self.seen.insert(w, value.clone());
+                        }
+                        self.changed(id, value, ChangeSource::Client, None);
                     }
                     Err(e) => {
                         warn!(device = %self.device.info().id, setting = %id, "set failed: {e:#}");
@@ -242,12 +313,42 @@ impl Loop {
         }
     }
 
-    fn changed(&mut self, setting: String, value: Value, source: ChangeSource) {
+    /// Re-read watched settings; report the ones that changed since last time.
+    fn check_watched(&mut self, watched: &'static [&'static str]) {
+        for id in watched {
+            let Ok(value) = self.device.get(id) else {
+                continue; // asleep: try again next time
+            };
+            match self.seen.insert(id, value.clone()) {
+                Some(prev) if prev != value => {
+                    debug!(device = %self.device.info().id, setting = id, %value, "changed on the device");
+                    self.changed((*id).to_owned(), value, ChangeSource::Device, Some(prev));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn changed(
+        &mut self,
+        setting: String,
+        value: Value,
+        source: ChangeSource,
+        previous: Option<Value>,
+    ) {
+        let descriptor = self
+            .device
+            .settings()
+            .iter()
+            .find(|d| d.id == setting)
+            .map(openperiph_ipc::Setting::from);
         let _ = self.events.send(Event::SettingChanged {
             worker: self.id,
             setting,
             value,
             source,
+            previous,
+            descriptor,
         });
         self.waker.wake();
     }

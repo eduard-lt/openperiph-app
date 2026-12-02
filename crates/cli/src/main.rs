@@ -7,6 +7,10 @@
 //!   openperiph scan                 list every HID interface + suggested modules
 //!   openperiph get <dev> <setting>  dev = index from `list` or device id
 //!   openperiph set <dev> <setting> <value>
+//!   openperiph listen <vid:pid> [seconds]
+//!                                   print every input report the device sends
+//!                                   on each interface Windows lets us open
+//!                                   (read-only; e.g. press a DPI button)
 //!   openperiph capture <vid:pid> [dir]
 //!                                   record what the modules exchange with a
 //!                                   device into fixture files (read-only)
@@ -175,6 +179,64 @@ fn print_header(i: usize, d: &DeviceSummary) {
     }
 }
 
+/// Print the input reports a device pushes, on every interface we may open.
+fn listen(host: &HidHost, vid: u16, pid: u16, secs: u64) -> Result<()> {
+    use openperiph_core::{HidFilter, Manifest};
+    let manifest = Manifest {
+        id: "listen",
+        name: "listen",
+        description: "",
+        hid: vec![HidFilter {
+            vendor_id: Some(vid),
+            product_id: Some(pid),
+            ..Default::default()
+        }],
+        ddc: false,
+    };
+    let start = std::time::Instant::now();
+    let deadline = start + std::time::Duration::from_secs(secs);
+    let mut threads = Vec::new();
+    for c in host.candidates_for(&manifest) {
+        let label = format!(
+            "if{} {:04x}/{:04x}",
+            c.interface_number, c.usage_page, c.usage
+        );
+        let mut hid = match host.open_for(&manifest, c) {
+            Ok(h) => h,
+            Err(e) => {
+                println!("{label}: not opened ({e:#})");
+                continue;
+            }
+        };
+        println!("{label}: listening");
+        threads.push(std::thread::spawn(move || {
+            let mut buf = [0u8; 128];
+            while std::time::Instant::now() < deadline {
+                match hid.read_timeout(&mut buf, 200) {
+                    Ok(0) => {}
+                    Ok(n) => {
+                        let hex: Vec<String> =
+                            buf[..n].iter().map(|b| format!("{b:02x}")).collect();
+                        println!(
+                            "{:>7.3}s {label}: {}",
+                            start.elapsed().as_secs_f32(),
+                            hex.join(" ")
+                        );
+                    }
+                    Err(e) => {
+                        println!("{label}: stopped ({e:#})");
+                        break;
+                    }
+                }
+            }
+        }));
+    }
+    for t in threads {
+        let _ = t.join();
+    }
+    Ok(())
+}
+
 fn main() -> Result<()> {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let local = match args.iter().position(|a| a == "--local") {
@@ -281,7 +343,17 @@ fn main() -> Result<()> {
             let dir = PathBuf::from(rest.first().map(String::as_str).unwrap_or("."));
             capture(&mut host, &modules, vid, pid, &dir)?;
         }
-        Some(other) => bail!("unknown command '{other}' (list | scan | get | set | capture)"),
+        Some("listen") => {
+            let [_, id, rest @ ..] = args.as_slice() else {
+                bail!("usage: listen <vid:pid> [seconds]")
+            };
+            let (vid, pid) = parse_vid_pid(id)?;
+            let secs = rest.first().and_then(|s| s.parse().ok()).unwrap_or(30);
+            listen(&host, vid, pid, secs)?;
+        }
+        Some(other) => {
+            bail!("unknown command '{other}' (list | scan | get | set | listen | capture)")
+        }
     }
     Ok(())
 }

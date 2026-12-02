@@ -3657,6 +3657,7 @@ dependencies = [
  "openperiph-builtin",
  "openperiph-core",
  "openperiph-ipc",
+ "resvg",
  "serde",
  "toml",
  "tracing",

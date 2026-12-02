@@ -5,6 +5,7 @@
 
 mod autostart;
 mod hotplug;
+mod overlay;
 mod tray;
 
 use std::path::PathBuf;
@@ -25,7 +26,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use crate::config::{Config, Paths};
 use crate::ipc::ClientEvent;
-use crate::service::{Event, Notifier, Service, Waker};
+use crate::service::{Alert, Event, Notifier, Service, Waker};
+use openperiph_ipc::ThemeChoice;
 use tray::{Tray, TrayState};
 
 /// NUL-terminated UTF-16 for Win32 calls.
@@ -33,10 +35,29 @@ pub(crate) fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-struct ToastNotifier;
+/// Menu-style event from the overlay: open this device in the window.
+pub(crate) const OPEN_DEVICE: &str = "open-device:";
 
-impl Notifier for ToastNotifier {
-    fn notify(&mut self, title: &str, body: &str) {
+/// Alerts: the on-screen overlay, or a Windows notification.
+struct WinNotifier {
+    theme: ThemeChoice,
+}
+
+impl Notifier for WinNotifier {
+    fn overlay(&mut self, alert: &Alert) {
+        let dark = match self.theme {
+            ThemeChoice::Dark => true,
+            ThemeChoice::Light => false,
+            ThemeChoice::System => apps_use_dark(),
+        };
+        overlay::show(&crate::osd::view(alert), dark);
+    }
+
+    fn configure(&mut self, config: &Config) {
+        self.theme = config.theme;
+    }
+
+    fn toast(&mut self, title: &str, body: &str) {
         let r = notify_rust::Notification::new()
             .appname("OpenPeriph")
             .summary(title)
@@ -80,6 +101,72 @@ impl Drop for WakeEvent {
     }
 }
 
+/// The app mode (the overlay is app UI, like the window).
+fn apps_use_dark() -> bool {
+    use windows_sys::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
+    let key = wide(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+    let name = wide("AppsUseLightTheme");
+    let (mut v, mut size) = (1u32, 4u32);
+    // SAFETY: valid strings and a 4-byte buffer.
+    let r = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            key.as_ptr(),
+            name.as_ptr(),
+            RRF_RT_REG_DWORD,
+            std::ptr::null_mut(),
+            (&mut v as *mut u32).cast(),
+            &mut size,
+        )
+    };
+    r == 0 && v == 0
+}
+
+/// Show one overlay, pump messages until it hides, return.
+pub fn demo_overlay(alert: &Alert, dark: bool) -> Result<()> {
+    // SAFETY: as in `run`.
+    unsafe {
+        windows_sys::Win32::UI::HiDpi::SetProcessDpiAwarenessContext(
+            windows_sys::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+        )
+    };
+    let (tx, _rx) = mpsc::channel();
+    overlay::init(tx, Waker::new(|| {}));
+    overlay::show(&crate::osd::view(alert), dark);
+    let mut msg: MSG = unsafe { std::mem::zeroed() };
+    let start = Instant::now();
+    while overlay::is_open() && start.elapsed() < std::time::Duration::from_secs(30) {
+        // SAFETY: standard message pump.
+        unsafe {
+            while PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(15));
+    }
+    Ok(())
+}
+
+/// Whether there was keyboard or mouse input within `d`. Used to re-read
+/// settings devices change on their own only while someone is at the PC.
+pub fn user_active_within(d: std::time::Duration) -> bool {
+    use windows_sys::Win32::System::SystemInformation::GetTickCount;
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+    let mut info = LASTINPUTINFO {
+        cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32,
+        dwTime: 0,
+    };
+    // SAFETY: writes one LASTINPUTINFO.
+    if unsafe { GetLastInputInfo(&mut info) } == 0 {
+        return false;
+    }
+    // SAFETY: plain query. Both are 32-bit tick counts; wrapping_sub copes
+    // with the 49-day wrap.
+    let idle = unsafe { GetTickCount() }.wrapping_sub(info.dwTime);
+    (idle as u128) <= d.as_millis()
+}
+
 /// `openperiph-ui.exe` next to this executable (Phase 4).
 fn ui_exe() -> Option<PathBuf> {
     let p = std::env::current_exe()
@@ -89,6 +176,13 @@ fn ui_exe() -> Option<PathBuf> {
 }
 
 pub fn run(paths: &Paths, mut config: Config) -> Result<()> {
+    // Crisp overlay and tray icon on scaled displays.
+    // SAFETY: process-wide setting, called before any window exists.
+    unsafe {
+        windows_sys::Win32::UI::HiDpi::SetProcessDpiAwarenessContext(
+            windows_sys::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+        )
+    };
     let wake = WakeEvent::new()?;
     let waker = wake.waker();
     let (tx, rx) = mpsc::channel();
@@ -123,8 +217,11 @@ pub fn run(paths: &Paths, mut config: Config) -> Result<()> {
 
     let mut tray = Tray::new(ui_exe().is_some())?;
     let mut popup = Popup::default();
-    let mut service =
-        crate::build_service(&config, Box::new(ToastNotifier), tx.clone(), waker.clone())?;
+    overlay::init(tx.clone(), waker.clone());
+    let notifier = WinNotifier {
+        theme: config.theme,
+    };
+    let mut service = crate::build_service(&config, Box::new(notifier), tx.clone(), waker.clone())?;
     if let Err(e) = crate::ipc::start(tx.clone(), waker.clone()) {
         warn!("clients can't connect: {e:#}");
     }
@@ -196,7 +293,11 @@ fn message_loop(
                         toggle_start_at_login(service, config, paths);
                         changed = true;
                     }
-                    _ => {}
+                    other => {
+                        if let Some(device) = other.strip_prefix(OPEN_DEVICE) {
+                            open_ui_at(device);
+                        }
+                    }
                 },
                 Event::Client(ClientEvent::Request { request, reply }) => {
                     changed |=
@@ -277,6 +378,18 @@ impl Popup {
 fn allow_foreground() {
     // SAFETY: no pointers.
     unsafe { AllowSetForegroundWindow(u32::MAX) };
+}
+
+fn open_ui_at(device: &str) {
+    if let Some(exe) = ui_exe() {
+        allow_foreground();
+        if let Err(e) = std::process::Command::new(&exe)
+            .args(["--device", device])
+            .spawn()
+        {
+            warn!("could not start {}: {e}", exe.display());
+        }
+    }
 }
 
 fn open_ui() {
