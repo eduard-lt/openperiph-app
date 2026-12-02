@@ -84,10 +84,12 @@ pub fn device_data(d: &DeviceSummary) -> DeviceData {
         percent: b.map(|b| b.percent as i32).unwrap_or(0),
         charging: b.is_some_and(|b| b.charging),
         offline: d.offline,
-        connection: ss(match (d.kind, d.usb_id) {
-            (DeviceKind::Monitor, _) => "DDC/CI",
-            (_, Some(_)) => "Wired",
-            _ => "",
+        // Only what we know: a USB id says nothing about wired vs a wireless
+        // dongle, so HID devices get no connection label.
+        connection: ss(if d.kind == DeviceKind::Monitor {
+            "DDC/CI"
+        } else {
+            ""
         }),
     }
 }

@@ -3,7 +3,7 @@
 One small, open app for mice, keyboards, headsets and monitors of any brand.
 Background service + on-demand UI + installable modules. See [ARCHITECTURE.md](ARCHITECTURE.md) for the design.
 
-Status: **Phases 0–1 done.** **Phase 2 in review**: SteelSeries, Razer and Logitech (wired G502 HERO, G610) work on the dev machine. **Phase 3 (design) done**: [DESIGN.md](DESIGN.md) and mockups in `design/mockups/`, approved 2026-12-01. Next: Phase 4.
+Status: **Phases 0–1 done.** **Phase 2 in review**: SteelSeries, Razer and Logitech (wired G502 HERO, G610) work on the dev machine. **Phase 3 (design) done**: [DESIGN.md](DESIGN.md) and mockups in `design/mockups/`, approved 2026-12-01. **Phase 4 in review** (UI, IPC, tray popup, overlay; checked on the dev machine 2026-12-02). Next: Phase 5.
 
 ---
 
@@ -91,7 +91,7 @@ Measured on the dev machine (release build, 1 keyboard + 2 monitors): binary 0.8
 - [x] Each module has fixture-based tests; Razer and SteelSeries replay real captures from the dev machine
 - [x] Logitech on hardware: wired G502 HERO (name, DPI read and write) and G610 keyboard, both recorded as fixtures. Gaming keyboards use page `0xFF43` usage `0x0602` for the 20-byte HID++ report
 - [x] Headset sidetone checked by ear on the 22a1 (High, then Off). It only worked once the save command (0x09) was dropped: only the Gen 2 (227e) takes it. Headset on / off / charging are checked and recorded as fixtures
-- [ ] Mic volume and auto-off use the same single-write path but are not checked by hand yet
+- [ ] Mic volume and auto-off use the same single-write path. Checked by hand on the 22a1 on 2026-12-02: **auto-off works** (1 min → the headset switched itself off), **mic volume does not**: command `0x37` with 0 or 7 makes no difference, neither in Windows' input meter nor through sidetone. The 22a1 needs a different command for it (open)
 - Logitech wireless receivers (slots 1–6, battery, pushed battery notifications) are fixture-tested only: there is no wireless Logitech device on the dev machine. Needs a capture from a contributor (Phase 11 "Support my device" flow)
 
 **Done when:** all dev-machine devices show battery and core settings through the CLI and tray.
@@ -134,6 +134,23 @@ Tools: `/impeccable` and `/apple-design` (both installed).
 Measured on the dev machine (release, 5 devices, 2026-12-02): service binary 1.3 MB, 2.7 MB private memory idle, 0.00 % CPU over 20 s, 11 threads; UI binary 10.2 MB, 11.2 MB private / 30.5 MB working set with the window open (software renderer; the OpenGL renderer was 440 MB private, mostly the GPU driver), 6.5 MB for the tray popup; after the window closes the UI process is gone and the service is at 2.65 MB
 
 **Done when:** every Phase 2 setting can be changed from the UI, and closing the UI returns memory use to the service-only budget.
+
+Checked on the dev machine on 2026-12-02, driving the real window through Windows UI Automation (which also exercised the screen-reader names and actions) and reading each value back with the CLI:
+
+| Device | Setting | Result |
+|---|---|---|
+| Basilisk V3 Pro | DPI (slider) | ✅ 2200 → 1800 → 2200 on the mouse |
+| Basilisk V3 Pro | Polling rate (segmented) | ✅ 1000 → 500 → 1000 Hz |
+| Arctis Nova 7 (22a1) | Sidetone (segmented) | ✅ High and Off, by ear |
+| Arctis Nova 7 (22a1) | Turn off when idle (menu) | ✅ 1 min: the headset switched itself off |
+| Arctis Nova 7 (22a1) | Microphone volume (slider) | ⚠️ the UI sends it, but the headset ignores command `0x37` (Phase 2 module issue, above) |
+| Monitor 1 / Monitor 2 | Brightness, contrast (sliders) | ✅ changed and restored, read back over DDC/CI |
+| G502 HERO, G610 | DPI | Not plugged in on the day; same generic Range row as the Basilisk |
+| QwertyKey75 | Protocol, layers (info) | ✅ shown; its lighting waits for Phase 8 |
+
+Found and fixed during the check: sliders exposed their value only as text (now a numeric range with set-value), menu options had no default action, and HID devices were labelled "Wired" by guess.
+
+Screenshots of the Slint app next to the mockups (light and dark: device page, headset page, modules, settings, unknown device, narrow rail, tray popup, overlay) match in layout, type, colour and states. Known differences: the native Windows title bar instead of the mockup's drawn one (coloured to match), no tooltip on icon-only buttons (accessible names are set), and the overlay announces itself with a Win32 alert event rather than a UIA notification.
 
 ### Phase 5 — Profiles
 
