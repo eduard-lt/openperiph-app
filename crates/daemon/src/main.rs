@@ -13,6 +13,7 @@ mod ipc;
 mod logging;
 mod osd;
 mod platform;
+mod profiles;
 mod service;
 mod summary;
 mod worker;
@@ -79,6 +80,7 @@ fn run() -> Result<()> {
 }
 
 pub(crate) fn build_service(
+    paths: &Paths,
     config: &Config,
     notifier: Box<dyn Notifier>,
     events: Sender<Event>,
@@ -99,6 +101,7 @@ pub(crate) fn build_service(
                 active: std::sync::Arc::new(platform::user_active_within),
                 every: WATCH_EVERY,
             },
+            profiles_dir: Some(paths.profiles_dir()),
         },
         notifier,
         events,

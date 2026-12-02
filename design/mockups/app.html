@@ -157,9 +157,13 @@ function pageDevice(r) {
   }
 
   if (d.settings.length) {
-    const note = 'This headset can’t report its settings, so these are the values OpenPeriph last set.';
-    const foot = d.writeOnly ? Object.fromEntries(d.settings.map((s) => [s.section, note])) : {};
-    body += renderSections(d.settings, { foot, disabled: v === 'busy' || v === 'offline' });
+    const disabled = v === 'busy' || v === 'offline';
+    // Profile group first: it decides the values below it.
+    const mode = (v || '').startsWith('profile-') ? v.slice(8) : '';
+    if (d.profiles) body += renderProfiles(d, mode, { disabled });
+    const note = `This ${d.kind.toLowerCase()} can’t report this setting, so it shows the value OpenPeriph last set. It’s set again whenever the ${d.kind.toLowerCase()} connects.`;
+    const foot = Object.fromEntries((d.writeOnly || []).map((id) => [d.settings.find((s) => s.id === id).section, note]));
+    body += renderSections(d.settings, { foot, disabled });
   } else {
     body += `<div class="group"><div class="empty inline"><div class="mark">${icon('settings', 'icon-20')}</div>
       <h2>No settings yet</h2><p>${esc(d.noSettingsNote || 'This module doesn’t describe any settings for this device.')}</p></div></div>`;
@@ -306,7 +310,7 @@ window.addEventListener('hashchange', () => {
   else document.getElementById('content').focus({ preventScroll: true });
 });
 render();
-stageNote(' · <a href="#device/basilisk">Device</a><a href="#device/g502/busy">Busy</a><a href="#device/basilisk/error">Error</a><a href="#device/mon2/loading">Loading</a><a href="#device/nova7/offline">Offline</a><a href="#empty">Empty</a>');
+stageNote(' · <a href="#device/basilisk">Device</a><a href="#device/g502/busy">Busy</a><a href="#device/basilisk/error">Error</a><a href="#device/mon2/loading">Loading</a><a href="#device/nova7/offline">Offline</a><a href="#empty">Empty</a> · Profile: <a href="#device/basilisk/profile-new">New</a><a href="#device/basilisk/profile-rename">Rename</a><a href="#device/basilisk/profile-error">Name taken</a><a href="#device/basilisk/profile-delete">Delete</a><a href="#device/nova7">Headset</a>');
 </script>
 </body>
 </html>

@@ -276,9 +276,9 @@ All type tokens multiply by `text-scale` = Windows **Settings › Accessibility 
 - **Main window:** default 1040 × 680, minimum 600 × 460, resizable. Title bar 40 px (Windows caption buttons 46 × 40, close hover `#C42B1C`). Sidebar 248 px on `mica`; content layer on `layer` with an 8 px top-left radius. Page content max 720 px wide, centred, padding 28/32.
 - **Narrow window (< 860 px):** the sidebar collapses to a 64 px rail of battery rings and icons; names move to tooltips and accessible names. The Windows "hide/show navigation" convention: no separate toggle needed.
 - **Sidebar order:** Devices (in discovery order, battery devices first is not enforced), then Unknown devices directly under the list, then a spacer, then Modules and Settings at the bottom (Windows NavigationView convention; nothing critical lives there).
-- **Device page:** header (72 px ring, name, maker · kind · module, battery %, state chip) → banner if any → one section per schema `section`, in module order → "About this device" (module, device ID, USB ID, all copyable). 28 px between sections, 8 px between a section heading and its group.
+- **Device page:** header (72 px ring, name, maker · kind · module, battery %, state chip) → banner if any → **Profile** (devices with settings; see Profiles) → one section per schema `section`, in module order → "About this device" (module, device ID, USB ID, all copyable). 28 px between sections, 8 px between a section heading and its group.
 - **Setting row:** min 56 px, padding 10 × 16, label + optional description on the left, control right-aligned. Range rows stack: label and number field on the first line, slider full width below.
-- **Tray popup:** 360 px wide, anchored 12 px above the taskbar's right end, max height = screen − 72 px with internal scrolling and a sticky footer. Order: Battery (rings 40 px) → Quick settings → Also connected → footer (Open OpenPeriph).
+- **Tray popup:** 360 px wide, anchored 12 px above the taskbar's right end, max height = screen − 72 px with internal scrolling and a sticky footer. Order: Battery (rings 40 px) → Profiles (only devices with two or more) → Quick settings → Also connected → footer (Open OpenPeriph).
 - **Onboarding:** its own 760 × 600 window, stepper (Scan · Devices · Modules · Permissions · Done), content column padding 24/64, footer with Back / primary on the right.
 
 ## Elevation & Depth
@@ -327,7 +327,7 @@ Planned schema fields (Phase 4) and how the UI uses them: `section` → groups r
 Row states:
 
 - **Live** (default): value read from the device.
-- **Last set:** when the device can't report its settings (Arctis Nova 7), every section gets the footnote "This headset can't report its settings, so these are the values OpenPeriph last set." Values are never presented as read.
+- **Last set:** when the device can't report a setting (the Arctis Nova 7's auto-off), its section gets the footnote "This headset can't report this setting, so it shows the value OpenPeriph last set. It's set again whenever the headset connects." Values are never presented as read. The value comes from the device's profile, so it survives restarts.
 - **Disabled:** device busy or off. Rows stay visible at 50 % opacity and are disabled (not removed), so screen readers still read the values; the banner above explains why.
 - **Write failed:** the control returns to its previous value and an inline caption in `crit-text` says what happened ("The mouse didn't accept the change. Try again.").
 
@@ -355,9 +355,24 @@ Full-width inside the page, 10 px radius, icon + bold title + one or two sentenc
 | Device off | Device page | Neutral banner "The headset is off"; settings disabled; ring shows track only |
 | Unknown device | Own page | USB ID with copy, usage page, capture command with copy, "Open on GitHub" for a Support my device issue; matching community module offered |
 
+### Profiles
+
+Every device with a setting that can change has profiles (PLAN.md Phase 5): named sets of values, one of them active. Changing a setting anywhere (window, tray, CLI, or on the device itself) saves it to the active profile, and the active profile is put back whenever the device appears: service start, replug, rescan, waking the PC, a headset turning back on. There is no Save button and no "apply profile" step; a profile is simply what the device returns to. Every device starts with one profile, **Default**.
+
+**Device page › Profile** (mockup: `app.html#device/basilisk`, states `…/profile-new`, `profile-rename`, `profile-error`, `profile-delete`). A normal section, first after the banners, because it decides every value below it:
+
+1. **Active profile**: a ChoiceRow (segmented for ≤ 4 short names, otherwise a menu, same rule as any Choice), description "Changes are saved to it and put back when the mouse reconnects". Picking one applies it at once; the rows below update as the device takes each value.
+2. **Actions row** (48 px, padding 8 × 12): subtle buttons **New profile** (`plus`), **Rename** (`pencil`), **Delete** (`trash-2`, `crit-text`; disabled with one profile, tooltip "A device always keeps one profile"). The row changes in place, nothing else on the page moves:
+   - *New / Rename*: a text field (accessible name "Name of the new profile" / "New name for Game", 32 characters max) + **Create** / **Rename** (primary) + **Cancel** (subtle). Enter confirms, Esc cancels. A new profile starts as a copy of the active one and becomes active. Errors appear under the field in `crit-text` with `circle-alert` ("There's already a profile called “Work”."); names are unique ignoring case.
+   - *Delete*: "Delete “Game”?" (body-strong) + "Its saved settings are removed and the mouse switches to “Default”." (caption) + **Cancel** (standard, focused) + **Delete** (`crit-text`). Esc cancels. This is the one destructive confirmation done in place rather than as a dialog: what's deleted is small, visible right there, and recreated in two clicks.
+
+While the device is busy or off the whole group is disabled like the rows (50 %).
+
+**Tray popup › Profiles**: one compact ChoiceRow per device with two or more profiles, labelled with the device name. Devices with only Default don't appear, so the group is absent until someone makes a second profile. Picking applies at once, like every popup control.
+
 ### Tray popup
 
-Opens on tray left-click, closes on Esc, focus loss or a second click. Battery devices as 52 px rows (40 px ring, name, status text, large percentage). Quick settings use the normal row components in a group; a write-only device's row says "· last set" after the device name. At large text sizes the footer note wraps above the button. Other devices as compact 36 px rows. Every row opens the device in the main window.
+Opens on tray left-click, closes on Esc, focus loss or a second click. Battery devices as 52 px rows (40 px ring, name, status text, large percentage). Profiles and Quick settings use the normal row components in groups, each under a caption heading; a write-only setting's row says "· last set" after the device name. At large text sizes the footer note wraps above the button. Other devices as compact 36 px rows. Every row opens the device in the main window.
 
 ### On-screen overlay (OSD)
 

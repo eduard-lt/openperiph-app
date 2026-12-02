@@ -1,10 +1,12 @@
 //! The service's state, independent of the tray and the OS: which devices are
-//! open, their battery, low-battery alerts, and hotplug rescans.
+//! open, their battery, low-battery alerts, hotplug rescans, and the saved
+//! profiles that are put back on devices when they appear.
 //!
 //! The platform loop feeds it [`Event`]s and calls [`Service::on_timer`] at
 //! [`Service::deadline`]; it never polls.
 
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::sync::mpsc::Sender;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -18,7 +20,8 @@ use openperiph_ipc::{
 use tracing::{info, warn};
 
 use crate::ipc::{ClientEvent, Responder};
-use crate::worker::{Command, Watch, Worker};
+use crate::profiles::{Saved, Store};
+use crate::worker::{Apply, Command, Watch, Worker};
 use openperiph_ipc::{AlertStyle, Setting};
 
 /// How long to wait after the last hotplug notification before rescanning.
@@ -26,6 +29,13 @@ use openperiph_ipc::{AlertStyle, Setting};
 pub const HOTPLUG_SETTLE: Duration = Duration::from_millis(800);
 /// Battery level must rise this far above the threshold to re-arm the alert.
 const ALERT_HYSTERESIS: u8 = 5;
+/// After the PC wakes, wait this long for USB devices and monitors to come
+/// back, then reopen everything and put saved settings back.
+pub const RESUME_SETTLE: Duration = Duration::from_secs(3);
+/// Pause between writes when putting saved values back on a device.
+const APPLY_GAP_HID: Duration = Duration::from_millis(20);
+/// DDC/CI monitors need time between commands and dislike bursts.
+const APPLY_GAP_MONITOR: Duration = Duration::from_millis(150);
 
 /// Which modules a hotplug notification concerns.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,6 +50,13 @@ impl DeviceClass {
             DeviceClass::Monitor
         } else {
             DeviceClass::Hid
+        }
+    }
+
+    fn apply_gap(self) -> Duration {
+        match self {
+            DeviceClass::Hid => APPLY_GAP_HID,
+            DeviceClass::Monitor => APPLY_GAP_MONITOR,
         }
     }
 }
@@ -68,6 +85,18 @@ pub enum Event {
         /// The setting's descriptor, for the overlay.
         descriptor: Option<Setting>,
     },
+    /// A worker finished putting saved values back ([`Command::Apply`]).
+    Applied {
+        worker: u64,
+        /// Current values of settings the profile had no value for.
+        baseline: Vec<(String, Value)>,
+        /// Some setting couldn't be read or written (device off, asleep):
+        /// try again when it next answers.
+        incomplete: bool,
+    },
+    /// The PC woke from sleep or hibernation.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    Resumed,
     /// A client connected, sent a request or left.
     Client(ClientEvent),
     /// A tray menu item, handled by the platform loop.
@@ -151,6 +180,8 @@ pub struct Settings {
     /// Settings devices change themselves; `enabled` is "Show changes made
     /// on the device".
     pub watch: Watch,
+    /// Where `<device-id>.toml` profiles live; `None` keeps them in memory.
+    pub profiles_dir: Option<PathBuf>,
 }
 
 /// What the tray shows for one device.
@@ -170,10 +201,14 @@ struct Entry {
     offline: bool,
     /// Descriptors of the device's quick settings (asked once, at open).
     quick: Vec<openperiph_ipc::Setting>,
+    /// Has settings that can be changed, so it has profiles.
+    profiles: bool,
+    /// The last apply couldn't finish; try again when the device answers.
+    retry_apply: bool,
 }
 
 impl Entry {
-    fn summary(&self) -> DeviceSummary {
+    fn summary(&self, store: &Store) -> DeviceSummary {
         DeviceSummary {
             id: self.info.id.clone(),
             name: self.info.name.clone(),
@@ -184,7 +219,21 @@ impl Entry {
             offline: self.offline,
             usb_id: self.info.usb_id,
             quick: self.quick.clone(),
+            profiles: if self.profiles {
+                store.get(&self.info.id).map(|p| p.summary())
+            } else {
+                None
+            },
         }
+    }
+
+    fn apply(&self, values: Vec<(String, Saved)>, force: bool) {
+        let a = Apply {
+            values,
+            force,
+            gap: self.class.apply_gap(),
+        };
+        let _ = self.worker.send(Command::Apply(a));
     }
 }
 
@@ -209,6 +258,7 @@ pub struct Service {
     subscribers: HashMap<u64, Sender<ServiceLine>>,
     /// HID products with a vendor-defined interface that no module claimed.
     unknown: Vec<UnknownDevice>,
+    profiles: Store,
 }
 
 impl Service {
@@ -220,7 +270,9 @@ impl Service {
         events: Sender<Event>,
         waker: Waker,
     ) -> Self {
+        let profiles = Store::new(settings.profiles_dir.clone());
         Self {
+            profiles,
             modules,
             hid,
             entries: Vec::new(),
@@ -273,29 +325,47 @@ impl Service {
             for device in devices {
                 let info = device.info().clone();
                 // Descriptors need no I/O; values do, and the worker reads those.
-                let quick = device
-                    .settings()
+                let descriptors = device.settings();
+                let quick = descriptors
                     .iter()
                     .filter(|s| s.quick)
                     .map(openperiph_ipc::Setting::from)
                     .collect();
+                let has_profiles = descriptors
+                    .iter()
+                    .any(|s| s.kind != openperiph_core::SettingKind::Info);
                 self.next_worker += 1;
                 match Worker::spawn(
                     self.next_worker,
                     device,
                     self.settings.battery_poll,
                     self.settings.watch.clone(),
+                    class == DeviceClass::Monitor,
                     self.events.clone(),
                     self.waker.clone(),
                 ) {
-                    Ok(worker) => self.entries.push(Entry {
-                        info,
-                        class,
-                        worker,
-                        battery: None,
-                        offline: false,
-                        quick,
-                    }),
+                    Ok(worker) => {
+                        let entry = Entry {
+                            info,
+                            class,
+                            worker,
+                            battery: None,
+                            offline: false,
+                            quick,
+                            profiles: has_profiles,
+                            retry_apply: false,
+                        };
+                        if has_profiles {
+                            // The first thing the worker does: put the
+                            // active profile back.
+                            let values = self
+                                .profiles
+                                .open(&entry.info.id, &entry.info.name)
+                                .active_values();
+                            entry.apply(values, false);
+                        }
+                        self.entries.push(entry);
+                    }
                     Err(e) => warn!(device = %info.id, "could not start worker: {e}"),
                 }
             }
@@ -329,7 +399,7 @@ impl Service {
             .entries
             .iter()
             .filter(|e| !before.contains(&e.info.id))
-            .map(Entry::summary)
+            .map(|e| e.summary(&self.profiles))
             .collect();
         for device in added {
             self.broadcast(Notice::DeviceAdded { device });
@@ -349,12 +419,7 @@ impl Service {
     pub fn handle(&mut self, event: Event) -> bool {
         match event {
             Event::Hotplug(class) => {
-                let due = Instant::now() + HOTPLUG_SETTLE;
-                let mut classes = self.rescan.take().map(|r| r.1).unwrap_or_default();
-                if !classes.contains(&class) {
-                    classes.push(class);
-                }
-                self.rescan = Some((due, classes));
+                self.schedule_rescan(HOTPLUG_SETTLE, &[class]);
                 false
             }
             Event::Battery { worker, battery } => {
@@ -362,8 +427,16 @@ impl Service {
                     return false; // from a worker stopped by a rescan
                 };
                 e.battery = Some(battery);
-                e.offline = false;
+                let was_offline = std::mem::replace(&mut e.offline, false);
                 info!(device = %e.info.id, percent = battery.percent, charging = battery.charging, "battery");
+                // Back on (a headset off its stand): it may have forgotten
+                // what was set while it was off, so write everything again.
+                if e.profiles && (was_offline || e.retry_apply) {
+                    e.retry_apply = false;
+                    if let Some(p) = self.profiles.get(&e.info.id) {
+                        e.apply(p.active_values(), was_offline);
+                    }
+                }
                 let (id, name, kind) = (e.info.id.clone(), e.info.name.clone(), e.info.kind);
                 self.check_low(&id, &name, kind, battery);
                 self.broadcast(Notice::BatteryChanged {
@@ -399,6 +472,9 @@ impl Service {
                     return false;
                 };
                 let device = e.info.id.clone();
+                if e.profiles {
+                    self.profiles.record(&device, &setting, &value);
+                }
                 // Changes made through OpenPeriph never show the overlay.
                 let watching = self
                     .settings
@@ -427,6 +503,23 @@ impl Service {
                 });
                 false
             }
+            Event::Applied {
+                worker,
+                baseline,
+                incomplete,
+            } => {
+                let Some(e) = self.entries.iter_mut().find(|e| e.worker.id() == worker) else {
+                    return false;
+                };
+                e.retry_apply = incomplete;
+                self.profiles.fill_missing(&e.info.id, &baseline);
+                false
+            }
+            Event::Resumed => {
+                info!("resumed from sleep; reopening devices");
+                self.schedule_rescan(RESUME_SETTLE, &[DeviceClass::Hid, DeviceClass::Monitor]);
+                false
+            }
             Event::Client(ClientEvent::Subscribed { conn, sink }) => {
                 self.subscribers.insert(conn, sink);
                 false
@@ -442,6 +535,68 @@ impl Service {
             }
             Event::Menu(_) => false,
         }
+    }
+
+    /// Rescan these classes after `settle`, merged with a rescan already
+    /// planned (the later time wins, so a burst of notifications waits for
+    /// the last one).
+    fn schedule_rescan(&mut self, settle: Duration, add: &[DeviceClass]) {
+        let due = Instant::now() + settle;
+        let (due, mut classes) = match self.rescan.take() {
+            Some((d, c)) => (d.max(due), c),
+            None => (due, Vec::new()),
+        };
+        for c in add {
+            if !classes.contains(c) {
+                classes.push(*c);
+            }
+        }
+        self.rescan = Some((due, classes));
+    }
+
+    /// Profile requests: change the store, apply values if the active
+    /// profile changed, tell everyone.
+    fn profile_request(&mut self, request: Request, reply: Responder) {
+        let device = match &request {
+            Request::UseProfile { device, .. }
+            | Request::NewProfile { device, .. }
+            | Request::RenameProfile { device, .. }
+            | Request::DeleteProfile { device, .. } => device.clone(),
+            _ => return reply.err("not a profile request"),
+        };
+        let Some(i) = self
+            .entries
+            .iter()
+            .position(|e| e.info.id == device && e.profiles)
+        else {
+            return reply.err(format!("no device '{device}' with settings"));
+        };
+        let result = match request {
+            Request::UseProfile { name, .. } => self.profiles.use_profile(&device, &name).map(Some),
+            Request::NewProfile { name, .. } => self.profiles.create(&device, &name).map(|_| None),
+            Request::RenameProfile { from, to, .. } => {
+                self.profiles.rename(&device, &from, &to).map(|_| None)
+            }
+            Request::DeleteProfile { name, .. } => self.profiles.delete(&device, &name),
+            _ => unreachable!(),
+        };
+        let values = match result {
+            Ok(v) => v,
+            Err(e) => return reply.err(e),
+        };
+        if let Some(values) = values {
+            self.entries[i].apply(values, false);
+        }
+        let profiles = self
+            .profiles
+            .get(&device)
+            .map(|p| p.summary())
+            .expect("opened at scan");
+        info!(%device, active = %profiles.active, "profiles changed");
+        reply.ok(Reply::Profiles {
+            profiles: profiles.clone(),
+        });
+        self.broadcast(Notice::ProfilesChanged { device, profiles });
     }
 
     /// Answer a client request, or hand it back if it's the platform's
@@ -475,6 +630,10 @@ impl Service {
                 }
             }
             Request::Hello { .. } => reply.err("already connected"),
+            r @ (Request::UseProfile { .. }
+            | Request::NewProfile { .. }
+            | Request::RenameProfile { .. }
+            | Request::DeleteProfile { .. }) => self.profile_request(r, reply),
             other => return Some((other, reply)),
         }
         None
@@ -487,6 +646,7 @@ impl Service {
         if let Err(cmd) = e.worker.send(cmd(reply)) {
             let reply = match cmd {
                 Command::Settings(r) | Command::Get(_, r) | Command::Set(_, _, r) => r,
+                Command::Apply(_) => return,
             };
             reply.err(format!("'{device}' is not available"));
         }
@@ -498,7 +658,7 @@ impl Service {
         v.sort_by(|a, b| {
             (kind_order(a.info.kind), &a.info.name).cmp(&(kind_order(b.info.kind), &b.info.name))
         });
-        v.into_iter().map(Entry::summary).collect()
+        v.into_iter().map(|e| e.summary(&self.profiles)).collect()
     }
 
     fn module_infos(&self) -> Vec<ModuleInfo> {
@@ -570,11 +730,18 @@ impl Service {
 
     /// When the platform loop should call [`Service::on_timer`].
     pub fn deadline(&self) -> Option<Instant> {
-        self.rescan.as_ref().map(|r| r.0)
+        let rescan = self.rescan.as_ref().map(|r| r.0);
+        match (rescan, self.profiles.deadline()) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
     }
 
     /// Returns true if what the tray shows may have changed.
     pub fn on_timer(&mut self, now: Instant) -> bool {
+        if self.profiles.deadline().is_some_and(|d| now >= d) {
+            self.profiles.flush();
+        }
         match self.rescan.take() {
             Some((due, classes)) if now >= due => {
                 self.rescan(&classes);
@@ -606,12 +773,13 @@ impl Service {
         self.settings.low_battery_percent
     }
 
-    /// Stop every worker and wait for them.
+    /// Stop every worker and wait for them, then save profiles.
     pub fn shutdown(&mut self) {
         for e in &mut self.entries {
             e.worker.signal_stop();
         }
         self.entries.clear();
+        self.profiles.flush();
     }
 }
 
@@ -715,9 +883,13 @@ mod tests {
 
     type Shared<T> = Arc<Mutex<T>>;
 
-    /// Devices currently "plugged in": (id, battery).
+    /// Devices currently "plugged in": (id, battery), and every write any
+    /// of them received ("m1 dpi=1600").
     #[derive(Clone, Default)]
-    struct Plugged(Shared<Vec<(String, Shared<Option<Battery>>)>>);
+    struct Plugged(
+        Shared<Vec<(String, Shared<Option<Battery>>)>>,
+        Shared<Vec<String>>,
+    );
 
     impl Plugged {
         fn plug(&self, id: &str, battery: Option<Battery>) -> Shared<Option<Battery>> {
@@ -727,6 +899,10 @@ mod tests {
         }
         fn unplug(&self, id: &str) {
             self.0.lock().unwrap().retain(|(i, _)| i != id);
+        }
+        /// Writes since the last call.
+        fn writes(&self) -> Vec<String> {
+            std::mem::take(&mut *self.1.lock().unwrap())
         }
     }
 
@@ -781,16 +957,22 @@ mod tests {
                         },
                         battery: battery.clone(),
                         dpi: 800,
+                        mode: None,
+                        writes: self.plugged.1.clone(),
                     }) as Box<dyn Device>
                 })
                 .collect())
         }
     }
 
+    /// A fresh one forgets everything: DPI back to 800, `mode` (write-only)
+    /// unknown until set.
     struct FakeDevice {
         info: DeviceInfo,
         battery: Shared<Option<Battery>>,
         dpi: i64,
+        mode: Option<Value>,
+        writes: Shared<Vec<String>>,
     }
 
     impl Device for FakeDevice {
@@ -804,29 +986,63 @@ mod tests {
             }
         }
         fn settings(&self) -> Vec<SettingDescriptor> {
-            vec![SettingDescriptor::new(
-                "dpi",
-                "DPI",
-                SettingKind::Range {
-                    min: 100,
-                    max: 3200,
-                    step: 100,
-                },
-            )]
+            vec![
+                SettingDescriptor::new(
+                    "dpi",
+                    "DPI",
+                    SettingKind::Range {
+                        min: 100,
+                        max: 3200,
+                        step: 100,
+                    },
+                ),
+                SettingDescriptor::new(
+                    "mode",
+                    "Mode",
+                    SettingKind::Choice(vec!["A".into(), "B".into()]),
+                )
+                .write_only(),
+                SettingDescriptor::new("fw", "Firmware", SettingKind::Info),
+            ]
+        }
+        fn watched(&self) -> &'static [&'static str] {
+            &["dpi"]
         }
         fn get(&mut self, id: &str) -> Result<Value> {
             match id {
+                // Switched off, it loses what was set: back to 800 after.
+                "dpi" if self.battery.lock().unwrap().is_some_and(|b| b == OFF) => {
+                    self.dpi = 800;
+                    bail!("device is off")
+                }
                 "dpi" => Ok(Value::Int(self.dpi)),
+                "mode" => self
+                    .mode
+                    .clone()
+                    .ok_or_else(|| anyhow::anyhow!("set it once")),
+                "fw" => Ok(Value::Text("1.0".into())),
                 _ => bail!("no setting {id}"),
             }
         }
         fn set(&mut self, id: &str, v: Value) -> Result<()> {
+            if self.battery.lock().unwrap().is_some_and(|b| b == OFF) {
+                bail!("device is off");
+            }
+            self.writes
+                .lock()
+                .unwrap()
+                .push(format!("{} {id}={v}", self.info.id));
             match (id, v) {
                 ("dpi", Value::Int(3200)) => bail!("the mouse didn't accept it"),
                 ("dpi", Value::Int(v)) => {
                     self.dpi = v;
                     Ok(())
                 }
+                ("mode", v) => {
+                    self.mode = Some(v);
+                    Ok(())
+                }
+                ("fw", _) => panic!("an Info setting was written"),
                 _ => bail!("bad set"),
             }
         }
@@ -857,6 +1073,10 @@ mod tests {
     }
 
     fn harness(poll: Duration) -> Harness {
+        harness_with(poll, Watch::off())
+    }
+
+    fn harness_with(poll: Duration, watch: Watch) -> Harness {
         let (tx, rx) = mpsc::channel();
         let (mice, monitors, notes) = (Plugged::default(), Plugged::default(), Recorder::default());
         let service = Service::new(
@@ -870,7 +1090,8 @@ mod tests {
                 notifications: true,
                 alert_style: AlertStyle::Windows,
                 battery_poll: poll,
-                watch: Watch::off(),
+                watch,
+                profiles_dir: None,
             },
             Box::new(notes.clone()),
             tx,
@@ -886,12 +1107,24 @@ mod tests {
     }
 
     impl Harness {
+        /// The next worker event, after handling any profile applies
+        /// (every new worker starts with one).
+        fn next(&mut self) -> Event {
+            loop {
+                let ev = self
+                    .rx
+                    .recv_timeout(Duration::from_secs(5))
+                    .expect("worker event");
+                if matches!(ev, Event::Applied { .. }) {
+                    self.service.handle(ev);
+                    continue;
+                }
+                return ev;
+            }
+        }
         /// Feed the next worker event to the service.
         fn pump(&mut self) -> bool {
-            let ev = self
-                .rx
-                .recv_timeout(Duration::from_secs(5))
-                .expect("worker event");
+            let ev = self.next();
             self.service.handle(ev)
         }
         /// Pump until the service accepts this battery reading (skipping
@@ -1017,7 +1250,7 @@ mod tests {
         let mut h = harness(SLOW);
         h.mice.plug("m1", bat(50, false));
         h.service.scan_all();
-        let stale = h.rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let stale = h.next();
         h.service.rescan(&[DeviceClass::Hid]);
         assert!(!h.service.handle(stale));
         assert!(h.pump(), "new worker reports again");
@@ -1037,7 +1270,7 @@ mod tests {
         h.expect(bat(60, false));
 
         *level.lock().unwrap() = Some(OFF);
-        let ev = h.rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let ev = h.next();
         assert!(matches!(ev, Event::BatteryUnknown { .. }));
         assert!(h.service.handle(ev));
         assert_eq!(h.battery_of("Device m1"), None);
@@ -1115,7 +1348,7 @@ mod tests {
         ) else {
             panic!()
         };
-        assert_eq!(settings.len(), 1);
+        assert_eq!(settings.len(), 3);
         assert_eq!(settings[0].setting.id, "dpi");
         assert_eq!(settings[0].value, Some(Value::Int(800)));
 
@@ -1306,5 +1539,246 @@ mod tests {
             h.notes(),
             ["overlay: Device m1: battery low | 10% left. Charge it soon."]
         );
+    }
+
+    fn set(h: &mut Harness, device: &str, setting: &str, value: Value) {
+        let r = ask(
+            h,
+            Request::Set {
+                device: device.into(),
+                setting: setting.into(),
+                value,
+            },
+        );
+        assert_eq!(r, Ok(Reply::Done));
+        pump_until(h, |e| matches!(e, Event::SettingChanged { .. }));
+    }
+
+    fn get(h: &mut Harness, device: &str, setting: &str) -> Result<Value, String> {
+        match ask(
+            h,
+            Request::Get {
+                device: device.into(),
+                setting: setting.into(),
+            },
+        ) {
+            Ok(Reply::Value { value }) => Ok(value),
+            Ok(other) => panic!("{other:?}"),
+            Err(e) => Err(e),
+        }
+    }
+
+    fn applied(h: &mut Harness) {
+        pump_until(h, |e| matches!(e, Event::Applied { .. }));
+    }
+
+    fn profiles(h: &mut Harness, device: &str) -> openperiph_ipc::Profiles {
+        let Ok(Reply::Devices { devices, .. }) = ask(h, Request::ListDevices) else {
+            panic!()
+        };
+        devices
+            .into_iter()
+            .find(|d| d.id == device)
+            .and_then(|d| d.profiles)
+            .expect("profiles")
+    }
+
+    #[test]
+    fn settings_come_back_after_a_replug() {
+        let mut h = harness(SLOW);
+        h.mice.plug("m1", None);
+        h.service.scan_all();
+        applied(&mut h);
+        // A device's first appearance changes nothing on it.
+        assert_eq!(h.mice.writes(), Vec::<String>::new());
+
+        set(&mut h, "m1", "dpi", Value::Int(1600));
+        set(&mut h, "m1", "mode", Value::Text("B".into()));
+        h.mice.writes();
+
+        // Replugged: a fresh device with its defaults (DPI 800, mode unknown).
+        h.mice.unplug("m1");
+        h.service.rescan(&[DeviceClass::Hid]);
+        h.mice.plug("m1", None);
+        h.service.rescan(&[DeviceClass::Hid]);
+        applied(&mut h);
+        assert_eq!(h.mice.writes(), ["m1 dpi=1600", "m1 mode=B"]);
+        assert_eq!(get(&mut h, "m1", "dpi"), Ok(Value::Int(1600)));
+        assert_eq!(
+            get(&mut h, "m1", "mode"),
+            Ok(Value::Text("B".into())),
+            "a write-only setting reads as its saved value"
+        );
+
+        // Applying to a device that still has its settings writes only the
+        // write-only one (it can't be checked), never the Info one.
+        ask(
+            &mut h,
+            Request::UseProfile {
+                device: "m1".into(),
+                name: "Default".into(),
+            },
+        )
+        .unwrap();
+        applied(&mut h);
+        assert_eq!(h.mice.writes(), ["m1 mode=B"]);
+    }
+
+    #[test]
+    fn profiles_are_saved_to_disk_and_survive_a_restart() {
+        let dir = std::env::temp_dir().join(format!("openperiph-svc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut h = harness(SLOW);
+        h.service.profiles = Store::new(Some(dir.clone()));
+        h.mice.plug("m1", None);
+        h.service.scan_all();
+        applied(&mut h);
+        set(&mut h, "m1", "dpi", Value::Int(2400));
+        h.service.shutdown();
+        let text = std::fs::read_to_string(dir.join("m1.toml")).unwrap();
+        assert!(text.contains("dpi = 2400"), "{text}");
+
+        // A new service (reboot) puts it back.
+        let mut h = harness(SLOW);
+        h.service.profiles = Store::new(Some(dir.clone()));
+        h.mice.plug("m1", None);
+        h.service.scan_all();
+        applied(&mut h);
+        assert_eq!(h.mice.writes(), ["m1 dpi=2400"]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn switching_profiles_applies_them() {
+        let mut h = harness(SLOW);
+        h.mice.plug("m1", None);
+        h.service.scan_all();
+        applied(&mut h);
+        let watcher = subscribe(&mut h, 1);
+
+        let r = ask(
+            &mut h,
+            Request::NewProfile {
+                device: "m1".into(),
+                name: "Game".into(),
+            },
+        );
+        let want = openperiph_ipc::Profiles {
+            active: "Game".into(),
+            names: vec!["Default".into(), "Game".into()],
+        };
+        assert_eq!(
+            r,
+            Ok(Reply::Profiles {
+                profiles: want.clone()
+            })
+        );
+        assert!(events(&watcher).contains(&Notice::ProfilesChanged {
+            device: "m1".into(),
+            profiles: want
+        }));
+        set(&mut h, "m1", "dpi", Value::Int(2400));
+        h.mice.writes();
+
+        // Back to Default (DPI 800, as the mouse had it at first).
+        ask(
+            &mut h,
+            Request::UseProfile {
+                device: "m1".into(),
+                name: "Default".into(),
+            },
+        )
+        .unwrap();
+        applied(&mut h);
+        assert_eq!(h.mice.writes(), ["m1 dpi=800"]);
+        assert_eq!(profiles(&mut h, "m1").active, "Default");
+        events(&watcher);
+
+        // Deleting the active profile switches to the one left.
+        ask(
+            &mut h,
+            Request::DeleteProfile {
+                device: "m1".into(),
+                name: "Default".into(),
+            },
+        )
+        .unwrap();
+        applied(&mut h);
+        assert_eq!(h.mice.writes(), ["m1 dpi=2400"]);
+        assert!(events(&watcher).contains(&Notice::SettingChanged {
+            device: "m1".into(),
+            setting: "dpi".into(),
+            value: Value::Int(2400),
+            source: ChangeSource::Client,
+        }));
+
+        let err = ask(
+            &mut h,
+            Request::UseProfile {
+                device: "nope".into(),
+                name: "Game".into(),
+            },
+        )
+        .unwrap_err();
+        assert!(err.contains("no device"), "{err}");
+    }
+
+    #[test]
+    fn a_device_coming_back_on_gets_everything_again() {
+        let mut h = harness(Duration::from_millis(20));
+        let level = h.mice.plug("m1", bat(60, false));
+        h.service.scan_all();
+        h.expect(bat(60, false));
+        set(&mut h, "m1", "dpi", Value::Int(1600));
+        h.mice.writes();
+
+        *level.lock().unwrap() = Some(OFF);
+        pump_until(&mut h, |e| matches!(e, Event::BatteryUnknown { .. }));
+        *level.lock().unwrap() = bat(59, false);
+        h.expect(bat(59, false));
+        applied(&mut h);
+        // Forced: even the DPI the mouse still reports is written again.
+        assert_eq!(h.mice.writes(), ["m1 dpi=1600"]);
+    }
+
+    #[test]
+    fn a_mouse_switched_off_and_on_keeps_its_profile() {
+        // Seen on hardware: switched off under its belly, the mouse came
+        // back with its stored DPI, the watch took that for a DPI button
+        // press and saved it over the profile. The battery poll is too slow
+        // to notice here; only the watch can.
+        let watch = Watch {
+            enabled: Arc::new(std::sync::atomic::AtomicBool::new(true)),
+            active: Arc::new(|_| true),
+            every: Duration::from_millis(10),
+        };
+        let mut h = harness_with(SLOW, watch);
+        let level = h.mice.plug("m1", bat(60, false));
+        h.service.scan_all();
+        h.expect(bat(60, false));
+        set(&mut h, "m1", "dpi", Value::Int(1600));
+        h.mice.writes();
+
+        *level.lock().unwrap() = Some(OFF);
+        pump_until(&mut h, |e| matches!(e, Event::BatteryUnknown { .. }));
+        *level.lock().unwrap() = bat(59, false);
+        pump_until(&mut h, |e| matches!(e, Event::Battery { .. }));
+        applied(&mut h);
+        assert_eq!(h.mice.writes(), ["m1 dpi=1600"]);
+        assert_eq!(get(&mut h, "m1", "dpi"), Ok(Value::Int(1600)));
+    }
+
+    #[test]
+    fn resume_reopens_every_device_after_a_pause() {
+        let mut h = harness(SLOW);
+        let before = Instant::now();
+        h.service.handle(Event::Resumed);
+        let (due, classes) = h.service.rescan.clone().unwrap();
+        assert!(due >= before + RESUME_SETTLE);
+        assert_eq!(classes, [DeviceClass::Hid, DeviceClass::Monitor]);
+        // A hotplug meanwhile doesn't bring it forward.
+        h.service.handle(Event::Hotplug(DeviceClass::Hid));
+        assert_eq!(h.service.deadline(), Some(due));
     }
 }

@@ -6,6 +6,7 @@
 mod autostart;
 mod hotplug;
 mod overlay;
+mod power;
 mod tray;
 
 use std::path::PathBuf;
@@ -221,10 +222,19 @@ pub fn run(paths: &Paths, mut config: Config) -> Result<()> {
     let notifier = WinNotifier {
         theme: config.theme,
     };
-    let mut service = crate::build_service(&config, Box::new(notifier), tx.clone(), waker.clone())?;
+    let mut service = crate::build_service(
+        paths,
+        &config,
+        Box::new(notifier),
+        tx.clone(),
+        waker.clone(),
+    )?;
     if let Err(e) = crate::ipc::start(tx.clone(), waker.clone()) {
         warn!("clients can't connect: {e:#}");
     }
+    let power = power::register(tx.clone(), waker.clone())
+        .inspect_err(|e| warn!("resume notifications unavailable: {e:#}"))
+        .ok();
     let hotplug = hotplug::register(tx, waker)
         .inspect_err(|e| warn!("hotplug notifications unavailable: {e:#}"))
         .ok();
@@ -246,6 +256,7 @@ pub fn run(paths: &Paths, mut config: Config) -> Result<()> {
     // Nothing may signal the wake event after it closes.
     MenuEvent::set_event_handler(None);
     drop(hotplug);
+    drop(power);
     service.shutdown();
     result
 }

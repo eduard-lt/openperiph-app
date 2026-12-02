@@ -74,6 +74,38 @@ fn golden_lines() {
     );
 }
 
+fn profiles() -> Profiles {
+    Profiles {
+        active: "Game".into(),
+        names: vec!["Default".into(), "Game".into()],
+    }
+}
+
+/// Phase 5 additions: older lines (no `profiles`) still parse.
+#[test]
+fn profile_lines() {
+    let use_: ClientLine =
+        decode(r#"{"id":4,"request":{"type":"UseProfile","device":"d","name":"Game"}}"#).unwrap();
+    assert_eq!(
+        use_.request,
+        Request::UseProfile {
+            device: "d".into(),
+            name: "Game".into()
+        }
+    );
+    assert_eq!(
+        encode(&Event::ProfilesChanged {
+            device: "d".into(),
+            profiles: profiles()
+        }),
+        "{\"type\":\"ProfilesChanged\",\"device\":\"d\",\"profiles\":{\"active\":\"Game\",\"names\":[\"Default\",\"Game\"]}}
+"
+    );
+    let old: DeviceSummary =
+        decode(r#"{"id":"d","name":"N","kind":"Mouse","module":"razer"}"#).unwrap();
+    assert_eq!(old.profiles, None);
+}
+
 #[test]
 fn every_message_round_trips() {
     let device = DeviceSummary {
@@ -89,6 +121,7 @@ fn every_message_round_trips() {
         offline: false,
         usb_id: Some((0x1038, 0x22a1)),
         quick: vec![Setting::new("sidetone", "Sidetone", SettingKind::Toggle)],
+        profiles: Some(profiles()),
     };
     let requests = [
         Request::ListDevices,
@@ -112,6 +145,23 @@ fn every_message_round_trips() {
             config: Config::default(),
         },
         Request::Rescan,
+        Request::UseProfile {
+            device: "d".into(),
+            name: "Game".into(),
+        },
+        Request::NewProfile {
+            device: "d".into(),
+            name: "Work".into(),
+        },
+        Request::RenameProfile {
+            device: "d".into(),
+            from: "Work".into(),
+            to: "Office".into(),
+        },
+        Request::DeleteProfile {
+            device: "d".into(),
+            name: "Office".into(),
+        },
     ];
     for (id, request) in requests.into_iter().enumerate() {
         round_trip(ClientLine {
@@ -183,6 +233,9 @@ fn every_message_round_trips() {
         Reply::Config {
             config: Config::default(),
         },
+        Reply::Profiles {
+            profiles: profiles(),
+        },
         Reply::Done,
     ];
     for (id, r) in replies.into_iter().enumerate() {
@@ -195,6 +248,10 @@ fn every_message_round_trips() {
     let events = [
         Event::DeviceAdded { device },
         Event::DeviceRemoved { id: "d".into() },
+        Event::ProfilesChanged {
+            device: "d".into(),
+            profiles: profiles(),
+        },
         Event::BatteryChanged {
             device: "d".into(),
             battery: None,

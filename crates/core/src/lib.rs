@@ -292,6 +292,10 @@ pub trait Module {
 #[derive(Debug, Clone, PartialEq)]
 pub enum DeviceEvent {
     Battery(Battery),
+    /// The device turned off or went to sleep (a headset switched off while
+    /// its dongle stays plugged in). Its next [`DeviceEvent::Battery`] or
+    /// battery read means it is back.
+    Offline,
     /// The device changed a setting itself (a DPI button), with the new value.
     Setting {
         id: &'static str,

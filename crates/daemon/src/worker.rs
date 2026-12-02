@@ -15,11 +15,12 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use openperiph_core::{Battery, Device, DeviceEvent, Value};
+use openperiph_core::{Battery, Device, DeviceEvent, SettingKind, Value};
 use openperiph_ipc::{ChangeSource, Reply, Setting, SettingState};
 use tracing::{debug, info, warn};
 
 use crate::ipc::Responder;
+use crate::profiles::Saved;
 use crate::service::{Event, Waker};
 
 const EVENT_WAIT_MS: i32 = 1000;
@@ -27,6 +28,12 @@ const ACTIVE_EVENT_WAIT_MS: i32 = 100;
 /// How long after a command the worker keeps checking for the next one fast.
 const ACTIVE_FOR: Duration = Duration::from_secs(30);
 const STACK_SIZE: usize = 256 * 1024;
+/// Battery poll while the device is off or asleep, so it is seen coming
+/// back (and its profile put back) soon after, not at the next long poll:
+/// every few seconds while someone is using the PC (a mouse waking up is
+/// someone using it), less often when nobody is. One short exchange each.
+const OFFLINE_POLL_ACTIVE: Duration = Duration::from_secs(2);
+const OFFLINE_POLL: Duration = Duration::from_secs(15);
 
 /// Re-reading settings a device changes on its own ([`Device::watched`]).
 #[derive(Clone)]
@@ -59,11 +66,26 @@ impl Watch {
     }
 }
 
-/// Work a client asked for, run on the device's own thread.
+/// Work a client (or the service) asked for, run on the device's own thread.
 pub enum Command {
     Settings(Responder),
     Get(String, Responder),
     Set(String, Value, Responder),
+    /// Put saved values back on the device ([`Loop::apply`]).
+    Apply(Apply),
+}
+
+/// Saved values to put back on a device: when it appears, comes back on,
+/// or the user switches profile.
+#[derive(Debug, Clone)]
+pub struct Apply {
+    pub values: Vec<(String, Saved)>,
+    /// Write even values the device reports as already set (a wireless
+    /// headset that just came back on may report its dongle's copy).
+    pub force: bool,
+    /// Pause between writes, so devices that dislike bursts (DDC/CI
+    /// monitors) get time to settle.
+    pub gap: Duration,
 }
 
 pub struct Worker {
@@ -73,11 +95,15 @@ pub struct Worker {
 }
 
 impl Worker {
+    /// `slow`: reads are slow (DDC/CI), so a write isn't read back to learn
+    /// the value the device really took.
+    #[allow(clippy::too_many_arguments)]
     pub fn spawn(
         id: u64,
         device: Box<dyn Device>,
         poll: Duration,
         watch: Watch,
+        slow: bool,
         events: Sender<Event>,
         waker: Waker,
     ) -> std::io::Result<Self> {
@@ -91,6 +117,7 @@ impl Worker {
                     device,
                     poll,
                     watch,
+                    slow,
                     seen: HashMap::new(),
                     commands: cmd_rx,
                     events,
@@ -141,6 +168,7 @@ struct Loop {
     device: Box<dyn Device>,
     poll: Duration,
     watch: Watch,
+    slow: bool,
     /// Last value read of each watched setting.
     seen: HashMap<&'static str, Value>,
     commands: mpsc::Receiver<Command>,
@@ -165,12 +193,20 @@ impl Loop {
             let watching = !watched.is_empty() && self.watch.enabled.load(Ordering::Relaxed);
             if watching && now >= next_watch {
                 // Only while someone is using the PC: no reads when idle.
-                if (self.watch.active)(self.watch.every) {
-                    self.check_watched(watched);
+                if (self.watch.active)(self.watch.every)
+                    && !self.check_watched(watched)
+                    && polling
+                    && self.last.is_some()
+                {
+                    // Switched off or asleep: check now rather than at the
+                    // next long poll, so it shows and its profile is put
+                    // back when it returns.
+                    next_poll = now;
                 }
                 next_watch = now + self.watch.every;
             }
             if polling && now >= next_poll {
+                next_poll = now + self.poll;
                 match self.device.battery() {
                     Ok(Some(b)) => {
                         failures = 0;
@@ -187,9 +223,14 @@ impl Loop {
                             debug!(device = %name, failures, "battery unavailable: {e:#}");
                         }
                         self.forget();
+                        let again = if (self.watch.active)(OFFLINE_POLL) {
+                            OFFLINE_POLL_ACTIVE
+                        } else {
+                            OFFLINE_POLL
+                        };
+                        next_poll = now + self.poll.min(again);
                     }
                 }
-                next_poll = now + self.poll;
             }
 
             loop {
@@ -221,7 +262,15 @@ impl Loop {
                     wait
                 };
                 match self.device.wait_event(wait) {
-                    Ok(Some(DeviceEvent::Battery(b))) => self.report(b),
+                    Ok(Some(DeviceEvent::Battery(b))) => {
+                        failures = 0;
+                        self.report(b);
+                    }
+                    Ok(Some(DeviceEvent::Offline)) => {
+                        self.forget();
+                        // Look again soon, as for a failed battery read.
+                        next_poll = next_poll.min(Instant::now() + OFFLINE_POLL);
+                    }
                     Ok(Some(DeviceEvent::Setting { id, value })) => {
                         let previous = self.seen.insert(id, value.clone());
                         self.changed(id.to_owned(), value, ChangeSource::Device, previous)
@@ -286,6 +335,7 @@ impl Loop {
                 Ok(value) => reply.ok(Reply::Value { value }),
                 Err(e) => reply.err(format!("{e:#}")),
             },
+            Command::Apply(a) => self.apply(a),
             Command::Set(id, value, reply) => {
                 let Some(desc) = self.device.settings().into_iter().find(|d| d.id == id) else {
                     return reply.err(format!("no setting '{id}'"));
@@ -296,12 +346,9 @@ impl Loop {
                 };
                 match self.device.set(&id, value.clone()) {
                     Ok(()) => {
+                        let value = self.taken(&id, value, desc.write_only);
                         info!(device = %self.device.info().id, setting = %id, %value, "set");
                         reply.ok(Reply::Done);
-                        // Our own change: not news for the watch.
-                        if let Some(w) = self.device.watched().iter().find(|w| **w == id) {
-                            self.seen.insert(w, value.clone());
-                        }
                         self.changed(id, value, ChangeSource::Client, None);
                     }
                     Err(e) => {
@@ -313,10 +360,103 @@ impl Loop {
         }
     }
 
+    /// The value a write really left on the device: modules may snap it
+    /// (8 mic levels shown as 0–100 %). Read back unless reads are slow; a
+    /// write-only setting answers from the module's memory, so that's free.
+    /// Also tells the watch, so our own change isn't reported as the
+    /// device's.
+    fn taken(&mut self, id: &str, asked: Value, write_only: bool) -> Value {
+        let value = if write_only || !self.slow {
+            self.device.get(id).unwrap_or(asked)
+        } else {
+            asked
+        };
+        if let Some(w) = self.device.watched().iter().find(|w| **w == id) {
+            self.seen.insert(w, value.clone());
+        }
+        value
+    }
+
+    /// Put saved values back. Each setting is read first and written only
+    /// if it differs (unless `force`), one at a time with `gap` between
+    /// writes; Info settings are never written. Settings without a saved
+    /// value are read and reported, so the profile learns them. Ends with
+    /// [`Event::Applied`].
+    fn apply(&mut self, a: Apply) {
+        let device = self.device.info().id.clone();
+        let mut baseline = Vec::new();
+        let mut incomplete = false;
+        let mut wrote = 0;
+        for d in self.device.settings() {
+            if d.kind == SettingKind::Info {
+                continue;
+            }
+            let saved = a.values.iter().find(|(id, _)| id == d.id).map(|x| &x.1);
+            // A write-only setting reads as whatever was last set: no
+            // information, and an error before the first set.
+            let current = if d.write_only {
+                None
+            } else {
+                match self.device.get(d.id) {
+                    Ok(v) => Some(v),
+                    Err(e) => {
+                        debug!(%device, setting = d.id, "apply: can't read: {e:#}");
+                        incomplete = true;
+                        None
+                    }
+                }
+            };
+            let Some(saved) = saved else {
+                if let Some(v) = current {
+                    baseline.push((d.id.to_owned(), v));
+                }
+                continue;
+            };
+            let Some(value) = saved.to_value(&d.kind) else {
+                warn!(%device, setting = d.id, ?saved, "saved value doesn't fit the setting; skipped");
+                continue;
+            };
+            if !a.force && current.as_ref() == Some(&value) {
+                continue;
+            }
+            if wrote > 0 {
+                std::thread::sleep(a.gap);
+            }
+            match self.device.set(d.id, value.clone()) {
+                Ok(()) => {
+                    wrote += 1;
+                    let value = self.taken(d.id, value, d.write_only);
+                    if current.as_ref() != Some(&value) {
+                        info!(%device, setting = d.id, %value, "restored");
+                        self.changed(d.id.to_owned(), value, ChangeSource::Client, current);
+                    }
+                }
+                Err(e) => {
+                    incomplete = true;
+                    debug!(%device, setting = d.id, "apply: write failed: {e:#}");
+                }
+            }
+        }
+        let _ = self.events.send(Event::Applied {
+            worker: self.id,
+            baseline,
+            incomplete,
+        });
+        self.waker.wake();
+    }
+
     /// Re-read watched settings; report the ones that changed since last time.
-    fn check_watched(&mut self, watched: &'static [&'static str]) {
+    ///
+    /// Returns false if a read failed: the device is probably off or asleep.
+    /// That setting then forgets its last value, because a device switched
+    /// off and on again comes back with its stored settings: that is not the
+    /// user changing them (saving it would overwrite their profile).
+    fn check_watched(&mut self, watched: &'static [&'static str]) -> bool {
+        let mut ok = true;
         for id in watched {
             let Ok(value) = self.device.get(id) else {
+                self.seen.remove(id);
+                ok = false;
                 continue; // asleep: try again next time
             };
             match self.seen.insert(id, value.clone()) {
@@ -327,6 +467,7 @@ impl Loop {
                 _ => {}
             }
         }
+        ok
     }
 
     fn changed(
@@ -354,6 +495,9 @@ impl Loop {
     }
 
     fn forget(&mut self) {
+        // Off or asleep: whatever it comes back with is not a change the
+        // user made on it (see `check_watched`).
+        self.seen.clear();
         if self.last.take().is_some() {
             let _ = self.events.send(Event::BatteryUnknown { worker: self.id });
             self.waker.wake();

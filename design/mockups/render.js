@@ -87,6 +87,42 @@ function renderSetting(s) {
   return RENDERERS[kindOf(s)](s, nextId('lbl'));
 }
 
+// The Profile group (DESIGN.md › Profiles): the active profile is a normal
+// Choice row; the row under it manages profiles and turns into a name field
+// (new, rename) or a confirmation (delete) in place.
+function renderProfiles(d, mode = '', opts = {}) {
+  const p = d.profiles;
+  const word = d.kind.toLowerCase();
+  const choice = renderSetting({ id: 'profile', label: 'Active profile', kind: { Choice: p.names }, value: p.active,
+    description: `Changes are saved to it and put back when the ${word} reconnects` });
+  let actions;
+  if (mode === 'new' || mode === 'rename' || mode === 'error') {
+    const renaming = mode === 'rename';
+    const value = renaming ? p.active : mode === 'error' ? 'work' : '';
+    const err = mode === 'error'
+      ? `<p class="err" role="alert">${icon('alertCircle')}There’s already a profile called “Work”.</p>` : '';
+    actions = `<div class="row profile-actions">
+      <input class="textfield" type="text" value="${esc(value)}" placeholder="Profile name" maxlength="32"
+        aria-label="${renaming ? `New name for ${esc(p.active)}` : 'Name of the new profile'}"${mode === 'error' ? ' aria-invalid="true"' : ''} autofocus>
+      <button class="btn primary">${renaming ? 'Rename' : 'Create'}</button><button class="btn subtle">Cancel</button>${err}</div>`;
+  } else if (mode === 'delete') {
+    const next = p.names.find((n) => n !== p.active);
+    actions = `<div class="row profile-actions" role="group" aria-labelledby="del-q">
+      <span class="ask"><strong id="del-q">Delete “${esc(p.active)}”?</strong>
+        <span>Its saved settings are removed and the ${word} switches to “${esc(next)}”.</span></span>
+      <button class="btn" autofocus>Cancel</button><button class="btn danger">${icon('trash')} Delete</button></div>`;
+  } else {
+    const one = p.names.length < 2;
+    actions = `<div class="row profile-actions">
+      <button class="btn subtle">${icon('plus')} New profile</button>
+      <button class="btn subtle">${icon('pencil')} Rename</button>
+      <button class="btn subtle danger"${one ? ' disabled title="A device always keeps one profile"' : ''}>${icon('trash')} Delete</button></div>`;
+  }
+  const hid = nextId('sec');
+  return `<section class="section" aria-labelledby="${hid}"><h2 id="${hid}">Profile</h2>
+    <div class="group${opts.disabled ? ' disabled-group' : ''}">${choice}${actions}</div></section>`;
+}
+
 // Group settings by `section`, keep module order.
 function renderSections(settings, opts = {}) {
   const sections = [];

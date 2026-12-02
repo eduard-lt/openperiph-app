@@ -2,12 +2,12 @@
 
 import { Theme } from "theme.slint";
 import { Icons } from "icons.slint";
-import { SettingData, SectionData, DeviceData, ModuleData, UnknownData, PageState, Actions } from "types.slint";
+import { SettingData, SectionData, DeviceData, ModuleData, UnknownData, PageState, ProfileData, Actions } from "types.slint";
 import { Button, Caption, Chip, Icon, Ring, AppMark, FocusRing } from "controls.slint";
 import { SettingRow, Group } from "rows.slint";
 import { DevicePage, UnknownPage, ModulesPage, SettingsPage, CenterState, PageActions } from "pages.slint";
 
-export { Theme, Actions, PageActions, SettingData, SectionData, DeviceData, ModuleData, UnknownData, PageState }
+export { Theme, Actions, PageActions, SettingData, SectionData, DeviceData, ModuleData, UnknownData, PageState, ProfileData }
 
 // One sidebar entry: a battery ring (devices) or an icon (pages).
 component NavItem {
@@ -144,6 +144,7 @@ export component MainWindow inherits Window {
     in property <[SectionData]> sections;
     in property <[SectionData]> about;
     in property <PageState> page-state;
+    in property <ProfileData> profile;
     // Unknown device page: identification rows.
     in property <[SectionData]> unknown-sections;
     in property <[UnknownData]> unknown-others;
@@ -388,6 +389,7 @@ export component MainWindow inherits Window {
                                         sections: root.sections;
                                         state: root.page-state;
                                         about: root.about;
+                                        profile: root.profile;
                                         crit-at: root.crit-at;
                                     }
                                     if root.service == "ok" && root.page == "unknown" && root.current < root.unknown.length: UnknownPage {
@@ -459,6 +461,8 @@ export component TrayPopup inherits Window {
     in property <[DeviceData]> battery-devices;
     in property <[DeviceData]> others;
     in property <[SettingData]> quick;
+    // One Choice row per device with two or more profiles.
+    in property <[SettingData]> profiles;
     in property <bool> low;
     in property <int> crit-at: 15;
     in property <string> service: "connecting";
@@ -601,13 +605,43 @@ export component TrayPopup inherits Window {
                         clicked => { root.open(d.id); }
                     }
                 }
+                if root.profiles.length > 0: VerticalLayout {
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    padding-top: 8px;
+                    padding-bottom: 4px;
+                    spacing: 4px;
+                    accessible-role: groupbox;
+                    accessible-label: "Profiles";
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        Caption {
+                            text: "Profiles";
+                            color: Theme.text-3;
+                            font-weight: 500;
+                        }
+                    }
+                    Group {
+                        rows: root.profiles;
+                        compact: true;
+                    }
+                }
                 if root.quick.length > 0: VerticalLayout {
                     padding-left: 8px;
                     padding-right: 8px;
-                    padding-top: 4px;
+                    padding-top: 8px;
                     padding-bottom: 8px;
+                    spacing: 4px;
                     accessible-role: groupbox;
                     accessible-label: "Quick settings";
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        Caption {
+                            text: "Quick settings";
+                            color: Theme.text-3;
+                            font-weight: 500;
+                        }
+                    }
                     Group {
                         rows: root.quick;
                         compact: true;

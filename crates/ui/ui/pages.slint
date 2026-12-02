@@ -2,9 +2,9 @@
 
 import { Theme } from "theme.slint";
 import { Icons } from "icons.slint";
-import { SettingData, SectionData, DeviceData, ModuleData, UnknownData, PageState, Actions } from "types.slint";
-import { Button, Caption, Chip, Banner, Icon, Ring, Skeleton, AppMark, FocusRing, Spinner } from "controls.slint";
-import { Section, Group, InfoRow } from "rows.slint";
+import { SettingData, SectionData, DeviceData, ModuleData, UnknownData, PageState, ProfileData, Actions } from "types.slint";
+import { Button, Caption, Chip, Banner, Icon, Ring, Skeleton, AppMark, FocusRing, Spinner, TextField } from "controls.slint";
+import { Section, Group, InfoRow, SettingRow } from "rows.slint";
 
 export global PageActions {
     callback retry();
@@ -12,6 +12,11 @@ export global PageActions {
     callback rescan();
     callback start-service();
     callback go(string /* page */, int /* index */);
+    // Profile group: show "" | "new" | "rename" | "delete" in the actions row.
+    callback profile-mode(string /* device */, string /* mode */);
+    // Create or rename (whichever the row shows) with this name.
+    callback profile-submit(string /* device */, string /* name */);
+    callback profile-delete(string /* device */);
 }
 
 component Title inherits Text {
@@ -127,6 +132,172 @@ export component DeviceHeader {
     }
 }
 
+// The Profile group (DESIGN.md › Profiles): the active profile as a normal
+// Choice row, and a row that manages profiles and changes in place into a
+// name field or a delete confirmation.
+component ProfileSection {
+    in property <ProfileData> data;
+    accessible-role: groupbox;
+    accessible-label: "Profile";
+    VerticalLayout {
+        spacing: 8px;
+        SectionTitle { text: "Profile"; }
+        Rectangle {
+            border-radius: Theme.r-group;
+            background: Theme.group;
+            border-width: 1px;
+            border-color: Theme.stroke-layer;
+            VerticalLayout {
+                padding-top: 1px;
+                padding-bottom: 1px;
+                SettingRow { data: root.data.choice; }
+                Rectangle {
+                    height: 1px;
+                    background: Theme.stroke-divider;
+                }
+                if root.data.mode == "": HorizontalLayout {
+                    padding: 8px;
+                    padding-left: 12px;
+                    spacing: 4px;
+                    alignment: start;
+                    opacity: root.data.enabled ? 1 : 0.45;
+                    Button {
+                        kind: "subtle";
+                        has-icon: true;
+                        icon: Icons.plus;
+                        text: "New profile";
+                        enabled: root.data.enabled;
+                        clicked => { PageActions.profile-mode(root.data.device, "new"); }
+                    }
+                    Button {
+                        kind: "subtle";
+                        has-icon: true;
+                        icon: Icons.pencil;
+                        text: "Rename";
+                        label: "Rename " + root.data.active;
+                        enabled: root.data.enabled;
+                        clicked => { PageActions.profile-mode(root.data.device, "rename"); }
+                    }
+                    Button {
+                        kind: "danger";
+                        has-icon: true;
+                        icon: Icons.trash-2;
+                        text: "Delete";
+                        label: root.data.can-delete ? "Delete " + root.data.active : "Delete (a device always keeps one profile)";
+                        enabled: root.data.enabled && root.data.can-delete;
+                        clicked => { PageActions.profile-mode(root.data.device, "delete"); }
+                    }
+                }
+                if root.data.mode == "new" || root.data.mode == "rename": VerticalLayout {
+                    padding: 8px;
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    spacing: 6px;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        field := TextField {
+                            preferred-width: 280px * Theme.text-scale;
+                            max-width: 280px * Theme.text-scale;
+                            min-width: 120px;
+                            horizontal-stretch: 1;
+                            text: root.data.mode == "rename" ? root.data.active : "";
+                            placeholder: "Profile name";
+                            label: root.data.mode == "rename" ? "New name for " + root.data.active : "Name of the new profile";
+                            invalid: root.data.error != "";
+                            enabled: !root.data.busy;
+                            init => { self.focus-and-select(); }
+                            accepted(t) => { PageActions.profile-submit(root.data.device, t); }
+                            cancelled => { PageActions.profile-mode(root.data.device, ""); }
+                        }
+                        Button {
+                            kind: "primary";
+                            text: root.data.mode == "rename" ? "Rename" : "Create";
+                            enabled: !root.data.busy;
+                            clicked => { PageActions.profile-submit(root.data.device, field.text); }
+                        }
+                        Button {
+                            kind: "subtle";
+                            text: "Cancel";
+                            clicked => { PageActions.profile-mode(root.data.device, ""); }
+                        }
+                    }
+                    if root.data.error != "": HorizontalLayout {
+                        spacing: 6px;
+                        Icon {
+                            source: Icons.circle-alert;
+                            size: 14px;
+                            tint: Theme.crit-text;
+                            y: (parent.height - self.height) / 2;
+                        }
+                        Text {
+                            text: root.data.error;
+                            color: Theme.crit-text;
+                            font-size: Theme.fs-caption;
+                            wrap: word-wrap;
+                            horizontal-stretch: 1;
+                            accessible-role: AccessibleRole.text;
+                        }
+                    }
+                }
+                if root.data.mode == "delete": HorizontalLayout {
+                    padding: 8px;
+                    padding-left: 16px;
+                    padding-right: 12px;
+                    spacing: 8px;
+                    accessible-role: groupbox;
+                    accessible-label: "Delete " + root.data.active + "?";
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 1;
+                        spacing: 2px;
+                        Text {
+                            text: "Delete “" + root.data.active + "”?";
+                            font-weight: 600;
+                            font-size: Theme.fs-body;
+                            color: Theme.text-1;
+                            wrap: word-wrap;
+                        }
+                        Caption {
+                            text: "Its saved settings are removed and the " + root.data.word + " switches to “" + root.data.next + "”.";
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        cancel := Button {
+                            text: "Cancel";
+                            init => { self.focus(); }
+                            clicked => { PageActions.profile-mode(root.data.device, ""); }
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Button {
+                            kind: "danger";
+                            has-icon: true;
+                            icon: Icons.trash-2;
+                            text: "Delete";
+                            label: "Delete " + root.data.active;
+                            enabled: !root.data.busy;
+                            clicked => { PageActions.profile-delete(root.data.device); }
+                        }
+                    }
+                    FocusScope {
+                        width: 0;
+                        key-pressed(e) => {
+                            if (e.text == Key.Escape) {
+                                PageActions.profile-mode(root.data.device, "");
+                                return accept;
+                            }
+                            reject
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 component SkeletonRow {
     min-height: Theme.h-row;
     HorizontalLayout {
@@ -162,6 +333,7 @@ export component DevicePage {
     in property <[SectionData]> sections;
     in property <PageState> state;
     in property <[SectionData]> about;
+    in property <ProfileData> profile;
     in property <int> crit-at: 15;
     VerticalLayout {
         spacing: 28px;
@@ -235,6 +407,9 @@ export component DevicePage {
                     }
                 }
             }
+        }
+        if root.state.state != "loading" && root.state.state != "error" && root.profile.show: ProfileSection {
+            data: root.profile;
         }
         if root.state.state != "loading" && root.state.state != "error": VerticalLayout {
             spacing: 28px;

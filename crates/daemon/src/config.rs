@@ -39,6 +39,11 @@ impl Paths {
         self.config_dir.join("config.toml")
     }
 
+    /// One `<device-id>.toml` per device (Phase 5 profiles).
+    pub fn profiles_dir(&self) -> PathBuf {
+        self.config_dir.join("profiles")
+    }
+
     pub fn logs_dir(&self) -> PathBuf {
         self.local_dir.join("logs")
     }
@@ -51,7 +56,7 @@ impl Paths {
     pub fn create_all(&self) -> Result<()> {
         for dir in [
             self.config_dir.clone(),
-            self.config_dir.join("profiles"),
+            self.profiles_dir(),
             self.config_dir.join("modules"),
             self.logs_dir(),
         ] {
