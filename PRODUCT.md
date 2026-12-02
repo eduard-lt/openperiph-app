@@ -26,7 +26,7 @@ Vendor-neutral and modular: the UI contains no vendor code. Each module describe
 
 - Always-on service `openperiphd` with a tray icon; the window (`openperiph-ui`) only exists while open and exits on close.
 - Typical moments: glance at battery in the tray popup; open the window to change DPI or sidetone; first run (onboarding) finds devices and suggests modules; a device is busy because a vendor app still holds it.
-- Dev-machine devices used as real sample data: SteelSeries Arctis Nova 7 (battery, sidetone Off/Low/Medium/High, mic volume 0–7, auto-off Never/1/5/10/15/30/60 min), Razer Basilisk V3 Pro (battery, DPI 100–30000 step 50, polling 125/500/1000 Hz), Logitech G502 HERO wired (DPI), Logitech G610 keyboard, RDR QwertyKey75 (VIA: protocol, layers), two DDC/CI monitors (brightness, contrast).
+- Dev-machine devices used as real sample data: SteelSeries Arctis Nova 7 (battery, sidetone Off/Low/Medium/High, mic volume 0–100 % in 8 steps, auto-off Never/1/5/10/15/30/60 min), Razer Basilisk V3 Pro (battery, DPI 100–30000 step 50, polling 125/500/1000 Hz), Logitech G502 HERO wired (DPI), Logitech G610 keyboard, RDR QwertyKey75 (VIA: protocol, layers), two DDC/CI monitors (brightness, contrast).
 
 ## Capabilities and Constraints
 
