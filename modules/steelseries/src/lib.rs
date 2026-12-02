@@ -321,6 +321,14 @@ impl Device for Headset {
             bail!("unknown setting '{id}'");
         }
         if self.model.readback && matches!(id, "sidetone" | "mic_volume") {
+            // With the headset off the dongle drops writes and keeps
+            // answering with its own values: report what was set instead,
+            // so it is saved and sent again when the headset turns on.
+            if let Some(v) = self.last_set.get(id).cloned() {
+                if self.status()?[3] == STATUS_OFFLINE {
+                    return Ok(v);
+                }
+            }
             let (mic, sidetone) = self.read_settings()?;
             return Ok(match id {
                 "sidetone" => Value::Text(SIDETONE[sidetone as usize].into()),
@@ -484,6 +492,23 @@ W 00 20 -> 20 09 00 00
         assert_eq!(h.get("sidetone").unwrap(), Value::Text("High".into()));
         let err = h.get("sidetone").unwrap_err().to_string();
         assert!(err.contains("unexpected"), "{err}");
+    }
+
+    #[test]
+    fn the_22a1_keeps_values_set_while_the_headset_is_off() {
+        // Seen on hardware: with the headset off the dongle accepts the
+        // write but still answers 0x20 with its old values.
+        let mut h = headset(
+            "W 00 39 02
+W 00 b0 -> b0 02 34 00
+W 00 b0 -> b0 03 35 03
+W 00 20 -> 20 06 02 00
+",
+        );
+        h.set("sidetone", Value::Text("Medium".into())).unwrap();
+        assert_eq!(h.get("sidetone").unwrap(), Value::Text("Medium".into()));
+        // Once it is on, the dongle is asked again.
+        assert_eq!(h.get("sidetone").unwrap(), Value::Text("Medium".into()));
     }
 
     #[test]
