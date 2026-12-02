@@ -7,9 +7,13 @@
 //!
 //! Settings are single writes (`[0x00, command, value]`); only the Gen 2 also
 //! takes a save command (0x09). Sending it to the 22a1 stopped sidetone from
-//! working. Only the status command (battery, charging) answers. Sidetone, mic volume
-//! and the auto-off timer can be set but not read back, so `get` returns the
-//! value last set in this session.
+//! working. The status command (0xB0) answers with battery and charging.
+//! On the 22a1 the settings command (0x20) answers `20 <mic level 0–7>
+//! <sidetone 0–3> ...` (checked on hardware 2026-12-02), so mic volume and
+//! sidetone are read from the dongle there. Everything else (auto-off on
+//! every model, all settings on models not checked yet) can be set but not
+//! read back: `get` returns the value last set, which the service's profiles
+//! set again whenever the headset appears.
 //!
 //! Mic volume has 8 hardware levels (0 = silent .. 7) and changes what the
 //! computer records, not sidetone: sidetone is taken from the mic before the
@@ -45,6 +49,8 @@ struct Model {
     /// Only the Gen 2 takes the save command after a setting; on other
     /// models it is not part of the protocol.
     save: bool,
+    /// Answers the settings command (0x20) with mic level and sidetone.
+    readback: bool,
 }
 
 const fn model(product_id: u16, scale: Scale, save: bool) -> Model {
@@ -52,6 +58,14 @@ const fn model(product_id: u16, scale: Scale, save: bool) -> Model {
         product_id,
         scale,
         save,
+        readback: false,
+    }
+}
+
+const fn with_readback(m: Model) -> Model {
+    Model {
+        readback: true,
+        ..m
     }
 }
 
@@ -59,21 +73,22 @@ const fn model(product_id: u16, scale: Scale, save: bool) -> Model {
 /// HeadsetControl). The Nova 7P (0x220A) is left out: sidetone does not work
 /// on it. Only 0x22A1 has been checked on hardware here.
 const NOVA_7: &[Model] = &[
-    model(0x2202, Scale::Bars, false),    // Nova 7
-    model(0x22A1, Scale::Percent, false), // Nova 7 (newer firmware)
-    model(0x227E, Scale::Percent, true),  // Nova 7 Wireless Gen 2
-    model(0x2206, Scale::Bars, false),    // Nova 7x
-    model(0x2258, Scale::Percent, false), // Nova 7x v2
-    model(0x229E, Scale::Percent, false), // Nova 7x v2
-    model(0x22AD, Scale::Percent, false), // Nova 7x v2
-    model(0x223A, Scale::Bars, false),    // Nova 7 Diablo IV
-    model(0x22A9, Scale::Percent, false), // Nova 7 Diablo IV (newer firmware)
-    model(0x227A, Scale::Bars, false),    // Nova 7 WoW Edition
-    model(0x22A4, Scale::Bars, false),    // Nova 7X
-    model(0x22A5, Scale::Percent, false), // Nova 7X (newer firmware)
+    model(0x2202, Scale::Bars, false),                   // Nova 7
+    with_readback(model(0x22A1, Scale::Percent, false)), // Nova 7 (newer firmware)
+    model(0x227E, Scale::Percent, true),                 // Nova 7 Wireless Gen 2
+    model(0x2206, Scale::Bars, false),                   // Nova 7x
+    model(0x2258, Scale::Percent, false),                // Nova 7x v2
+    model(0x229E, Scale::Percent, false),                // Nova 7x v2
+    model(0x22AD, Scale::Percent, false),                // Nova 7x v2
+    model(0x223A, Scale::Bars, false),                   // Nova 7 Diablo IV
+    model(0x22A9, Scale::Percent, false),                // Nova 7 Diablo IV (newer firmware)
+    model(0x227A, Scale::Bars, false),                   // Nova 7 WoW Edition
+    model(0x22A4, Scale::Bars, false),                   // Nova 7X
+    model(0x22A5, Scale::Percent, false),                // Nova 7X (newer firmware)
 ];
 
 const CMD_SAVE: u8 = 0x09;
+const CMD_SETTINGS: u8 = 0x20;
 const CMD_MIC_VOLUME: u8 = 0x37;
 const CMD_SIDETONE: u8 = 0x39;
 const CMD_AUTO_OFF: u8 = 0xA3;
@@ -182,8 +197,9 @@ impl Headset {
         Ok(())
     }
 
-    fn status(&mut self) -> Result<[u8; 8]> {
-        self.send(&[CMD_STATUS])?;
+    /// Send a command and wait for the reply that starts with it.
+    fn query(&mut self, cmd: u8) -> Result<[u8; 8]> {
+        self.send(&[cmd])?;
         let mut r = [0u8; 8];
         // The dongle may still have an unrelated report queued; skip it.
         for _ in 0..4 {
@@ -191,11 +207,25 @@ impl Headset {
             if n == 0 {
                 bail!("headset dongle did not answer");
             }
-            if r[0] == CMD_STATUS {
+            if r[0] == cmd {
                 return Ok(r);
             }
         }
-        bail!("no status reply from the headset dongle")
+        bail!("no reply to {cmd:#04x} from the headset dongle")
+    }
+
+    fn status(&mut self) -> Result<[u8; 8]> {
+        self.query(CMD_STATUS)
+    }
+
+    /// Mic level (0–7) and sidetone (0–3) as the dongle has them.
+    fn read_settings(&mut self) -> Result<(u8, u8)> {
+        let r = self.query(CMD_SETTINGS)?;
+        let (mic, sidetone) = (r[1], r[2]);
+        if mic as i64 > MIC_LEVEL_MAX || sidetone as usize >= SIDETONE.len() {
+            bail!("unexpected settings reply {:02x?}", &r[..3]);
+        }
+        Ok((mic, sidetone))
     }
 
     /// Send a setting (and the save command, on models that use it).
@@ -243,28 +273,38 @@ impl Device for Headset {
     }
 
     fn settings(&self) -> Vec<SettingDescriptor> {
-        // The headset can't report any of these: `get` returns what was last set.
+        // Without the settings command none of these can be read: `get`
+        // returns what was last set. Auto-off is never reported.
+        let readable = |d: SettingDescriptor| {
+            if self.model.readback {
+                d
+            } else {
+                d.write_only()
+            }
+        };
         vec![
-            SettingDescriptor::new("sidetone", "Sidetone", choice(SIDETONE))
+            readable(
+                SettingDescriptor::new("sidetone", "Sidetone", choice(SIDETONE))
+                    .section("Audio")
+                    .describe("How much of your own voice you hear")
+                    .icon("ear")
+                    .quick(),
+            ),
+            readable(
+                SettingDescriptor::new(
+                    "mic_volume",
+                    "Microphone volume",
+                    SettingKind::Range {
+                        min: 0,
+                        max: 100,
+                        step: 1,
+                    },
+                )
                 .section("Audio")
-                .describe("How much of your own voice you hear")
-                .icon("ear")
-                .quick()
-                .write_only(),
-            SettingDescriptor::new(
-                "mic_volume",
-                "Microphone volume",
-                SettingKind::Range {
-                    min: 0,
-                    max: 100,
-                    step: 1,
-                },
-            )
-            .section("Audio")
-            .unit("%")
-            .describe("How loud you sound to others; 0 mutes the mic")
-            .icon("mic")
-            .write_only(),
+                .unit("%")
+                .describe("How loud you sound to others; 0 mutes the mic")
+                .icon("mic"),
+            ),
             SettingDescriptor::new(
                 "auto_off",
                 "Turn off when idle",
@@ -279,6 +319,13 @@ impl Device for Headset {
     fn get(&mut self, id: &str) -> Result<Value> {
         if !self.settings().iter().any(|s| s.id == id) {
             bail!("unknown setting '{id}'");
+        }
+        if self.model.readback && matches!(id, "sidetone" | "mic_volume") {
+            let (mic, sidetone) = self.read_settings()?;
+            return Ok(match id {
+                "sidetone" => Value::Text(SIDETONE[sidetone as usize].into()),
+                _ => Value::Int(mic_percent(mic)),
+            });
         }
         match self.last_set.get(id) {
             Some(v) => Ok(v.clone()),
@@ -403,14 +450,49 @@ W 00 b0 -> b0 03 4b 03
         // No save command on 0x22A1: sending it stopped sidetone from taking
         // effect on the dev machine. Auto-off is sent in minutes.
         let mut h = headset("W 00 39 02\nW 00 37 07\nW 00 a3 0a\n");
-        assert!(h.get("sidetone").is_err(), "unknown until set");
+        assert!(h.get("auto_off").is_err(), "unknown until set");
         h.set("sidetone", Value::Text("Medium".into())).unwrap();
         h.set("mic_volume", Value::Int(100)).unwrap(); // top level, 7
         h.set("auto_off", Value::Text("10 min".into())).unwrap();
-        assert_eq!(h.get("sidetone").unwrap(), Value::Text("Medium".into()));
+        assert_eq!(h.get("auto_off").unwrap(), Value::Text("10 min".into()));
         assert!(h.set("sidetone", Value::Text("Loud".into())).is_err());
         assert!(h.set("eq", Value::Int(1)).is_err());
         assert!(h.get("eq").is_err());
+    }
+
+    #[test]
+    fn the_22a1_reports_mic_and_sidetone() {
+        // `20 <mic level> <sidetone>`: level 6 = 86 %, sidetone 2 = Medium.
+        // A stale status report ahead of the reply is skipped.
+        let mut h = headset(
+            "W 00 20 -> 20 06 02 00
+W 00 20 -> b0 03 35 03
+P 20 00 03 00
+W 00 20 -> 20 09 00 00
+",
+        );
+        let ws: Vec<_> = h.settings().iter().map(|s| (s.id, s.write_only)).collect();
+        assert_eq!(
+            ws,
+            [
+                ("sidetone", false),
+                ("mic_volume", false),
+                ("auto_off", true)
+            ]
+        );
+        assert_eq!(h.get("mic_volume").unwrap(), Value::Int(86));
+        assert_eq!(h.get("sidetone").unwrap(), Value::Text("High".into()));
+        let err = h.get("sidetone").unwrap_err().to_string();
+        assert!(err.contains("unexpected"), "{err}");
+    }
+
+    #[test]
+    fn other_models_stay_write_only() {
+        let mut h = headset_with_pid(0x2202, "W 00 39 03\n");
+        assert!(h.settings().iter().all(|s| s.write_only));
+        assert!(h.get("sidetone").is_err(), "unknown until set");
+        h.set("sidetone", Value::Text("High".into())).unwrap();
+        assert_eq!(h.get("sidetone").unwrap(), Value::Text("High".into()));
     }
 
     #[test]
@@ -436,7 +518,7 @@ W 00 37 07
             (250, 100),
         ] {
             h.set("mic_volume", Value::Int(percent)).unwrap();
-            assert_eq!(h.get("mic_volume").unwrap(), Value::Int(shown), "{percent}");
+            assert_eq!(mic_percent(mic_level(percent)), shown, "{percent}");
         }
         let percents: Vec<i64> = (0..=7).map(mic_percent).collect();
         assert_eq!(percents, [0, 14, 29, 43, 57, 71, 86, 100]);
