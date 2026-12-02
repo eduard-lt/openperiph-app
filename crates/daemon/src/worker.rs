@@ -29,7 +29,10 @@ const ACTIVE_EVENT_WAIT_MS: i32 = 100;
 const ACTIVE_FOR: Duration = Duration::from_secs(30);
 const STACK_SIZE: usize = 256 * 1024;
 /// Battery poll while the device is off or asleep, so it is seen coming
-/// back (and its profile put back) soon after, not at the next long poll.
+/// back (and its profile put back) soon after, not at the next long poll:
+/// every few seconds while someone is using the PC (a mouse waking up is
+/// someone using it), less often when nobody is. One short exchange each.
+const OFFLINE_POLL_ACTIVE: Duration = Duration::from_secs(2);
 const OFFLINE_POLL: Duration = Duration::from_secs(15);
 
 /// Re-reading settings a device changes on its own ([`Device::watched`]).
@@ -213,7 +216,12 @@ impl Loop {
                             debug!(device = %name, failures, "battery unavailable: {e:#}");
                         }
                         self.forget();
-                        next_poll = now + self.poll.min(OFFLINE_POLL);
+                        let again = if (self.watch.active)(OFFLINE_POLL) {
+                            OFFLINE_POLL_ACTIVE
+                        } else {
+                            OFFLINE_POLL
+                        };
+                        next_poll = now + self.poll.min(again);
                     }
                 }
             }
@@ -247,7 +255,15 @@ impl Loop {
                     wait
                 };
                 match self.device.wait_event(wait) {
-                    Ok(Some(DeviceEvent::Battery(b))) => self.report(b),
+                    Ok(Some(DeviceEvent::Battery(b))) => {
+                        failures = 0;
+                        self.report(b);
+                    }
+                    Ok(Some(DeviceEvent::Offline)) => {
+                        self.forget();
+                        // Look again soon, as for a failed battery read.
+                        next_poll = next_poll.min(Instant::now() + OFFLINE_POLL);
+                    }
                     Ok(Some(DeviceEvent::Setting { id, value })) => {
                         let previous = self.seen.insert(id, value.clone());
                         self.changed(id.to_owned(), value, ChangeSource::Device, previous)

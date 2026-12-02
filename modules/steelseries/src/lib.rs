@@ -25,8 +25,8 @@ use std::collections::HashMap;
 
 use anyhow::{bail, Result};
 use openperiph_core::{
-    Battery, Device, DeviceInfo, DeviceKind, HidFilter, HidHost, HidTransport, Manifest, Module,
-    SettingDescriptor, SettingKind, Value,
+    Battery, Device, DeviceEvent, DeviceInfo, DeviceKind, HidFilter, HidHost, HidTransport,
+    Manifest, Module, SettingDescriptor, SettingKind, Value,
 };
 
 const VENDOR: u16 = 0x1038;
@@ -228,6 +228,22 @@ impl Headset {
         self.query(CMD_STATUS)
     }
 
+    /// Battery state, or `None` while the headset is off.
+    fn power(&mut self) -> Result<Option<Battery>> {
+        let r = self.status()?;
+        if r[3] == STATUS_OFFLINE {
+            return Ok(None);
+        }
+        let percent = match self.model.scale {
+            Scale::Bars => (r[2] as u16).min(BARS_MAX) * 100 / BARS_MAX,
+            Scale::Percent => (r[2] as u16).min(100),
+        } as u8;
+        Ok(Some(Battery {
+            percent,
+            charging: matches!(r[3], 0x01 | 0x02),
+        }))
+    }
+
     /// Mic level (0–7) and sidetone (0–3) as the dongle has them.
     fn read_settings(&mut self) -> Result<(u8, u8)> {
         let r = self.query(CMD_SETTINGS)?;
@@ -268,17 +284,26 @@ impl Device for Headset {
     }
 
     fn battery(&mut self) -> Result<Option<Battery>> {
-        let r = self.status()?;
-        if r[3] == STATUS_OFFLINE {
-            bail!("headset is off");
+        match self.power()? {
+            Some(b) => Ok(Some(b)),
+            None => bail!("headset is off"),
         }
-        let percent = match self.model.scale {
-            Scale::Bars => (r[2] as u16).min(BARS_MAX) * 100 / BARS_MAX,
-            Scale::Percent => (r[2] as u16).min(100),
-        } as u8;
-        Ok(Some(Battery {
-            percent,
-            charging: matches!(r[3], 0x01 | 0x02),
+    }
+
+    // The dongle pushes reports when the headset turns on or off (and
+    // others we don't decode): any of them is a cue to ask for the status.
+    fn has_events(&self) -> bool {
+        true
+    }
+
+    fn wait_event(&mut self, timeout_ms: i32) -> Result<Option<DeviceEvent>> {
+        let mut r = [0u8; 8];
+        if self.hid.read_timeout(&mut r, timeout_ms)? == 0 {
+            return Ok(None);
+        }
+        Ok(Some(match self.power()? {
+            Some(b) => DeviceEvent::Battery(b),
+            None => DeviceEvent::Offline,
         }))
     }
 
@@ -502,6 +527,27 @@ W 00 20 -> 20 09 00 00
         assert_eq!(h.get("sidetone").unwrap(), Value::Text("High".into()));
         let err = h.get("sidetone").unwrap_err().to_string();
         assert!(err.contains("unexpected"), "{err}");
+    }
+
+    #[test]
+    fn a_pushed_report_asks_whether_the_headset_turned_on_or_off() {
+        let mut h = headset(
+            "P 00 01
+W 00 b0 -> b0 02 34 00
+P 00 02
+W 00 b0 -> b0 03 35 03
+",
+        );
+        assert!(h.has_events());
+        assert_eq!(h.wait_event(0).unwrap(), Some(DeviceEvent::Offline));
+        assert_eq!(
+            h.wait_event(0).unwrap(),
+            Some(DeviceEvent::Battery(Battery {
+                percent: 53,
+                charging: false
+            }))
+        );
+        assert_eq!(h.wait_event(0).unwrap(), None);
     }
 
     #[test]
