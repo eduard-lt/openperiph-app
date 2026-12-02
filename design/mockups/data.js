@@ -1,12 +1,14 @@
 // Sample data from the dev machine (PLAN.md hardware table, modules/*/src).
 // Shape mirrors crates/core: DeviceInfo + Battery + SettingDescriptor, plus the
-// Phase 4 schema fields (section, unit, description, quick). Values are mock.
+// Phase 4 schema fields (section, unit, description, quick), plus Phase 5
+// profiles ({ active, names }; every device with settings has at least
+// "Default"). `writeOnly` lists settings the device can't report. Values are mock.
 
 const DEVICES = [
   {
     id: 'steelseries:1038:22a1', slug: 'nova7', name: 'Arctis Nova 7', maker: 'SteelSeries', kind: 'Headset',
     icon: 'headphones', module: 'steelseries', usb: '1038:22a1', battery: { percent: 14, charging: false },
-    writeOnly: true,
+    writeOnly: ['auto_off'], profiles: { active: 'Default', names: ['Default', 'Music'] },
     settings: [
       { id: 'sidetone', label: 'Sidetone', section: 'Audio', kind: { Choice: ['Off', 'Low', 'Medium', 'High'] },
         value: 'Low', description: 'How much of your own voice you hear', quick: true },
@@ -18,6 +20,7 @@ const DEVICES = [
   {
     id: 'razer:1532:00ab', slug: 'basilisk', name: 'Basilisk V3 Pro', maker: 'Razer', kind: 'Mouse',
     icon: 'mouse', module: 'razer', usb: '1532:00ab', battery: { percent: 71, charging: true },
+    profiles: { active: 'Game', names: ['Default', 'Work', 'Game'] },
     settings: [
       { id: 'dpi', label: 'DPI', section: 'Sensor', kind: { Range: { min: 100, max: 30000, step: 50 } }, value: 1600,
         unit: 'DPI', description: 'Pointer speed of the sensor' },
@@ -28,7 +31,7 @@ const DEVICES = [
   {
     id: 'logitech-hidpp:046d:c08b:ff', slug: 'g502', name: 'G502 HERO', maker: 'Logitech', kind: 'Mouse',
     icon: 'mouse', module: 'logitech-hidpp', usb: '046d:c08b', battery: null, connection: 'Wired',
-    busyBy: 'Logitech G HUB',
+    busyBy: 'Logitech G HUB', profiles: { active: 'Default', names: ['Default'] },
     settings: [
       { id: 'dpi', label: 'DPI', section: 'Sensor', kind: { Range: { min: 100, max: 25600, step: 50 } }, value: 2400,
         unit: 'DPI', description: 'Pointer speed of the sensor' },
@@ -51,6 +54,7 @@ const DEVICES = [
   {
     id: 'ddc:monitor-1', slug: 'mon1', name: 'Monitor 1', maker: 'DDC/CI', kind: 'Monitor',
     icon: 'monitor', module: 'ddc', usb: null, battery: null, connection: 'DisplayPort',
+    profiles: { active: 'Day', names: ['Day', 'Evening'] },
     settings: [
       { id: 'brightness', label: 'Brightness', section: 'Display', kind: { Range: { min: 0, max: 100, step: 1 } }, value: 70, unit: '%', quick: true },
       { id: 'contrast', label: 'Contrast', section: 'Display', kind: { Range: { min: 0, max: 100, step: 1 } }, value: 75, unit: '%' },
@@ -59,6 +63,7 @@ const DEVICES = [
   {
     id: 'ddc:monitor-2', slug: 'mon2', name: 'Monitor 2', maker: 'DDC/CI', kind: 'Monitor',
     icon: 'monitor', module: 'ddc', usb: null, battery: null, connection: 'HDMI',
+    profiles: { active: 'Default', names: ['Default'] },
     settings: [
       { id: 'brightness', label: 'Brightness', section: 'Display', kind: { Range: { min: 0, max: 100, step: 1 } }, value: 55, unit: '%', quick: true },
       { id: 'contrast', label: 'Contrast', section: 'Display', kind: { Range: { min: 0, max: 100, step: 1 } }, value: 75, unit: '%' },

@@ -435,6 +435,71 @@ export component NumberField {
     }
 }
 
+// A one-line text field (profile names). Same look as the number field:
+// a control-boundary underline that turns accent while typing.
+export component TextField {
+    in-out property <string> text;
+    in property <string> placeholder;
+    in property <string> label;
+    in property <bool> enabled: true;
+    in property <bool> invalid;
+    callback accepted(string);
+    callback cancelled();
+
+    height: Theme.h-control;
+    min-width: 160px;
+    accessible-role: none;
+    forward-focus: input;
+
+    public function focus-and-select() {
+        input.focus();
+        input.select-all();
+    }
+
+    Rectangle {
+        border-radius: Theme.r-control;
+        background: Theme.group;
+        border-width: 1px;
+        border-color: root.invalid ? Theme.crit : Theme.stroke-layer;
+        clip: true;
+        Rectangle {
+            y: parent.height - self.height;
+            height: input.has-focus ? 2px : 1px;
+            background: root.invalid ? Theme.crit : input.has-focus ? Theme.accent : Theme.stroke-control;
+        }
+        HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            input := TextInput {
+                text <=> root.text;
+                color: Theme.text-1;
+                font-size: Theme.fs-body;
+                vertical-alignment: center;
+                single-line: true;
+                enabled: root.enabled;
+                accessible-label: root.label;
+                accepted => { root.accepted(self.text); }
+                key-pressed(e) => {
+                    if (e.text == Key.Escape) {
+                        root.cancelled();
+                        return accept;
+                    }
+                    reject
+                }
+            }
+        }
+        if root.text == "": Text {
+            x: 10px;
+            text: root.placeholder;
+            color: Theme.text-3;
+            font-size: Theme.fs-body;
+            vertical-alignment: center;
+            height: parent.height;
+            accessible-role: none;
+        }
+    }
+}
+
 // Choice with ≤ 4 short options → segmented. One tab stop; arrows move
 // and select.
 export component Segmented {

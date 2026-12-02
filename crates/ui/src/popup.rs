@@ -1,16 +1,19 @@
 //! The tray popup (DESIGN.md › Tray popup): `openperiph-ui --popup`, started
-//! by the service on a left click on the tray icon. Battery rings, up to four
-//! quick settings, the other devices, and a way into the main window. It
-//! closes on Esc, on focus loss, or when the icon is clicked again.
+//! by the service on a left click on the tray icon. Battery rings, profile
+//! switches (devices with two or more profiles), up to four quick settings,
+//! the other devices, and a way into the main window. It closes on Esc, on
+//! focus loss, or when the icon is clicked again.
 
 use std::cell::RefCell;
 use std::sync::Arc;
 use std::time::Duration;
 
-use openperiph_ipc::{Client, Config, DeviceSummary, SettingKind, SettingState, Value};
+use openperiph_ipc::{
+    Client, Config, DeviceSummary, Reply, Request, SettingKind, SettingState, Value,
+};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
-use crate::model::{self, RowState};
+use crate::model::{self, RowState, PROFILE};
 use crate::{set_theme, ss, system, Actions, Options, Theme, TrayPopup};
 
 /// DESIGN.md: at most four quick settings across all devices.
@@ -193,10 +196,24 @@ fn quick_row(d: &DeviceSummary, st: &SettingState, failed: &RowState) -> crate::
     row
 }
 
+/// Devices with two or more profiles get a switch, labelled with their name.
+fn profile_rows(devices: &[DeviceSummary]) -> Vec<crate::SettingData> {
+    devices
+        .iter()
+        .filter(|d| d.profiles.as_ref().is_some_and(|p| p.names.len() > 1))
+        .filter_map(|d| {
+            let mut row = model::profile_row(d, &d.name, "", !d.offline)?;
+            row.description = ss("");
+            Some(row)
+        })
+        .collect()
+}
+
 fn render() {
     let Some(ui) = popup() else { return };
     STATE.with(|s| {
         let s = s.borrow();
+        ui.set_profiles(ModelRc::new(VecModel::from(profile_rows(&s.devices))));
         let (battery, others): (Vec<_>, Vec<_>) = s
             .devices
             .iter()
@@ -268,6 +285,9 @@ fn wire(ui: &TrayPopup) {
     a.on_preview_int(|_, _, _| {});
     a.on_set_bool(|d, id, v| set(&d, &id, Value::Bool(v)));
     a.on_set_choice(|d, id, i| {
+        if id == PROFILE {
+            return use_profile(&d, i as usize);
+        }
         let opt = STATE.with(|s| {
             let s = s.borrow();
             let (_, st) = s
@@ -287,6 +307,51 @@ fn wire(ui: &TrayPopup) {
     a.on_set_color_hex(|_, _, _| false);
     a.on_copy(|t| system::copy_text(&t));
     a.on_open_url(|u| system::open(&u));
+}
+
+/// Switch a device's profile. The quick settings are read again afterwards:
+/// the profile may have changed them.
+fn use_profile(device: &str, index: usize) {
+    let (client, name) = STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        let name = s
+            .devices
+            .iter_mut()
+            .find(|d| d.id == device)
+            .and_then(|d| d.profiles.as_mut())
+            .and_then(|p| {
+                let name = p.names.get(index).filter(|n| **n != p.active)?.clone();
+                p.active = name.clone();
+                Some(name)
+            });
+        (s.client.clone(), name)
+    });
+    let (Some(client), Some(name)) = (client, name) else {
+        return;
+    };
+    render();
+    let device = device.to_owned();
+    std::thread::spawn(move || {
+        let r = client.request(Request::UseProfile {
+            device: device.clone(),
+            name,
+        });
+        let _ = slint::invoke_from_event_loop(move || {
+            if let Ok(Reply::Profiles { profiles }) = r {
+                STATE.with(|s| {
+                    if let Some(d) = s.borrow_mut().devices.iter_mut().find(|d| d.id == device) {
+                        d.profiles = Some(profiles);
+                    }
+                });
+            }
+            render();
+            if let Some(c) = STATE.with(|s| s.borrow().client.clone()) {
+                // The worker applies the profile after replying; give it a
+                // moment before reading the values back.
+                slint::Timer::single_shot(Duration::from_millis(300), move || read_quick_values(c));
+            }
+        });
+    });
 }
 
 /// Show the change at once, send it, put it back if the device refuses.

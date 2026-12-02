@@ -92,6 +92,28 @@ export struct UnknownData {
     command: string,
 }
 
+// The device page's Profile group (DESIGN.md › Profiles).
+export struct ProfileData {
+    // false: the device has nothing to change, so no Profile group
+    show: bool,
+    device: string,
+    // The "Active profile" Choice row (id "@profile")
+    choice: SettingData,
+    // "" | "new" | "rename" | "delete": what the actions row shows
+    mode: string,
+    active: string,
+    // Becomes active when the active one is deleted
+    next: string,
+    can-delete: bool,
+    // "mouse", "headset"… for sentences
+    word: string,
+    // Under the name field ("There's already a profile called …")
+    error: string,
+    // A request is on its way
+    busy: bool,
+    enabled: bool,
+}
+
 // Device page state (DESIGN.md › States).
 // "loading" | "ready" | "error" | "busy" | "off" | "empty"
 export struct PageState {

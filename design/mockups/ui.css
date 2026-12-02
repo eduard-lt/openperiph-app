@@ -200,6 +200,21 @@ input[type="range"]:focus-visible { box-shadow: none; outline-offset: 2px; borde
 .numfield .unit { color: var(--text-2); padding-right: 8px; font-size: var(--fs-body); }
 .numfield.wide input { width: 72px; }
 
+/* ---------- Text field (profile names) ---------- */
+.textfield { height: var(--h-control); min-width: 0; flex: 1 1 160px; max-width: 280px; border-radius: var(--r-control);
+  border: 1px solid var(--stroke-layer); border-bottom-color: var(--stroke-control); background: var(--bg-group);
+  padding: 0 10px; color: var(--text-1); font: inherit; }
+.textfield:focus-visible { outline: none; border-bottom: 2px solid var(--accent); }
+
+/* ---------- Profile group: the actions row and its in-place states ---------- */
+.row.profile-actions { min-height: 48px; padding: 8px 12px; gap: 4px; flex-wrap: wrap; }
+.row.profile-actions .ask { flex: 1 1 220px; display: flex; flex-direction: column; gap: 2px; padding: 0 4px; }
+.row.profile-actions .ask strong { font-weight: var(--fw-semibold); }
+.row.profile-actions .ask span { color: var(--text-2); font-size: var(--fs-caption); line-height: var(--lh-caption); }
+.row.profile-actions .err { flex-basis: 100%; display: flex; gap: 6px; align-items: center; padding: 0 4px;
+  color: var(--crit-text); font-size: var(--fs-caption); }
+.row.profile-actions .err .icon { width: 14px; height: 14px; }
+
 /* ---------- Choice → Segmented (≤ 4 short options) ---------- */
 .segmented { display: inline-grid; grid-auto-flow: column; grid-auto-columns: 1fr; padding: 2px; gap: 2px; border-radius: var(--r-control); background: var(--bg-mica);
   border: 1px solid var(--stroke-layer); }

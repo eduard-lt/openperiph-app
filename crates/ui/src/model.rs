@@ -11,10 +11,14 @@ use openperiph_ipc::{
 };
 use slint::{Color, ModelRc, SharedString, VecModel};
 
-use crate::{DeviceData, ModuleData, PageState, SectionData, SettingData, UnknownData};
+use crate::{
+    DeviceData, ModuleData, PageState, ProfileData, SectionData, SettingData, UnknownData,
+};
 
 /// Device id used for the app's own settings (Settings page).
 pub const APP: &str = "@app";
+/// Setting id of the "Active profile" row (device page, tray popup).
+pub const PROFILE: &str = "@profile";
 
 pub fn kind_name(k: DeviceKind) -> &'static str {
     match k {
@@ -209,9 +213,9 @@ pub fn sections(
                 rows: to_rows(main),
                 more: to_rows(more),
                 foot: if write_only {
+                    let word = kind_word(device.kind);
                     ss(format!(
-                        "This {} can't report its settings, so these are the values OpenPeriph last set.",
-                        kind_word(device.kind)
+                        "This {word} can't report this setting, so it shows the value OpenPeriph last set. It's set again whenever the {word} connects."
                     ))
                 } else {
                     ss("")
@@ -219,6 +223,66 @@ pub fn sections(
             }
         })
         .collect()
+}
+
+/// The "Active profile" Choice row for a device, or `None` if it has no
+/// profiles. `label`/`description` differ between the window and the tray.
+pub fn profile_row(
+    d: &DeviceSummary,
+    label: &str,
+    description: &str,
+    enabled: bool,
+) -> Option<SettingData> {
+    let p = d.profiles.as_ref()?;
+    let st = SettingState {
+        setting: Setting {
+            description: Some(description.to_owned()),
+            ..Setting::new(PROFILE, label, SettingKind::Choice(p.names.clone()))
+        },
+        value: Some(Value::Text(p.active.clone())),
+        error: None,
+    };
+    Some(setting_data(&d.id, &st, enabled, &RowState::default()))
+}
+
+/// What the actions row of the Profile group shows, and its last error.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct ProfileUi {
+    /// "" | "new" | "rename" | "delete"
+    pub mode: String,
+    pub error: String,
+    pub busy: bool,
+}
+
+/// The device page's Profile group (DESIGN.md › Profiles).
+pub fn profile_data(d: &DeviceSummary, ui: &ProfileUi, enabled: bool) -> ProfileData {
+    let word = kind_word(d.kind);
+    let Some(choice) = profile_row(
+        d,
+        "Active profile",
+        &format!("Changes are saved to it and put back when the {word} reconnects"),
+        enabled && !ui.busy,
+    ) else {
+        return ProfileData::default();
+    };
+    let p = d.profiles.as_ref().expect("profile_row checked");
+    ProfileData {
+        show: true,
+        device: ss(&d.id),
+        choice,
+        mode: ss(if enabled { ui.mode.as_str() } else { "" }),
+        active: ss(&p.active),
+        next: ss(p
+            .names
+            .iter()
+            .find(|n| **n != p.active)
+            .map_or("", |n| n.as_str())),
+        can_delete: p.names.len() > 1,
+        word: ss(word),
+        error: ss(&ui.error),
+        busy: ui.busy,
+        enabled,
+    }
 }
 
 fn info_row(label: &str, value: &str, description: &str, mono: bool, copy: bool) -> SettingData {
@@ -597,6 +661,7 @@ mod tests {
             offline: false,
             usb_id: Some((0x1532, 0x00ab)),
             quick: vec![],
+            profiles: None,
         }
     }
 
@@ -772,7 +837,7 @@ mod tests {
         assert_eq!(secs[0].foot, "");
         assert!(secs[1]
             .foot
-            .contains("This headset can't report its settings"));
+            .contains("This headset can't report this setting"));
     }
 
     #[test]
@@ -869,5 +934,35 @@ mod tests {
             charging: true,
         });
         assert!(!any_low(&[d], 15));
+    }
+
+    #[test]
+    fn profile_group() {
+        let mut d = device(DeviceKind::Mouse);
+        assert!(!profile_data(&d, &ProfileUi::default(), true).show);
+        d.profiles = Some(openperiph_ipc::Profiles {
+            active: "Game".into(),
+            names: vec!["Default".into(), "Work".into(), "Game".into()],
+        });
+        let p = profile_data(&d, &ProfileUi::default(), true);
+        assert!(p.show && p.can_delete);
+        assert_eq!((p.active.as_str(), p.next.as_str()), ("Game", "Default"));
+        assert_eq!(p.choice.id, PROFILE);
+        assert_eq!((p.choice.selected, p.choice.segmented), (2, true));
+        assert!(p.choice.description.contains("mouse reconnects"));
+
+        // Busy or off: no editing, whatever was open.
+        let editing = ProfileUi {
+            mode: "rename".into(),
+            ..Default::default()
+        };
+        assert_eq!(profile_data(&d, &editing, true).mode, "rename");
+        assert_eq!(profile_data(&d, &editing, false).mode, "");
+
+        d.profiles = Some(openperiph_ipc::Profiles {
+            active: "Default".into(),
+            names: vec!["Default".into()],
+        });
+        assert!(!profile_data(&d, &ProfileUi::default(), true).can_delete);
     }
 }

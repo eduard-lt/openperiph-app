@@ -30,7 +30,7 @@ use openperiph_ipc::{
 };
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
-use model::{RowState, APP};
+use model::{ProfileUi, RowState, APP, PROFILE};
 use system::Appearance;
 
 slint::include_modules!();
@@ -111,6 +111,8 @@ struct State {
     settings: Option<(String, Option<Loaded>)>,
     rows: RowState,
     app_rows: RowState,
+    /// The device page's Profile group: editing state and last error.
+    profile: ProfileUi,
     /// Writes in flight per (device, setting), with the newest value that
     /// arrived meanwhile (slider drags send only the latest).
     inflight: HashMap<(String, String), Option<Value>>,
@@ -384,9 +386,60 @@ fn render_device_page() {
             Some(Ok(v)) => model::sections(&d, v, enabled, &s.rows),
             _ => vec![],
         };
+        ui.set_profile(model::profile_data(&d, &s.profile, enabled));
         ui.set_page_state(state);
         ui.set_sections(model(sections));
         ui.set_about(model(model::about(&d)));
+    });
+}
+
+/// Only the Profile group (the rows below keep their state and focus).
+fn render_profile() {
+    let Some(ui) = window() else { return };
+    let Some(d) = current_device() else { return };
+    STATE.with(|s| {
+        let s = s.borrow();
+        let enabled = !ui.get_page_state().state.is_empty()
+            && !matches!(ui.get_page_state().state.as_str(), "busy" | "off")
+            && !d.offline;
+        ui.set_profile(model::profile_data(&d, &s.profile, enabled));
+    });
+}
+
+/// A profile request from the device page. On success the device's
+/// profiles are replaced by the reply and the actions row closes; on
+/// failure the error shows under the name field.
+fn profile_request(request: Request) {
+    let Some(b) = backend() else { return };
+    STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        s.profile.busy = true;
+        s.profile.error.clear();
+    });
+    render_profile();
+    let device = match &request {
+        Request::UseProfile { device, .. }
+        | Request::NewProfile { device, .. }
+        | Request::RenameProfile { device, .. }
+        | Request::DeleteProfile { device, .. } => device.clone(),
+        _ => return,
+    };
+    b.call(request, move |r| {
+        STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            s.profile.busy = false;
+            match r {
+                Ok(Reply::Profiles { profiles }) => {
+                    if let Some(d) = s.devices.iter_mut().find(|d| d.id == device) {
+                        d.profiles = Some(profiles);
+                    }
+                    s.profile.mode.clear();
+                }
+                Ok(other) => s.profile.error = format!("unexpected reply {other:?}"),
+                Err(e) => s.profile.error = e,
+            }
+        });
+        render_profile();
     });
 }
 
@@ -599,6 +652,40 @@ fn wire(ui: &MainWindow) {
             b.call(Request::Rescan, |_| reload_devices(false));
         }
     });
+    pa.on_profile_mode(|_, mode| {
+        STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            s.profile.mode = mode.to_string();
+            s.profile.error.clear();
+        });
+        render_profile();
+    });
+    pa.on_profile_submit(|device, name| {
+        let mode = STATE.with(|s| s.borrow().profile.mode.clone());
+        let active = current_device()
+            .and_then(|d| d.profiles)
+            .map(|p| p.active)
+            .unwrap_or_default();
+        let device = device.to_string();
+        let name = name.to_string();
+        profile_request(match mode.as_str() {
+            "rename" => Request::RenameProfile {
+                device,
+                from: active,
+                to: name,
+            },
+            _ => Request::NewProfile { device, name },
+        });
+    });
+    pa.on_profile_delete(|device| {
+        let Some(active) = current_device().and_then(|d| d.profiles).map(|p| p.active) else {
+            return;
+        };
+        profile_request(Request::DeleteProfile {
+            device: device.to_string(),
+            name: active,
+        });
+    });
     pa.on_start_service(|| {
         if let Some(exe) = system::sibling("openperiphd") {
             let _ = std::process::Command::new(exe).spawn();
@@ -613,6 +700,25 @@ fn wire(ui: &MainWindow) {
     a.on_preview_int(|d, id, v| set_value(&d, &id, Value::Int(v as i64)));
     a.on_set_bool(|d, id, v| set_value(&d, &id, Value::Bool(v)));
     a.on_set_choice(|d, id, i| {
+        if id == PROFILE {
+            let name = STATE.with(|s| {
+                let s = s.borrow();
+                let p = s
+                    .devices
+                    .iter()
+                    .find(|x| x.id == d.as_str())?
+                    .profiles
+                    .as_ref()?;
+                p.names.get(i as usize).filter(|n| **n != p.active).cloned()
+            });
+            if let Some(name) = name {
+                profile_request(Request::UseProfile {
+                    device: d.to_string(),
+                    name,
+                });
+            }
+            return;
+        }
         if let Some(opt) = choice_option(&d, &id, i as usize) {
             set_value(&d, &id, Value::Text(opt));
         }
@@ -678,6 +784,7 @@ fn load_device(index: usize) {
         let id = s.devices.get(index)?.id.clone();
         s.settings = Some((id.clone(), None));
         s.rows = RowState::default();
+        s.profile = ProfileUi::default();
         Some(id)
     }) else {
         return;
@@ -890,6 +997,18 @@ fn on_event(e: Event) {
             apply_appearance();
             render_app();
             render_sidebar();
+        }
+        Event::ProfilesChanged { device, profiles } => {
+            let current = STATE.with(|s| {
+                let mut s = s.borrow_mut();
+                if let Some(d) = s.devices.iter_mut().find(|d| d.id == device) {
+                    d.profiles = Some(profiles);
+                }
+                s.settings.as_ref().is_some_and(|x| x.0 == device)
+            });
+            if current {
+                render_profile();
+            }
         }
         Event::ModuleChanged { .. } => {}
     }

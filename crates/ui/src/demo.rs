@@ -3,8 +3,8 @@
 //! app with the mockups screen by screen, and to try the UI without devices.
 
 use openperiph_ipc::{
-    Battery, Config, DeviceKind, DeviceSummary, ModuleInfo, Reply, Request, Setting, SettingKind,
-    SettingState, UnknownDevice, Value,
+    Battery, Config, DeviceKind, DeviceSummary, ModuleInfo, Profiles, Reply, Request, Setting,
+    SettingKind, SettingState, UnknownDevice, Value,
 };
 
 pub struct Demo {
@@ -51,7 +51,15 @@ fn dev(
         offline: false,
         usb_id: usb,
         quick: vec![],
+        profiles: None,
     }
+}
+
+fn profiles(active: &str, names: &[&str]) -> Option<Profiles> {
+    Some(Profiles {
+        active: active.into(),
+        names: names.iter().map(|n| n.to_string()).collect(),
+    })
 }
 
 impl Demo {
@@ -94,7 +102,6 @@ impl Demo {
         );
         sidetone.description = Some("How much of your own voice you hear".into());
         sidetone.quick = true;
-        sidetone.write_only = true;
         let mut mic = s(
             "mic_volume",
             "Microphone volume",
@@ -107,7 +114,6 @@ impl Demo {
         );
         mic.unit = Some("%".into());
         mic.description = Some("How loud you sound to others; 0 mutes the mic".into());
-        mic.write_only = true;
         let mut auto_off = s(
             "auto_off",
             "Turn off when idle",
@@ -233,9 +239,30 @@ impl Demo {
                 ],
             ),
         ];
+        // Profiles as in design/mockups/data.js.
+        let saved = [
+            (
+                "steelseries:1038:22a1",
+                profiles("Default", &["Default", "Music"]),
+            ),
+            (
+                "razer:1532:00ab",
+                profiles("Game", &["Default", "Work", "Game"]),
+            ),
+            (
+                "logitech-hidpp:046d:c08b:ff",
+                profiles("Default", &["Default"]),
+            ),
+            ("ddc:monitor-1", profiles("Day", &["Day", "Evening"])),
+            ("ddc:monitor-2", profiles("Default", &["Default"])),
+        ];
         let devices = devices
             .into_iter()
             .map(|(mut d, settings): (DeviceSummary, Vec<SettingState>)| {
+                d.profiles = saved
+                    .iter()
+                    .find(|(id, _)| *id == d.id)
+                    .and_then(|(_, p)| p.clone());
                 d.quick = settings
                     .iter()
                     .filter(|s| s.setting.quick)
@@ -335,7 +362,78 @@ impl Demo {
                 Ok(Reply::Done)
             }
             Request::Rescan => Ok(Reply::Done),
+            Request::UseProfile { device, name } => self.profiles(&device, |p| {
+                if !p.names.contains(&name) {
+                    return Err(format!("no profile '{name}'"));
+                }
+                p.active = name;
+                Ok(())
+            }),
+            Request::NewProfile { device, name } => self.profiles(&device, |p| {
+                let name = name.trim().to_owned();
+                if name.is_empty() {
+                    return Err("Give the profile a name.".into());
+                }
+                if let Some(n) = p.names.iter().find(|n| n.eq_ignore_ascii_case(&name)) {
+                    return Err(format!("There's already a profile called “{n}”."));
+                }
+                p.names.push(name.clone());
+                p.active = name;
+                Ok(())
+            }),
+            Request::RenameProfile { device, from, to } => self.profiles(&device, |p| {
+                let to = to.trim().to_owned();
+                if to.is_empty() {
+                    return Err("Give the profile a name.".into());
+                }
+                if let Some(n) = p
+                    .names
+                    .iter()
+                    .find(|n| **n != from && n.eq_ignore_ascii_case(&to))
+                {
+                    return Err(format!("There's already a profile called “{n}”."));
+                }
+                for n in &mut p.names {
+                    if *n == from {
+                        *n = to.clone();
+                    }
+                }
+                if p.active == from {
+                    p.active = to;
+                }
+                Ok(())
+            }),
+            Request::DeleteProfile { device, name } => self.profiles(&device, |p| {
+                if p.names.len() < 2 {
+                    return Err("A device always keeps one profile.".into());
+                }
+                p.names.retain(|n| *n != name);
+                if p.active == name {
+                    p.active = p.names[0].clone();
+                }
+                Ok(())
+            }),
             other => Err(format!("not in the demo: {other:?}")),
         }
+    }
+}
+
+impl Demo {
+    /// Change a device's profiles and answer with them.
+    fn profiles(
+        &mut self,
+        device: &str,
+        f: impl FnOnce(&mut Profiles) -> Result<(), String>,
+    ) -> Result<Reply, String> {
+        let p = self
+            .devices
+            .iter_mut()
+            .find(|d| d.0.id == device)
+            .and_then(|d| d.0.profiles.as_mut())
+            .ok_or_else(|| format!("no device '{device}' with settings"))?;
+        f(p)?;
+        Ok(Reply::Profiles {
+            profiles: p.clone(),
+        })
     }
 }
