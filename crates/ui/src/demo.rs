@@ -101,10 +101,12 @@ impl Demo {
             "Audio",
             SettingKind::Range {
                 min: 0,
-                max: 7,
+                max: 100,
                 step: 1,
             },
         );
+        mic.unit = Some("%".into());
+        mic.description = Some("How loud you sound to others; 0 mutes the mic".into());
         mic.write_only = true;
         let mut auto_off = s(
             "auto_off",
@@ -136,7 +138,7 @@ impl Demo {
                 ),
                 vec![
                     v(sidetone, Value::Text("Low".into())),
-                    v(mic, Value::Int(5)),
+                    v(mic, Value::Int(71)),
                     v(auto_off, Value::Text("30 min".into())),
                 ],
             ),

@@ -91,7 +91,7 @@ Measured on the dev machine (release build, 1 keyboard + 2 monitors): binary 0.8
 - [x] Each module has fixture-based tests; Razer and SteelSeries replay real captures from the dev machine
 - [x] Logitech on hardware: wired G502 HERO (name, DPI read and write) and G610 keyboard, both recorded as fixtures. Gaming keyboards use page `0xFF43` usage `0x0602` for the 20-byte HID++ report
 - [x] Headset sidetone checked by ear on the 22a1 (High, then Off). It only worked once the save command (0x09) was dropped: only the Gen 2 (227e) takes it. Headset on / off / charging are checked and recorded as fixtures
-- [ ] Mic volume and auto-off use the same single-write path. Checked by hand on the 22a1 on 2026-12-02: **auto-off works** (1 min → the headset switched itself off), **mic volume does not**: command `0x37` with 0 or 7 makes no difference, neither in Windows' input meter nor through sidetone. The 22a1 needs a different command for it (open)
+- [x] Mic volume and auto-off use the same single-write path. Checked on the 22a1 on 2026-12-02: **auto-off works** (1 min → the headset switched itself off), **mic volume works** but only changes what the computer records, not sidetone (sidetone is taken from the mic before the volume stage, so 0 still sounds loud there; that is why the first by-ear check looked like a failure). Command `0x37` with levels 0–7 (0 = silent) is right: the dongle's `0x20` settings reply echoes the level at byte 1 (sidetone at byte 2), a recording reads digital silence (−97 dB) at 0 against speech at 7, and Discord's mic test confirmed the steps by ear. Shown as 0–100 % and snapped to the 8 levels (0, 14, 29 … 100); the module reports the snapped value
 - Logitech wireless receivers (slots 1–6, battery, pushed battery notifications) are fixture-tested only: there is no wireless Logitech device on the dev machine. Needs a capture from a contributor (Phase 11 "Support my device" flow)
 
 **Done when:** all dev-machine devices show battery and core settings through the CLI and tray.
@@ -143,7 +143,7 @@ Checked on the dev machine on 2026-12-02, driving the real window through Window
 | Basilisk V3 Pro | Polling rate (segmented) | ✅ 1000 → 500 → 1000 Hz |
 | Arctis Nova 7 (22a1) | Sidetone (segmented) | ✅ High and Off, by ear |
 | Arctis Nova 7 (22a1) | Turn off when idle (menu) | ✅ 1 min: the headset switched itself off |
-| Arctis Nova 7 (22a1) | Microphone volume (slider) | ⚠️ the UI sends it, but the headset ignores command `0x37` (Phase 2 module issue, above) |
+| Arctis Nova 7 (22a1) | Microphone volume (slider) | ✅ 0 % mutes, 100 % is full level, checked in Discord's mic test (not audible through sidetone; Phase 2 note above) |
 | Monitor 1 / Monitor 2 | Brightness, contrast (sliders) | ✅ changed and restored, read back over DDC/CI |
 | G502 HERO, G610 | DPI | Not plugged in on the day; same generic Range row as the Basilisk |
 | QwertyKey75 | Protocol, layers (info) | ✅ shown; its lighting waits for Phase 8 |

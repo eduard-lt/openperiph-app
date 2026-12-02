@@ -10,7 +10,7 @@ const DEVICES = [
     settings: [
       { id: 'sidetone', label: 'Sidetone', section: 'Audio', kind: { Choice: ['Off', 'Low', 'Medium', 'High'] },
         value: 'Low', description: 'How much of your own voice you hear', quick: true },
-      { id: 'mic_volume', label: 'Microphone volume', section: 'Audio', kind: { Range: { min: 0, max: 7, step: 1 } }, value: 5 },
+      { id: 'mic_volume', label: 'Microphone volume', section: 'Audio', kind: { Range: { min: 0, max: 100, step: 1 } }, unit: '%', value: 71 },
       { id: 'auto_off', label: 'Turn off when idle', section: 'Power',
         kind: { Choice: ['Never', '1 min', '5 min', '10 min', '15 min', '30 min', '60 min'] }, value: '30 min' },
     ],

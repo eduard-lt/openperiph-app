@@ -10,6 +10,12 @@
 //! working. Only the status command (battery, charging) answers. Sidetone, mic volume
 //! and the auto-off timer can be set but not read back, so `get` returns the
 //! value last set in this session.
+//!
+//! Mic volume has 8 hardware levels (0 = silent .. 7) and changes what the
+//! computer records, not sidetone: sidetone is taken from the mic before the
+//! volume stage, so it can't be used to check this setting. Checked on the
+//! 22a1 with recordings and in Discord on 2026-12-02. We show it as 0..=100 %
+//! and snap to the nearest level.
 
 use std::collections::HashMap;
 
@@ -89,7 +95,18 @@ const AUTO_OFF: &[(&str, u8)] = &[
     ("30 min", 30),
     ("60 min", 60),
 ];
-const MIC_VOLUME_MAX: i64 = 7;
+/// Highest hardware mic level; the setting is shown as a percentage.
+const MIC_LEVEL_MAX: i64 = 7;
+
+/// Nearest hardware mic level for a percentage (clamped to 0..=100).
+fn mic_level(percent: i64) -> u8 {
+    ((percent.clamp(0, 100) * MIC_LEVEL_MAX + 50) / 100) as u8
+}
+
+/// The percentage a hardware mic level stands for (0, 14, 29, ... 100).
+fn mic_percent(level: u8) -> i64 {
+    (level as i64 * 100 + MIC_LEVEL_MAX / 2) / MIC_LEVEL_MAX
+}
 
 pub struct SteelSeriesModule {
     manifest: Manifest,
@@ -239,11 +256,13 @@ impl Device for Headset {
                 "Microphone volume",
                 SettingKind::Range {
                     min: 0,
-                    max: MIC_VOLUME_MAX,
+                    max: 100,
                     step: 1,
                 },
             )
             .section("Audio")
+            .unit("%")
+            .describe("How loud you sound to others; 0 mutes the mic")
             .icon("mic")
             .write_only(),
             SettingDescriptor::new(
@@ -267,7 +286,7 @@ impl Device for Headset {
         }
     }
 
-    fn set(&mut self, id: &str, value: Value) -> Result<()> {
+    fn set(&mut self, id: &str, mut value: Value) -> Result<()> {
         let key = match id {
             "sidetone" => {
                 let i = choice_index(SIDETONE, &value)?;
@@ -284,7 +303,10 @@ impl Device for Headset {
                 let Value::Int(v) = value else {
                     bail!("expected a number")
                 };
-                self.apply(CMD_MIC_VOLUME, v.clamp(0, MIC_VOLUME_MAX) as u8)?;
+                let level = mic_level(v);
+                self.apply(CMD_MIC_VOLUME, level)?;
+                // Report the level actually set, not the slider position.
+                value = Value::Int(mic_percent(level));
                 "mic_volume"
             }
             _ => bail!("unknown setting '{id}'"),
@@ -383,11 +405,41 @@ W 00 b0 -> b0 03 4b 03
         let mut h = headset("W 00 39 02\nW 00 37 07\nW 00 a3 0a\n");
         assert!(h.get("sidetone").is_err(), "unknown until set");
         h.set("sidetone", Value::Text("Medium".into())).unwrap();
-        h.set("mic_volume", Value::Int(9)).unwrap(); // clamped to 7
+        h.set("mic_volume", Value::Int(100)).unwrap(); // top level, 7
         h.set("auto_off", Value::Text("10 min".into())).unwrap();
         assert_eq!(h.get("sidetone").unwrap(), Value::Text("Medium".into()));
         assert!(h.set("sidetone", Value::Text("Loud".into())).is_err());
         assert!(h.set("eq", Value::Int(1)).is_err());
         assert!(h.get("eq").is_err());
+    }
+
+    #[test]
+    fn mic_volume_percent_snaps_to_eight_levels() {
+        // The headset has levels 0..=7 (0 = silent); byte 2 of `37` is the level.
+        let mut h = headset(
+            "W 00 37 00
+W 00 37 00
+W 00 37 01
+W 00 37 04
+W 00 37 06
+W 00 37 07
+W 00 37 07
+",
+        );
+        for (percent, shown) in [
+            (-5, 0),
+            (7, 0),
+            (8, 14),
+            (50, 57),
+            (80, 86),
+            (93, 100),
+            (250, 100),
+        ] {
+            h.set("mic_volume", Value::Int(percent)).unwrap();
+            assert_eq!(h.get("mic_volume").unwrap(), Value::Int(shown), "{percent}");
+        }
+        let percents: Vec<i64> = (0..=7).map(mic_percent).collect();
+        assert_eq!(percents, [0, 14, 29, 43, 57, 71, 86, 100]);
+        assert!((0..=7).all(|l| mic_level(mic_percent(l)) == l));
     }
 }
