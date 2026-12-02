@@ -28,6 +28,9 @@ const ACTIVE_EVENT_WAIT_MS: i32 = 100;
 /// How long after a command the worker keeps checking for the next one fast.
 const ACTIVE_FOR: Duration = Duration::from_secs(30);
 const STACK_SIZE: usize = 256 * 1024;
+/// Battery poll while the device is off or asleep, so it is seen coming
+/// back (and its profile put back) soon after, not at the next long poll.
+const OFFLINE_POLL: Duration = Duration::from_secs(15);
 
 /// Re-reading settings a device changes on its own ([`Device::watched`]).
 #[derive(Clone)]
@@ -193,6 +196,7 @@ impl Loop {
                 next_watch = now + self.watch.every;
             }
             if polling && now >= next_poll {
+                next_poll = now + self.poll;
                 match self.device.battery() {
                     Ok(Some(b)) => {
                         failures = 0;
@@ -209,9 +213,9 @@ impl Loop {
                             debug!(device = %name, failures, "battery unavailable: {e:#}");
                         }
                         self.forget();
+                        next_poll = now + self.poll.min(OFFLINE_POLL);
                     }
                 }
-                next_poll = now + self.poll;
             }
 
             loop {

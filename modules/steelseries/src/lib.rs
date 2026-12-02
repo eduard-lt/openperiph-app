@@ -33,6 +33,8 @@ const VENDOR: u16 = 0x1038;
 const USAGE_PAGE: u16 = 0xFFC0;
 const REPORT_LEN: usize = 64;
 const TIMEOUT_MS: i32 = 500;
+/// Most queued reports dropped before a query (the OS buffers about 32).
+const MAX_BACKLOG: usize = 64;
 
 /// How byte 2 of the status reply encodes the battery.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -199,10 +201,18 @@ impl Headset {
 
     /// Send a command and wait for the reply that starts with it.
     fn query(&mut self, cmd: u8) -> Result<[u8; 8]> {
-        self.send(&[cmd])?;
         let mut r = [0u8; 8];
-        // The dongle may still have an unrelated report queued; skip it.
-        for _ in 0..4 {
+        // The dongle pushes reports on its own (a burst when the headset
+        // turns on) and nothing else reads them: drop the backlog first, or
+        // the reply sits behind it and the query times out.
+        for _ in 0..MAX_BACKLOG {
+            if self.hid.read_timeout(&mut r, 0)? == 0 {
+                break;
+            }
+        }
+        self.send(&[cmd])?;
+        // A report may still arrive between the write and the reply; skip it.
+        for _ in 0..8 {
             let n = self.hid.read_timeout(&mut r, TIMEOUT_MS)?;
             if n == 0 {
                 bail!("headset dongle did not answer");
@@ -492,6 +502,15 @@ W 00 20 -> 20 09 00 00
         assert_eq!(h.get("sidetone").unwrap(), Value::Text("High".into()));
         let err = h.get("sidetone").unwrap_err().to_string();
         assert!(err.contains("unexpected"), "{err}");
+    }
+
+    #[test]
+    fn a_backlog_of_pushed_reports_is_dropped_before_a_query() {
+        // Seen on hardware: after the headset turned on, every query timed
+        // out behind the reports the dongle had pushed meanwhile.
+        let backlog = "P b0 03 3f 03\n".repeat(12);
+        let mut h = headset(&format!("{backlog}W 00 20 -> 20 03 00 00\n"));
+        assert_eq!(h.get("sidetone").unwrap(), Value::Text("Off".into()));
     }
 
     #[test]
