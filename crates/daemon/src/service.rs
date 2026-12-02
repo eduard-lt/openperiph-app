@@ -1005,8 +1005,16 @@ mod tests {
                 SettingDescriptor::new("fw", "Firmware", SettingKind::Info),
             ]
         }
+        fn watched(&self) -> &'static [&'static str] {
+            &["dpi"]
+        }
         fn get(&mut self, id: &str) -> Result<Value> {
             match id {
+                // Switched off, it loses what was set: back to 800 after.
+                "dpi" if self.battery.lock().unwrap().is_some_and(|b| b == OFF) => {
+                    self.dpi = 800;
+                    bail!("device is off")
+                }
                 "dpi" => Ok(Value::Int(self.dpi)),
                 "mode" => self
                     .mode
@@ -1065,6 +1073,10 @@ mod tests {
     }
 
     fn harness(poll: Duration) -> Harness {
+        harness_with(poll, Watch::off())
+    }
+
+    fn harness_with(poll: Duration, watch: Watch) -> Harness {
         let (tx, rx) = mpsc::channel();
         let (mice, monitors, notes) = (Plugged::default(), Plugged::default(), Recorder::default());
         let service = Service::new(
@@ -1078,7 +1090,7 @@ mod tests {
                 notifications: true,
                 alert_style: AlertStyle::Windows,
                 battery_poll: poll,
-                watch: Watch::off(),
+                watch,
                 profiles_dir: None,
             },
             Box::new(notes.clone()),
@@ -1728,6 +1740,33 @@ mod tests {
         applied(&mut h);
         // Forced: even the DPI the mouse still reports is written again.
         assert_eq!(h.mice.writes(), ["m1 dpi=1600"]);
+    }
+
+    #[test]
+    fn a_mouse_switched_off_and_on_keeps_its_profile() {
+        // Seen on hardware: switched off under its belly, the mouse came
+        // back with its stored DPI, the watch took that for a DPI button
+        // press and saved it over the profile. The battery poll is too slow
+        // to notice here; only the watch can.
+        let watch = Watch {
+            enabled: Arc::new(std::sync::atomic::AtomicBool::new(true)),
+            active: Arc::new(|_| true),
+            every: Duration::from_millis(10),
+        };
+        let mut h = harness_with(SLOW, watch);
+        let level = h.mice.plug("m1", bat(60, false));
+        h.service.scan_all();
+        h.expect(bat(60, false));
+        set(&mut h, "m1", "dpi", Value::Int(1600));
+        h.mice.writes();
+
+        *level.lock().unwrap() = Some(OFF);
+        pump_until(&mut h, |e| matches!(e, Event::BatteryUnknown { .. }));
+        *level.lock().unwrap() = bat(59, false);
+        pump_until(&mut h, |e| matches!(e, Event::Battery { .. }));
+        applied(&mut h);
+        assert_eq!(h.mice.writes(), ["m1 dpi=1600"]);
+        assert_eq!(get(&mut h, "m1", "dpi"), Ok(Value::Int(1600)));
     }
 
     #[test]

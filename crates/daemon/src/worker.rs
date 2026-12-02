@@ -193,8 +193,15 @@ impl Loop {
             let watching = !watched.is_empty() && self.watch.enabled.load(Ordering::Relaxed);
             if watching && now >= next_watch {
                 // Only while someone is using the PC: no reads when idle.
-                if (self.watch.active)(self.watch.every) {
-                    self.check_watched(watched);
+                if (self.watch.active)(self.watch.every)
+                    && !self.check_watched(watched)
+                    && polling
+                    && self.last.is_some()
+                {
+                    // Switched off or asleep: check now rather than at the
+                    // next long poll, so it shows and its profile is put
+                    // back when it returns.
+                    next_poll = now;
                 }
                 next_watch = now + self.watch.every;
             }
@@ -439,9 +446,17 @@ impl Loop {
     }
 
     /// Re-read watched settings; report the ones that changed since last time.
-    fn check_watched(&mut self, watched: &'static [&'static str]) {
+    ///
+    /// Returns false if a read failed: the device is probably off or asleep.
+    /// That setting then forgets its last value, because a device switched
+    /// off and on again comes back with its stored settings: that is not the
+    /// user changing them (saving it would overwrite their profile).
+    fn check_watched(&mut self, watched: &'static [&'static str]) -> bool {
+        let mut ok = true;
         for id in watched {
             let Ok(value) = self.device.get(id) else {
+                self.seen.remove(id);
+                ok = false;
                 continue; // asleep: try again next time
             };
             match self.seen.insert(id, value.clone()) {
@@ -452,6 +467,7 @@ impl Loop {
                 _ => {}
             }
         }
+        ok
     }
 
     fn changed(
@@ -479,6 +495,9 @@ impl Loop {
     }
 
     fn forget(&mut self) {
+        // Off or asleep: whatever it comes back with is not a change the
+        // user made on it (see `check_watched`).
+        self.seen.clear();
         if self.last.take().is_some() {
             let _ = self.events.send(Event::BatteryUnknown { worker: self.id });
             self.waker.wake();
