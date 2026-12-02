@@ -48,6 +48,8 @@ main thread: Win32 message loop, asleep until something happens
 
 After a hotplug notification the service waits 800 ms for the device's other interfaces to appear, then stops the workers of that class (HID or monitors), re-enumerates, and starts new ones. Nothing runs on a timer while idle.
 
+**Profiles** (`profiles/<device-id>.toml`): every setting change (from a client, or noticed on the device) is saved to the device's active profile. Each new worker's first command is to apply that profile: read each setting, write only what differs, a short pause between writes, never Info settings; write-only settings are always written. Resume from sleep schedules a full rescan, and a battery device that starts answering again (a headset turned on) gets its profile written again.
+
 ## The core idea: modules describe settings, the UI renders them
 
 The UI has **zero vendor code**. A module returns a list of typed settings:

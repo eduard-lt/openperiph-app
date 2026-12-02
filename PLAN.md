@@ -3,7 +3,7 @@
 One small, open app for mice, keyboards, headsets and monitors of any brand.
 Background service + on-demand UI + installable modules. See [ARCHITECTURE.md](ARCHITECTURE.md) for the design.
 
-Status: **Phases 0–1 done.** **Phase 2 in review**: SteelSeries, Razer and Logitech (wired G502 HERO, G610) work on the dev machine. **Phase 3 (design) done**: [DESIGN.md](DESIGN.md) and mockups in `design/mockups/`, approved 2026-12-01. **Phase 4 in review** (UI, IPC, tray popup, overlay; checked on the dev machine 2026-12-02). Next: Phase 5.
+Status: **Phases 0–1 done.** **Phase 2 in review**: SteelSeries, Razer and Logitech (wired G502 HERO, G610) work on the dev machine. **Phase 3 (design) done**: [DESIGN.md](DESIGN.md) and mockups in `design/mockups/`, approved 2026-12-01. **Phase 4 in review** (UI, IPC, tray popup, overlay; checked on the dev machine 2026-12-02). **Phase 5 in review** (profiles: saved per device, put back on reconnect and resume, named profiles in the window and tray).
 
 ---
 
@@ -84,7 +84,7 @@ Measured on the dev machine (release build, 1 keyboard + 2 monitors): binary 0.8
 
 ### Phase 2 — First vendor modules (built-in for now, moved to WASM in Phase 6)
 
-- [x] `steelseries`: Arctis Nova 7 battery + charging, sidetone, mic volume, auto-off timer. Protocol facts from HeadsetControl (GPL: read the protocol, write our own code). The 22a1 dongle reports battery as a percentage, not the 0–4 bars of the original model (checked with the headset on and off). The headset can't report its settings, so `get` returns the value last set; Phase 5 profiles will remember them
+- [x] `steelseries`: Arctis Nova 7 battery + charging, sidetone, mic volume, auto-off timer. Protocol facts from HeadsetControl (GPL: read the protocol, write our own code). The 22a1 dongle reports battery as a percentage, not the 0–4 bars of the original model (checked with the headset on and off). The headset can't report its settings, so `get` returns the value last set; Phase 5 profiles remember them (and the 22a1 now reads mic volume and sidetone back)
 - [x] `razer`: Basilisk V3 Pro battery, charging, DPI, polling rate (125/500/1000 Hz). Protocol facts from openrazer (same rule). Reads and writes checked on the real mouse. DPI stages and HyperPolling rates are not done yet
 - [x] `logitech-hidpp`: HID++ 2.0 over long reports; probes direct + receiver slots 1–6, device name and type, battery (features 0x1004, 0x1000 or 0x1001 with a voltage curve) including pushed battery notifications, DPI (0x2201). Written from the protocol rather than adapted from OpenLogi. Receiver pairing info is not done yet
 - [x] Capture tool: `openperiph capture <vid:pid> [dir]` runs every read the modules do (never a setting write) and saves one fixture per opened interface. Fixture text format in `crates/core/src/capture.rs`
@@ -154,11 +154,15 @@ Screenshots of the Slint app next to the mockups (light and dark: device page, h
 
 ### Phase 5 — Profiles
 
-- [ ] Save the last-applied settings per device (`profiles/<device-id>.toml`)
-- [ ] Re-apply on reconnect and after sleep/resume (many devices forget settings)
-- [ ] Named profiles per device (e.g. "Work", "Game") with switching from tray
+- [x] Save the last-applied settings per device (`profiles/<device-id>.toml`, `crates/daemon/src/profiles.rs`). Every value set from the window, tray popup or CLI, and every change a watched setting makes on the device (DPI button), goes to the active profile. Writes are batched (at most one save per second while a slider moves) and atomic; a file that doesn't parse is left untouched and the device runs on a fresh profile in memory. The first time a device appears its readable values are recorded, so every profile holds every setting. Device ids become file names with `:` and other unsafe characters turned into `-`
+- [x] Re-apply on reconnect and after sleep/resume. The worker reads each setting first and writes only those that differ, one at a time (20 ms apart on HID, 150 ms on DDC/CI monitors), never Info settings; write-only settings are always written (they can't be checked), so `get` on the Arctis Nova 7's auto-off returns the saved value after a restart. Triggers: service start, hotplug rescan, "Scan again", resume from sleep (`PowerRegisterSuspendResumeNotification`, then a full rescan 3 s later), a device whose battery stops and starts answering again (a headset turned back on; written without checking first), and a retry when an earlier apply couldn't read or write something
+- [x] Arctis Nova 7 (22a1): mic volume and sidetone are read back from the dongle's `0x20` settings reply (`20 <mic 0–7> <sidetone 0–3>`, checked on hardware 2026-12-02), so they show real values and re-apply only when they differ. Auto-off stays write-only; other Nova 7 product ids stay write-only until checked
+- [x] Named profiles per device (e.g. "Work", "Game"), designed first (DESIGN.md › Profiles, `design/mockups/app.html#device/basilisk/profile-new` and the tray popup): a Profile group at the top of the device page (active profile as a Choice row; New profile / Rename / Delete, edited and confirmed in place) and a Profiles group in the tray popup for devices with two or more. A new profile copies the active one; deleting the active one switches to the first left; names are unique ignoring case, at most 32 characters, 16 profiles per device. IPC: `UseProfile`, `NewProfile`, `RenameProfile`, `DeleteProfile` → `Profiles`, event `ProfilesChanged`, `DeviceSummary.profiles`. CLI: `openperiph profile <dev> [use|new|delete <name> | rename <old> <new>]`
+- [ ] Hardware check: unplug/replug, reboot and sleep/resume keep every setting on the dev machine (results below once done)
 - [ ] Later: per-app profiles (switch on foreground window change)
 - [ ] Import/export profiles
+
+Known trade-off: a monitor whose brightness was changed with its own buttons gets the profile's value back the next time it is reopened (monitor hotplug, resume), because a readable value that differs from the profile is treated as forgotten. Changing it in OpenPeriph instead keeps it.
 
 **Done when:** unplug/replug and reboot keep all settings without user action.
 
