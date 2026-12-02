@@ -9,7 +9,6 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, Context, Result};
-use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone)]
 pub struct Paths {
@@ -62,55 +61,30 @@ impl Paths {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Config {
-    /// Start the service when you log in.
-    pub start_at_login: bool,
-    /// Warn once per discharge when a battery drops to this level. 0 = never.
-    pub low_battery_percent: u8,
-    /// Show desktop notifications.
-    pub notifications: bool,
-    /// error, warn, info, debug or trace. `OPENPERIPH_LOG` overrides it.
-    pub log_level: String,
-}
-
-impl Default for Config {
-    fn default() -> Self {
-        Self {
-            // Off until the user turns it on (from the tray, later the installer).
-            start_at_login: false,
-            low_battery_percent: 15,
-            notifications: true,
-            log_level: "warn".into(),
-        }
-    }
-}
+pub use openperiph_ipc::Config;
 
 const HEADER: &str = "# OpenPeriph settings. Changes apply when the service restarts.\n\n";
 
-impl Config {
-    /// `Ok(None)` if the file doesn't exist yet.
-    pub fn load(path: &Path) -> Result<Option<Self>> {
-        let text = match fs::read_to_string(path) {
-            Ok(t) => t,
-            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
-        };
-        let mut c: Config =
-            toml::from_str(&text).with_context(|| format!("parsing {}", path.display()))?;
-        c.low_battery_percent = c.low_battery_percent.min(100);
-        Ok(Some(c))
-    }
+/// `Ok(None)` if the file doesn't exist yet.
+pub fn load(path: &Path) -> Result<Option<Config>> {
+    let text = match fs::read_to_string(path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
+    };
+    let mut c: Config =
+        toml::from_str(&text).with_context(|| format!("parsing {}", path.display()))?;
+    c.low_battery_percent = c.low_battery_percent.min(100);
+    Ok(Some(c))
+}
 
-    /// Write atomically, so a crash never leaves a half-written file.
-    pub fn save(&self, path: &Path) -> Result<()> {
-        let text = format!("{HEADER}{}", toml::to_string(self)?);
-        let tmp = path.with_extension("toml.tmp");
-        fs::write(&tmp, text).with_context(|| format!("writing {}", tmp.display()))?;
-        fs::rename(&tmp, path).with_context(|| format!("replacing {}", path.display()))?;
-        Ok(())
-    }
+/// Write atomically, so a crash never leaves a half-written file.
+pub fn save(config: &Config, path: &Path) -> Result<()> {
+    let text = format!("{HEADER}{}", toml::to_string(config)?);
+    let tmp = path.with_extension("toml.tmp");
+    fs::write(&tmp, text).with_context(|| format!("writing {}", tmp.display()))?;
+    fs::rename(&tmp, path).with_context(|| format!("replacing {}", path.display()))?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -129,15 +103,15 @@ mod tests {
     fn missing_file_is_none_and_round_trip() {
         let dir = temp_dir("config");
         let path = dir.join("config.toml");
-        assert_eq!(Config::load(&path).unwrap(), None);
+        assert_eq!(load(&path).unwrap(), None);
 
         let c = Config {
             start_at_login: true,
             low_battery_percent: 20,
             ..Default::default()
         };
-        c.save(&path).unwrap();
-        assert_eq!(Config::load(&path).unwrap(), Some(c));
+        save(&c, &path).unwrap();
+        assert_eq!(load(&path).unwrap(), Some(c));
         assert!(fs::read_to_string(&path)
             .unwrap()
             .starts_with("# OpenPeriph"));
@@ -157,7 +131,7 @@ mod tests {
         let dir = temp_dir("bad-config");
         let path = dir.join("config.toml");
         fs::write(&path, "low_battery_percent = \"lots\"").unwrap();
-        assert!(Config::load(&path).is_err());
+        assert!(load(&path).is_err());
         fs::remove_dir_all(dir).unwrap();
     }
 

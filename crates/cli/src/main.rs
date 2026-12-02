@@ -1,14 +1,26 @@
-//! `openperiph` CLI. In M0 it runs discovery in-process; later it talks to the daemon.
+//! `openperiph` CLI. `list`, `get` and `set` go through the running service
+//! (`openperiphd`), so they see the same devices as the tray and don't fight
+//! it for them; without a service they open the devices in-process.
+//! `scan` and `capture` always run in-process.
 //!
-//!   openperiph                      list devices and their settings
+//!   openperiph [--local]            list devices and their settings
 //!   openperiph scan                 list every HID interface + suggested modules
 //!   openperiph get <dev> <setting>  dev = index from `list` or device id
 //!   openperiph set <dev> <setting> <value>
+//!   openperiph listen <vid:pid> [seconds]
+//!                                   print every input report the device sends
+//!                                   on each interface Windows lets us open
+//!                                   (read-only; e.g. press a DPI button)
+//!   openperiph capture <vid:pid> [dir]
+//!                                   record what the modules exchange with a
+//!                                   device into fixture files (read-only)
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 use anyhow::{anyhow, bail, Result};
 use openperiph_core::{suggest_module_for_vendor, Device, HidHost, Module, Value};
+use openperiph_ipc::{Client, DeviceSummary};
 
 fn discover(host: &HidHost, modules: &[Box<dyn Module>]) -> Vec<Box<dyn Device>> {
     let mut devices = Vec::new();
@@ -31,9 +43,218 @@ fn find<'a>(devices: &'a mut [Box<dyn Device>], key: &str) -> Result<&'a mut Box
         .ok_or_else(|| anyhow!("no device '{key}'"))
 }
 
+fn parse_vid_pid(s: &str) -> Result<(u16, u16)> {
+    let (v, p) = s
+        .split_once(':')
+        .ok_or_else(|| anyhow!("expected vid:pid in hex, e.g. 1038:22a1"))?;
+    Ok((u16::from_str_radix(v, 16)?, u16::from_str_radix(p, 16)?))
+}
+
+/// Run every read the modules would do (discover, battery, each setting),
+/// never a write of a setting, and save what was exchanged.
+fn capture(
+    host: &mut HidHost,
+    modules: &[Box<dyn Module>],
+    vid: u16,
+    pid: u16,
+    dir: &std::path::Path,
+) -> Result<()> {
+    let log = host.record();
+    let mut devices = discover(host, modules);
+    for d in &mut devices {
+        let _ = d.battery();
+        for s in d.settings() {
+            let _ = d.get(s.id);
+        }
+    }
+    drop(devices);
+
+    std::fs::create_dir_all(dir)?;
+    let mut written = 0;
+    for (i, s) in log.sessions().iter().enumerate() {
+        let c = &s.candidate;
+        if (c.vendor_id, c.product_id) != (vid, pid) || s.entries.is_empty() {
+            continue;
+        }
+        let path = dir.join(format!(
+            "{vid:04x}-{pid:04x}-if{}-{}-{i}.txt",
+            c.interface_number, s.module
+        ));
+        std::fs::write(&path, s.to_fixture())?;
+        println!("wrote {}", path.display());
+        written += 1;
+    }
+    if written == 0 {
+        println!("No module talked to {vid:04x}:{pid:04x}. Is its module built in?");
+    } else {
+        println!("Check the files for serial numbers before sharing them.");
+    }
+    Ok(())
+}
+
+/// `list`, `get` and `set` through the service. `None` = the command isn't
+/// one of those; the caller runs it in-process.
+fn via_service(client: &Client, args: &[String]) -> Option<Result<()>> {
+    Some(match args.first().map(String::as_str) {
+        None | Some("list") => service_list(client),
+        Some("get") => {
+            let [_, dev, setting] = args else {
+                return Some(Err(anyhow!("usage: get <dev> <setting>")));
+            };
+            resolve(client, dev)
+                .and_then(|id| client.get(&id, setting))
+                .map(|v| println!("{v}"))
+        }
+        Some("set") => {
+            let [_, dev, setting, raw] = args else {
+                return Some(Err(anyhow!("usage: set <dev> <setting> <value>")));
+            };
+            (|| {
+                let id = resolve(client, dev)?;
+                let desc = client
+                    .get_settings(&id)?
+                    .into_iter()
+                    .find(|s| s.setting.id == *setting)
+                    .ok_or_else(|| anyhow!("unknown setting '{setting}'"))?;
+                client.set(&id, setting, Value::parse_for(&desc.setting.kind, raw)?)?;
+                println!("ok");
+                Ok(())
+            })()
+        }
+        _ => return None,
+    })
+}
+
+/// A device index from `list`, or a device id.
+fn resolve(client: &Client, key: &str) -> Result<String> {
+    let (devices, _) = client.list_devices()?;
+    if let Ok(i) = key.parse::<usize>() {
+        return devices
+            .get(i)
+            .map(|d| d.id.clone())
+            .ok_or_else(|| anyhow!("no device #{i}"));
+    }
+    devices
+        .iter()
+        .find(|d| d.id == key)
+        .map(|d| d.id.clone())
+        .ok_or_else(|| anyhow!("no device '{key}'"))
+}
+
+fn service_list(client: &Client) -> Result<()> {
+    let (devices, unknown) = client.list_devices()?;
+    if devices.is_empty() {
+        println!("No supported devices found. Try `openperiph scan`.");
+    }
+    for (i, d) in devices.iter().enumerate() {
+        print_header(i, d);
+        for s in client.get_settings(&d.id)? {
+            let v = match (s.value, s.error) {
+                (Some(v), _) => v.to_string(),
+                (None, Some(e)) => format!("<{e}>"),
+                (None, None) => "?".into(),
+            };
+            println!("    {:<16} {:<8} {:?}", s.setting.id, v, s.setting.kind);
+        }
+    }
+    for u in unknown {
+        println!(
+            "unknown: {:04x}:{:04x} {} (no module)",
+            u.vendor_id, u.product_id, u.name
+        );
+    }
+    Ok(())
+}
+
+fn print_header(i: usize, d: &DeviceSummary) {
+    println!("#{i} {} [{:?}] ({})", d.name, d.kind, d.id);
+    match d.battery {
+        Some(b) => println!(
+            "    battery: {}%{}",
+            b.percent,
+            if b.charging { " (charging)" } else { "" }
+        ),
+        None if d.offline => println!("    battery: unavailable (off or asleep)"),
+        None => {}
+    }
+}
+
+/// Print the input reports a device pushes, on every interface we may open.
+fn listen(host: &HidHost, vid: u16, pid: u16, secs: u64) -> Result<()> {
+    use openperiph_core::{HidFilter, Manifest};
+    let manifest = Manifest {
+        id: "listen",
+        name: "listen",
+        description: "",
+        hid: vec![HidFilter {
+            vendor_id: Some(vid),
+            product_id: Some(pid),
+            ..Default::default()
+        }],
+        ddc: false,
+    };
+    let start = std::time::Instant::now();
+    let deadline = start + std::time::Duration::from_secs(secs);
+    let mut threads = Vec::new();
+    for c in host.candidates_for(&manifest) {
+        let label = format!(
+            "if{} {:04x}/{:04x}",
+            c.interface_number, c.usage_page, c.usage
+        );
+        let mut hid = match host.open_for(&manifest, c) {
+            Ok(h) => h,
+            Err(e) => {
+                println!("{label}: not opened ({e:#})");
+                continue;
+            }
+        };
+        println!("{label}: listening");
+        threads.push(std::thread::spawn(move || {
+            let mut buf = [0u8; 128];
+            while std::time::Instant::now() < deadline {
+                match hid.read_timeout(&mut buf, 200) {
+                    Ok(0) => {}
+                    Ok(n) => {
+                        let hex: Vec<String> =
+                            buf[..n].iter().map(|b| format!("{b:02x}")).collect();
+                        println!(
+                            "{:>7.3}s {label}: {}",
+                            start.elapsed().as_secs_f32(),
+                            hex.join(" ")
+                        );
+                    }
+                    Err(e) => {
+                        println!("{label}: stopped ({e:#})");
+                        break;
+                    }
+                }
+            }
+        }));
+    }
+    for t in threads {
+        let _ = t.join();
+    }
+    Ok(())
+}
+
 fn main() -> Result<()> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let host = HidHost::new()?;
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    let local = match args.iter().position(|a| a == "--local") {
+        Some(i) => {
+            args.remove(i);
+            true
+        }
+        None => false,
+    };
+    if !local {
+        if let Ok(client) = Client::connect("openperiph-cli", false) {
+            if let Some(r) = via_service(&client, &args) {
+                return r;
+            }
+        }
+    }
+
+    let mut host = HidHost::new()?;
     let modules = openperiph_builtin::modules();
 
     match args.first().map(String::as_str) {
@@ -114,7 +335,25 @@ fn main() -> Result<()> {
             d.set(setting, Value::parse_for(&desc.kind, raw)?)?;
             println!("ok");
         }
-        Some(other) => bail!("unknown command '{other}' (list | scan | get | set)"),
+        Some("capture") => {
+            let [_, id, rest @ ..] = args.as_slice() else {
+                bail!("usage: capture <vid:pid> [dir]")
+            };
+            let (vid, pid) = parse_vid_pid(id)?;
+            let dir = PathBuf::from(rest.first().map(String::as_str).unwrap_or("."));
+            capture(&mut host, &modules, vid, pid, &dir)?;
+        }
+        Some("listen") => {
+            let [_, id, rest @ ..] = args.as_slice() else {
+                bail!("usage: listen <vid:pid> [seconds]")
+            };
+            let (vid, pid) = parse_vid_pid(id)?;
+            let secs = rest.first().and_then(|s| s.parse().ok()).unwrap_or(30);
+            listen(&host, vid, pid, secs)?;
+        }
+        Some(other) => {
+            bail!("unknown command '{other}' (list | scan | get | set | listen | capture)")
+        }
     }
     Ok(())
 }

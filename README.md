@@ -13,7 +13,10 @@ Vendor apps (G HUB, Synapse, GG, monitor utilities) use hundreds of MB to show a
 | QMK keyboards with VIA (any brand) | Raw HID, VIA protocol | Detect, protocol version, layers; lighting brightness on VIA v3 firmware |
 | External monitors (any brand) | DDC/CI | Brightness, contrast |
 | Devices with standard HID battery reporting | HID Battery Strength / Battery System usages | Battery level and charging in the tray |
-| Logitech, Razer, SteelSeries, Corsair, HyperX… | Vendor modules | Detected and suggested by `scan`; modules planned (Phase 2) |
+| SteelSeries Arctis Nova 7 | Vendor protocol | Battery, charging, sidetone, mic volume, auto-off |
+| Razer Basilisk V3 Pro | Vendor protocol | Battery, charging, DPI, polling rate |
+| Logitech HID++ 2.0 devices (receivers and wired) | Vendor protocol | Name, battery, DPI; tested on a wired G502 HERO and G610 |
+| Corsair, HyperX, others | Vendor modules | Detected and suggested by `scan`; modules planned |
 
 ## Try it
 
@@ -24,6 +27,7 @@ cargo run -p openperiph-cli --            # list supported devices and settings
 cargo run -p openperiph-cli -- scan       # every HID device + which module would support it
 cargo run -p openperiph-cli -- get 0 layers
 cargo run -p openperiph-cli -- set 1 brightness 40
+cargo run -p openperiph-cli -- capture 1532:00ab   # record a device's exchanges into fixture files
 cargo test --workspace                    # runs without any hardware attached
 cargo run -p openperiph-daemon            # the background service (tray icon on Windows)
 ```
@@ -38,7 +42,8 @@ The service keeps its settings in `%APPDATA%\OpenPeriph\config.toml` and its log
 - `crates/daemon`: `openperiphd`, the background service: tray, battery, hotplug
 - `crates/cli`: the `openperiph` command
 - `crates/builtin`: the list of built-in modules, shared by both
-- `modules/via`, `modules/ddc`, `modules/hid-battery`: built-in modules
+- `modules/via`, `modules/ddc`, `modules/hid-battery`: built-in modules for any brand
+- `modules/steelseries`, `modules/razer`, `modules/logitech-hidpp`: vendor modules (built in for now; sandboxed WASM from Phase 6)
 
 Device support comes from **modules**. The UI never contains brand-specific code: modules describe their settings (slider, toggle, choice) and the UI draws them. Community modules will run as sandboxed WebAssembly and can only open the devices listed in their manifest. Details in [ARCHITECTURE.md](ARCHITECTURE.md).
 

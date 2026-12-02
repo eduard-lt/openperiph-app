@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenPeriph — design mockups</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="ui.css">
+<script src="shared.js"></script>
+<style>
+  body { background: var(--bg-layer); }
+  .idx { max-width: 720px; margin: 0 auto; padding: 48px 32px 80px; display: flex; flex-direction: column; gap: 28px; }
+  .idx h1 { font-size: var(--fs-display); line-height: var(--lh-display); font-weight: var(--fw-bold); letter-spacing: -0.02em; display: flex; gap: 12px; align-items: center; }
+  .idx > p { color: var(--text-2); max-width: 62ch; }
+  .group a.row { color: inherit; text-decoration: none; }
+  .group a.row:hover { background: var(--bg-hover); }
+  .group a.row:first-child { border-radius: var(--r-group) var(--r-group) 0 0; }
+  .group a.row:last-child { border-radius: 0 0 var(--r-group) var(--r-group); }
+</style>
+</head>
+<body>
+<div class="idx" id="idx"></div>
+<script>
+const groups = [
+  ['Screens', [
+    ['tray.html', 'Tray popup', 'Battery rings, quick settings, open the window'],
+    ['osd.html', 'On-screen overlay', 'DPI changed on the mouse, low battery; red app mark while a battery is low'],
+    ['app.html#device/basilisk', 'Main window: device page', 'Basilisk V3 Pro, rendered from its settings schema'],
+    ['app.html#device/nova7', 'Device page: headset', 'Arctis Nova 7: segmented choice, small range, menu, “last set” note'],
+    ['app.html#device/mon1', 'Device page: monitor', 'DDC/CI brightness and contrast'],
+    ['app.html#device/qk75', 'Device page: VIA keyboard', 'Info rows only'],
+    ['app.html#device/g610', 'Device page: no settings', 'Module knows the device but describes no settings'],
+    ['onboarding.html', 'Onboarding', 'Scan → found → modules → permissions → done'],
+    ['app.html#modules', 'Modules', 'Installed and available, permissions, update, remove'],
+    ['app.html#unknown/mystic', 'Unknown device', 'USB ID with copy, capture command, “Help add support”'],
+    ['app.html#settings', 'App settings', 'Start with Windows, appearance, notifications, updates (off), about'],
+  ]],
+  ['States', [
+    ['app.html#empty', 'Empty', 'No devices found'],
+    ['app.html#device/mon2/loading', 'Loading', 'Reading settings from a slow DDC/CI monitor'],
+    ['app.html#device/basilisk/error', 'Error', 'The device didn’t answer'],
+    ['app.html#device/g502/busy', 'Device busy', 'A vendor app (G HUB) holds the mouse'],
+    ['app.html#device/nova7/offline', 'Device off', 'Receiver connected, headset off'],
+    ['app.html?w=760#device/basilisk', 'Narrow window', 'Below 860 px the sidebar becomes a rail of battery rings (the window frame is resizable)'],
+    ['app.html?textscale=2#device/nova7', 'Text size 200 %', 'Windows text size at 200 %: rows grow and wrap, nothing clips'],
+    ['app.html#modules', 'Confirm removal', 'Press a module’s remove button: Cancel is the default'],
+  ]],
+  ['System', [
+    ['components.html', 'Setting components', 'Range, Toggle, Choice, Info, Color'],
+  ]],
+];
+document.getElementById('idx').innerHTML = `<h1>${appMark(32)} OpenPeriph mockups</h1>
+  <p>Phase 3 design mockups. Sample data comes from the dev machine (PLAN.md); values, monitor names and the MSI/Corsair community modules are illustrative. Tokens and rules live in <code>DESIGN.md</code>.
+  <button class="btn subtle" style="height:24px;padding:0 8px" onclick="toggleTheme()">${icon('moon')} Theme</button></p>` +
+  groups.map(([g, items]) => `<section class="section"><h2>${g}</h2><div class="group">${items.map(([href, t, d]) =>
+    `<a class="row" href="${href}"><div class="label"><span>${t}</span><span class="desc">${d}</span></div>${icon('chevronRight')}</a>`).join('')}</div></section>`).join('');
+</script>
+</body>
+</html>

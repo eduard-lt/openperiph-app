@@ -1,0 +1,422 @@
+//! Razer mice: Basilisk V3 Pro (wired and wireless receiver).
+//!
+//! Razer devices take 90-byte feature reports on the mouse interface:
+//!
+//! ```text
+//! 0 status   1 transaction id   2-3 remaining packets   4 protocol type
+//! 5 data size   6 command class   7 command id   8..88 arguments
+//! 88 checksum (XOR of bytes 2..88)   89 reserved
+//! ```
+//!
+//! The host sends a request, then reads the same report back with the
+//! answer and a status byte. Protocol facts come from openrazer (GPL-2.0),
+//! used as documentation only; this code is our own.
+
+use std::thread::sleep;
+use std::time::Duration;
+
+use anyhow::{bail, Result};
+use openperiph_core::{
+    Battery, Device, DeviceInfo, DeviceKind, HidFilter, HidHost, HidTransport, Manifest, Module,
+    SettingDescriptor, SettingKind, Value,
+};
+
+const VENDOR: u16 = 0x1532;
+const REPORT_LEN: usize = 90;
+
+// Status byte of a reply.
+const STATUS_BUSY: u8 = 0x01;
+const STATUS_OK: u8 = 0x02;
+const STATUS_FAILED: u8 = 0x03;
+const STATUS_TIMEOUT: u8 = 0x04;
+const STATUS_UNSUPPORTED: u8 = 0x05;
+
+/// Store settings in the device's working memory (survives until power off).
+const VARSTORE: u8 = 0x01;
+
+struct Model {
+    product_id: u16,
+    name: &'static str,
+    transaction_id: u8,
+    dpi_max: i64,
+}
+
+const MODELS: &[Model] = &[
+    Model {
+        product_id: 0x00AA,
+        name: "Basilisk V3 Pro (wired)",
+        transaction_id: 0x1F,
+        dpi_max: 30_000,
+    },
+    Model {
+        product_id: 0x00AB,
+        name: "Basilisk V3 Pro",
+        transaction_id: 0x1F,
+        dpi_max: 30_000,
+    },
+];
+
+/// Polling rate codes for command 0x00/0x85.
+const POLLING: &[(u8, &str)] = &[(0x08, "125 Hz"), (0x02, "500 Hz"), (0x01, "1000 Hz")];
+
+pub struct RazerModule {
+    manifest: Manifest,
+    /// Time the device needs before its answer is ready (0 in tests).
+    delay: Duration,
+}
+
+impl Default for RazerModule {
+    fn default() -> Self {
+        Self {
+            manifest: Manifest {
+                id: "razer",
+                name: "Razer",
+                description: "Razer mice: battery, charging, DPI, polling rate",
+                hid: vec![HidFilter {
+                    vendor_id: Some(VENDOR),
+                    usage_page: Some(0x0001),
+                    usage: Some(0x0002),
+                    ..Default::default()
+                }],
+                ddc: false,
+            },
+            delay: Duration::from_millis(5),
+        }
+    }
+}
+
+impl Module for RazerModule {
+    fn manifest(&self) -> &Manifest {
+        &self.manifest
+    }
+
+    fn discover(&self, host: &HidHost) -> Result<Vec<Box<dyn Device>>> {
+        let mut out: Vec<Box<dyn Device>> = Vec::new();
+        for c in host.candidates_for(&self.manifest) {
+            // The control channel is on interface 0; other mouse collections
+            // of the same receiver don't declare the 90-byte feature report.
+            if c.interface_number != 0 {
+                continue;
+            }
+            let Some(model) = MODELS.iter().find(|m| m.product_id == c.product_id) else {
+                continue;
+            };
+            let Ok(hid) = host.open_for(&self.manifest, c) else {
+                continue;
+            };
+            out.push(Box::new(Mouse {
+                info: DeviceInfo {
+                    id: format!(
+                        "razer:{:04x}:{:04x}:{}",
+                        c.vendor_id,
+                        c.product_id,
+                        c.serial.as_deref().unwrap_or("0")
+                    ),
+                    name: format!("Razer {}", model.name),
+                    manufacturer: Some("Razer".into()),
+                    kind: DeviceKind::Mouse,
+                    module: "razer",
+                    usb_id: Some((c.vendor_id, c.product_id)),
+                },
+                hid,
+                model,
+                delay: self.delay,
+            }));
+        }
+        Ok(out)
+    }
+}
+
+struct Mouse {
+    info: DeviceInfo,
+    hid: Box<dyn HidTransport>,
+    model: &'static Model,
+    /// Time the device needs before its answer is ready (0 in tests).
+    delay: Duration,
+}
+
+/// Build a request; `buf[0]` is the (unused) report id.
+fn request(transaction_id: u8, class: u8, id: u8, size: u8, args: &[u8]) -> [u8; REPORT_LEN + 1] {
+    let mut buf = [0u8; REPORT_LEN + 1];
+    let r = &mut buf[1..];
+    r[1] = transaction_id;
+    r[5] = size;
+    r[6] = class;
+    r[7] = id;
+    r[8..8 + args.len()].copy_from_slice(args);
+    r[88] = checksum(r);
+    buf
+}
+
+fn checksum(report: &[u8]) -> u8 {
+    report[2..88].iter().fold(0, |a, b| a ^ b)
+}
+
+impl Mouse {
+    /// Send a command and return the 80 argument bytes of the answer.
+    fn command(&mut self, class: u8, id: u8, size: u8, args: &[u8]) -> Result<[u8; 80]> {
+        let req = request(self.model.transaction_id, class, id, size, args);
+        self.hid.send_feature_report(&req)?;
+        for _ in 0..10 {
+            sleep(self.delay);
+            let mut buf = [0u8; REPORT_LEN + 1];
+            let n = self.hid.get_feature_report(&mut buf)?;
+            if n < REPORT_LEN {
+                bail!("short reply ({n} bytes)");
+            }
+            let r = &buf[1..];
+            match r[0] {
+                STATUS_BUSY => continue,
+                STATUS_OK => {}
+                STATUS_TIMEOUT => bail!("mouse did not answer (asleep or out of range)"),
+                STATUS_UNSUPPORTED => bail!("command {class:02x}/{id:02x} not supported"),
+                STATUS_FAILED => bail!("command {class:02x}/{id:02x} failed"),
+                other => bail!("unexpected status {other:#04x}"),
+            }
+            if r[6] != class || r[7] != id {
+                bail!("reply is for command {:02x}/{:02x}", r[6], r[7]);
+            }
+            let mut out = [0u8; 80];
+            out.copy_from_slice(&r[8..88]);
+            return Ok(out);
+        }
+        bail!("mouse stayed busy")
+    }
+
+    fn dpi(&mut self) -> Result<u16> {
+        let a = self.command(0x04, 0x85, 0x07, &[VARSTORE])?;
+        Ok(u16::from_be_bytes([a[1], a[2]]))
+    }
+}
+
+impl Device for Mouse {
+    /// The DPI button changes DPI on the mouse. On Windows the mouse says so
+    /// only on its keyboard and mouse collections, which the OS keeps to
+    /// itself (checked with `openperiph listen 1532:00ab` on the Basilisk V3
+    /// Pro: nothing arrives), so the service re-reads DPI while you're active.
+    fn watched(&self) -> &'static [&'static str] {
+        &["dpi"]
+    }
+
+    fn info(&self) -> &DeviceInfo {
+        &self.info
+    }
+
+    fn battery(&mut self) -> Result<Option<Battery>> {
+        let level = self.command(0x07, 0x80, 0x02, &[])?[1];
+        let charging = self.command(0x07, 0x84, 0x02, &[])?[1] != 0;
+        Ok(Some(Battery {
+            percent: (level as u16 * 100 / 255) as u8,
+            charging,
+        }))
+    }
+
+    fn settings(&self) -> Vec<SettingDescriptor> {
+        vec![
+            SettingDescriptor::new(
+                "dpi",
+                "DPI",
+                SettingKind::Range {
+                    min: 100,
+                    max: self.model.dpi_max,
+                    step: 50,
+                },
+            )
+            .section("Sensor")
+            .unit("DPI")
+            .describe("Pointer speed of the sensor")
+            .icon("gauge"),
+            SettingDescriptor::new(
+                "polling_rate",
+                "Polling rate",
+                SettingKind::Choice(POLLING.iter().map(|p| p.1.to_string()).collect()),
+            )
+            .section("Sensor")
+            .describe("Higher is smoother and uses more battery")
+            .icon("activity"),
+        ]
+    }
+
+    fn get(&mut self, id: &str) -> Result<Value> {
+        match id {
+            "dpi" => Ok(Value::Int(self.dpi()? as i64)),
+            "polling_rate" => {
+                let code = self.command(0x00, 0x85, 0x01, &[])?[0];
+                match POLLING.iter().find(|p| p.0 == code) {
+                    Some(p) => Ok(Value::Text(p.1.into())),
+                    None => bail!("unknown polling rate code {code:#04x}"),
+                }
+            }
+            _ => bail!("unknown setting '{id}'"),
+        }
+    }
+
+    fn set(&mut self, id: &str, value: Value) -> Result<()> {
+        match (id, value) {
+            ("dpi", Value::Int(v)) => {
+                let [hi, lo] = (v.clamp(100, self.model.dpi_max) as u16).to_be_bytes();
+                self.command(0x04, 0x05, 0x07, &[VARSTORE, hi, lo, hi, lo, 0, 0])?;
+            }
+            ("polling_rate", Value::Text(t)) => {
+                let Some(p) = POLLING.iter().find(|p| p.1.eq_ignore_ascii_case(&t)) else {
+                    bail!("unknown polling rate '{t}'");
+                };
+                self.command(0x00, 0x05, 0x01, &[p.0])?;
+            }
+            (id, _) => bail!("cannot set '{id}' to that value"),
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use openperiph_core::capture::format_bytes;
+    use openperiph_core::testing::{candidate, ScriptedBackend, ScriptedHid};
+
+    /// Fixture lines for one command: the request and the device's answer.
+    fn exchange(class: u8, id: u8, size: u8, args: &[u8], status: u8, answer: &[u8]) -> String {
+        let req = request(0x1F, class, id, size, args);
+        let mut rep = req;
+        rep[1] = status;
+        rep[9..9 + answer.len()].copy_from_slice(answer);
+        format!(
+            "W {}\nGF 00 -> {}\n",
+            format_bytes(&req),
+            format_bytes(&rep)
+        )
+    }
+
+    fn mouse(fixture: &str) -> Box<dyn Device> {
+        let hid = ScriptedHid::from_fixture(fixture).unwrap();
+        let mut c0 = candidate("m", VENDOR, 0x00AB, 0x01, 0x02);
+        c0.interface_number = 0;
+        let mut c1 = candidate("m1", VENDOR, 0x00AB, 0x01, 0x02);
+        c1.interface_number = 1;
+        let host = ScriptedBackend::new()
+            .with_device("m", hid)
+            .into_host(vec![c1, c0]);
+        let module = RazerModule {
+            delay: Duration::ZERO,
+            ..Default::default()
+        };
+        let mut devs = module.discover(&host).unwrap();
+        assert_eq!(devs.len(), 1, "interface 0 only");
+        devs.remove(0)
+    }
+
+    #[test]
+    fn real_capture() {
+        // Recorded with `openperiph capture 1532:00ab` on the dev machine.
+        let mut m = mouse(include_str!("../fixtures/basilisk-v3-pro.txt"));
+        assert_eq!(
+            m.battery().unwrap(),
+            Some(Battery {
+                percent: 77,
+                charging: false
+            })
+        );
+        assert_eq!(m.get("dpi").unwrap(), Value::Int(1600));
+        assert_eq!(
+            m.get("polling_rate").unwrap(),
+            Value::Text("1000 Hz".into())
+        );
+    }
+
+    #[test]
+    fn battery_and_charging() {
+        let mut m = mouse(&format!(
+            "{}{}",
+            exchange(0x07, 0x80, 0x02, &[], STATUS_OK, &[0x00, 0xCC]),
+            exchange(0x07, 0x84, 0x02, &[], STATUS_OK, &[0x00, 0x01]),
+        ));
+        assert_eq!(m.info().name, "Razer Basilisk V3 Pro");
+        assert_eq!(
+            m.battery().unwrap(),
+            Some(Battery {
+                percent: 80,
+                charging: true
+            })
+        );
+    }
+
+    #[test]
+    fn busy_is_retried_and_timeout_is_an_error() {
+        let busy = exchange(0x07, 0x80, 0x02, &[], STATUS_BUSY, &[]);
+        // The retry reads again without sending again.
+        let ok_reply = exchange(0x07, 0x80, 0x02, &[], STATUS_OK, &[0x00, 0xFF]);
+        let ok_reply = ok_reply.lines().nth(1).unwrap();
+        let charging = exchange(0x07, 0x84, 0x02, &[], STATUS_OK, &[0x00, 0x00]);
+        let asleep = exchange(0x07, 0x80, 0x02, &[], STATUS_TIMEOUT, &[]);
+        let mut m = mouse(&format!(
+            "{busy}{ok_reply}
+{charging}{asleep}"
+        ));
+        assert_eq!(m.battery().unwrap().unwrap().percent, 100);
+        let err = m.battery().unwrap_err().to_string();
+        assert!(err.contains("asleep"), "{err}");
+    }
+
+    #[test]
+    fn dpi_and_polling_rate() {
+        let mut m = mouse(&format!(
+            "{}{}{}{}{}",
+            exchange(
+                0x04,
+                0x85,
+                0x07,
+                &[VARSTORE],
+                STATUS_OK,
+                &[VARSTORE, 0x06, 0x40, 0x06, 0x40]
+            ),
+            exchange(
+                0x04,
+                0x05,
+                0x07,
+                &[VARSTORE, 0x03, 0x20, 0x03, 0x20],
+                STATUS_OK,
+                &[]
+            ),
+            exchange(0x00, 0x85, 0x01, &[], STATUS_OK, &[0x01]),
+            exchange(0x00, 0x05, 0x01, &[0x02], STATUS_OK, &[]),
+            exchange(0x00, 0x85, 0x01, &[], STATUS_UNSUPPORTED, &[]),
+        ));
+        assert_eq!(m.get("dpi").unwrap(), Value::Int(1600));
+        m.set("dpi", Value::Int(800)).unwrap();
+        assert_eq!(
+            m.get("polling_rate").unwrap(),
+            Value::Text("1000 Hz".into())
+        );
+        m.set("polling_rate", Value::Text("500 hz".into())).unwrap();
+        let err = m.get("polling_rate").unwrap_err().to_string();
+        assert!(err.contains("not supported"), "{err}");
+        assert!(m
+            .set("polling_rate", Value::Text("8000 Hz".into()))
+            .is_err());
+    }
+
+    #[test]
+    fn reply_for_another_command_is_rejected() {
+        let request_line = exchange(0x07, 0x80, 0x02, &[], STATUS_OK, &[]);
+        let request_line = request_line.lines().next().unwrap();
+        let mut reply = request(0x1F, 0x07, 0x81, 0x02, &[]);
+        reply[1] = STATUS_OK;
+        let mut m = mouse(&format!(
+            "{request_line}\nGF 00 -> {}\n",
+            format_bytes(&reply)
+        ));
+        assert!(m.battery().unwrap_err().to_string().contains("07/81"));
+    }
+
+    #[test]
+    fn request_layout_and_checksum() {
+        let r = request(0x1F, 0x07, 0x80, 0x02, &[]);
+        assert_eq!(r.len(), 91);
+        assert_eq!(
+            &r[..9],
+            &[0x00, 0x00, 0x1F, 0x00, 0x00, 0x00, 0x02, 0x07, 0x80]
+        );
+        assert_eq!(r[89], 0x02 ^ 0x07 ^ 0x80);
+    }
+}

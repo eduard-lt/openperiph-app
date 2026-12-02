@@ -1,0 +1,341 @@
+//! `openperiph-ui --demo`: the mockups' sample data (design/mockups/data.js),
+//! answered in-process instead of by the service. Used to compare the Slint
+//! app with the mockups screen by screen, and to try the UI without devices.
+
+use openperiph_ipc::{
+    Battery, Config, DeviceKind, DeviceSummary, ModuleInfo, Reply, Request, Setting, SettingKind,
+    SettingState, UnknownDevice, Value,
+};
+
+pub struct Demo {
+    pub devices: Vec<(DeviceSummary, Vec<SettingState>)>,
+    pub unknown: Vec<UnknownDevice>,
+    pub config: Config,
+}
+
+fn s(id: &str, label: &str, section: &str, kind: SettingKind) -> Setting {
+    Setting {
+        section: section.into(),
+        ..Setting::new(id, label, kind)
+    }
+}
+
+fn v(setting: Setting, value: Value) -> SettingState {
+    SettingState {
+        setting,
+        value: Some(value),
+        error: None,
+    }
+}
+
+fn choice(opts: &[&str]) -> SettingKind {
+    SettingKind::Choice(opts.iter().map(|o| o.to_string()).collect())
+}
+
+fn dev(
+    id: &str,
+    name: &str,
+    maker: &str,
+    kind: DeviceKind,
+    module: &str,
+    usb: Option<(u16, u16)>,
+    battery: Option<(u8, bool)>,
+) -> DeviceSummary {
+    DeviceSummary {
+        id: id.into(),
+        name: name.into(),
+        manufacturer: Some(maker.into()),
+        kind,
+        module: module.into(),
+        battery: battery.map(|(percent, charging)| Battery { percent, charging }),
+        offline: false,
+        usb_id: usb,
+        quick: vec![],
+    }
+}
+
+impl Demo {
+    pub fn new() -> Self {
+        let dpi = |max| {
+            let mut x = s(
+                "dpi",
+                "DPI",
+                "Sensor",
+                SettingKind::Range {
+                    min: 100,
+                    max,
+                    step: 50,
+                },
+            );
+            x.unit = Some("DPI".into());
+            x.description = Some("Pointer speed of the sensor".into());
+            x
+        };
+        let pct = |id: &str, label: &str, quick: bool| {
+            let mut x = s(
+                id,
+                label,
+                "Display",
+                SettingKind::Range {
+                    min: 0,
+                    max: 100,
+                    step: 1,
+                },
+            );
+            x.unit = Some("%".into());
+            x.quick = quick;
+            x
+        };
+        let mut sidetone = s(
+            "sidetone",
+            "Sidetone",
+            "Audio",
+            choice(&["Off", "Low", "Medium", "High"]),
+        );
+        sidetone.description = Some("How much of your own voice you hear".into());
+        sidetone.quick = true;
+        sidetone.write_only = true;
+        let mut mic = s(
+            "mic_volume",
+            "Microphone volume",
+            "Audio",
+            SettingKind::Range {
+                min: 0,
+                max: 100,
+                step: 1,
+            },
+        );
+        mic.unit = Some("%".into());
+        mic.description = Some("How loud you sound to others; 0 mutes the mic".into());
+        mic.write_only = true;
+        let mut auto_off = s(
+            "auto_off",
+            "Turn off when idle",
+            "Power",
+            choice(&[
+                "Never", "1 min", "5 min", "10 min", "15 min", "30 min", "60 min",
+            ]),
+        );
+        auto_off.write_only = true;
+        let mut polling = s(
+            "polling_rate",
+            "Polling rate",
+            "Sensor",
+            choice(&["125 Hz", "500 Hz", "1000 Hz"]),
+        );
+        polling.description = Some("Higher is smoother and uses more battery".into());
+
+        let devices = vec![
+            (
+                dev(
+                    "steelseries:1038:22a1",
+                    "Arctis Nova 7",
+                    "SteelSeries",
+                    DeviceKind::Headset,
+                    "steelseries",
+                    Some((0x1038, 0x22a1)),
+                    Some((14, false)),
+                ),
+                vec![
+                    v(sidetone, Value::Text("Low".into())),
+                    v(mic, Value::Int(71)),
+                    v(auto_off, Value::Text("30 min".into())),
+                ],
+            ),
+            (
+                dev(
+                    "razer:1532:00ab",
+                    "Basilisk V3 Pro",
+                    "Razer",
+                    DeviceKind::Mouse,
+                    "razer",
+                    Some((0x1532, 0x00ab)),
+                    Some((71, true)),
+                ),
+                vec![
+                    v(dpi(30000), Value::Int(1600)),
+                    v(polling, Value::Text("1000 Hz".into())),
+                ],
+            ),
+            (
+                dev(
+                    "logitech-hidpp:046d:c08b:ff",
+                    "G502 HERO",
+                    "Logitech",
+                    DeviceKind::Mouse,
+                    "logitech-hidpp",
+                    Some((0x046d, 0xc08b)),
+                    None,
+                ),
+                vec![v(dpi(25600), Value::Int(2400))],
+            ),
+            (
+                dev(
+                    "logitech-hidpp:046d:c333:ff",
+                    "G610 Orion",
+                    "Logitech",
+                    DeviceKind::Keyboard,
+                    "logitech-hidpp",
+                    Some((0x046d, 0xc333)),
+                    None,
+                ),
+                vec![],
+            ),
+            (
+                dev(
+                    "via:320f:5055",
+                    "QwertyKey75",
+                    "RDR",
+                    DeviceKind::Keyboard,
+                    "via",
+                    Some((0x320f, 0x5055)),
+                    None,
+                ),
+                vec![
+                    v(
+                        s("protocol", "VIA protocol", "Keyboard", SettingKind::Info),
+                        Value::Int(11),
+                    ),
+                    v(
+                        s("layers", "Keymap layers", "Keyboard", SettingKind::Info),
+                        Value::Int(4),
+                    ),
+                ],
+            ),
+            (
+                dev(
+                    "ddc:monitor-1",
+                    "Monitor 1",
+                    "DDC/CI",
+                    DeviceKind::Monitor,
+                    "ddc",
+                    None,
+                    None,
+                ),
+                vec![
+                    v(pct("brightness", "Brightness", true), Value::Int(70)),
+                    v(pct("contrast", "Contrast", false), Value::Int(75)),
+                ],
+            ),
+            (
+                dev(
+                    "ddc:monitor-2",
+                    "Monitor 2",
+                    "DDC/CI",
+                    DeviceKind::Monitor,
+                    "ddc",
+                    None,
+                    None,
+                ),
+                vec![
+                    v(pct("brightness", "Brightness", true), Value::Int(55)),
+                    v(pct("contrast", "Contrast", false), Value::Int(75)),
+                ],
+            ),
+        ];
+        let devices = devices
+            .into_iter()
+            .map(|(mut d, settings): (DeviceSummary, Vec<SettingState>)| {
+                d.quick = settings
+                    .iter()
+                    .filter(|s| s.setting.quick)
+                    .map(|s| s.setting.clone())
+                    .collect();
+                (d, settings)
+            })
+            .collect();
+        Self {
+            devices,
+            unknown: vec![UnknownDevice {
+                vendor_id: 0x1462,
+                product_id: 0x7d77,
+                name: "MSI MYSTIC LIGHT".into(),
+                interfaces: vec!["if0 ff00/0001".into()],
+                suggested_module: None,
+            }],
+            config: Config::default(),
+        }
+    }
+
+    pub fn answer(&mut self, request: Request) -> Result<Reply, String> {
+        match request {
+            Request::ListDevices => Ok(Reply::Devices {
+                devices: self.devices.iter().map(|d| d.0.clone()).collect(),
+                unknown: self.unknown.clone(),
+            }),
+            Request::GetSettings { device } => self
+                .devices
+                .iter()
+                .find(|d| d.0.id == device)
+                .map(|d| Reply::Settings {
+                    settings: d.1.clone(),
+                })
+                .ok_or_else(|| format!("no device '{device}'")),
+            Request::Set {
+                device,
+                setting,
+                value,
+            } => {
+                let d = self
+                    .devices
+                    .iter_mut()
+                    .find(|d| d.0.id == device)
+                    .ok_or_else(|| format!("no device '{device}'"))?;
+                let s =
+                    d.1.iter_mut()
+                        .find(|s| s.setting.id == setting)
+                        .ok_or_else(|| format!("no setting '{setting}'"))?;
+                s.value = Some(
+                    value
+                        .check_for(&s.setting.kind)
+                        .map_err(|e| e.to_string())?,
+                );
+                Ok(Reply::Done)
+            }
+            Request::ListModules => Ok(Reply::Modules {
+                modules: [
+                    (
+                        "steelseries",
+                        "SteelSeries",
+                        "HID: vendor 1038, page ffc0",
+                        1,
+                    ),
+                    ("razer", "Razer", "HID: vendor 1532", 1),
+                    (
+                        "logitech-hidpp",
+                        "Logitech HID++",
+                        "HID: vendor 046d, page ff00; HID: vendor 046d, page ff43",
+                        2,
+                    ),
+                    (
+                        "via",
+                        "VIA keyboards",
+                        "HID: any vendor, page ff60, usage 0061",
+                        1,
+                    ),
+                    ("ddc", "Monitors (DDC/CI)", "Monitors over DDC/CI", 2),
+                    ("hid-battery", "Standard HID battery", "HID: any vendor", 0),
+                ]
+                .into_iter()
+                .map(|(id, name, perm, devices)| ModuleInfo {
+                    id: id.into(),
+                    name: name.into(),
+                    description: String::new(),
+                    builtin: true,
+                    permissions: vec![perm.into()],
+                    devices,
+                })
+                .collect(),
+            }),
+            Request::GetConfig => Ok(Reply::Config {
+                config: self.config.clone(),
+            }),
+            Request::SetConfig { config } => {
+                self.config = config;
+                Ok(Reply::Done)
+            }
+            Request::Rescan => Ok(Reply::Done),
+            other => Err(format!("not in the demo: {other:?}")),
+        }
+    }
+}

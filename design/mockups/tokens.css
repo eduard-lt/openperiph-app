@@ -1,0 +1,131 @@
+/* OpenPeriph design tokens. Source of truth is DESIGN.md; keep these in sync.
+   Every value here must be drawable in Slint: flat colours, 1px strokes,
+   one drop shadow per element, no backdrop blur. */
+
+@font-face {
+  font-family: "Inter";
+  src: url("fonts/InterVariable.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: block;
+}
+
+:root {
+  /* Type (Inter, tabular numerals for values) */
+  --font: "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  /* --text-scale follows Windows Settings › Accessibility › Text size (1.0–2.25) */
+  --text-scale: 1;
+  --fs-caption: calc(12px * var(--text-scale));   --lh-caption: calc(16px * var(--text-scale));
+  --fs-body: calc(14px * var(--text-scale));      --lh-body: calc(20px * var(--text-scale));
+  --fs-subtitle: calc(16px * var(--text-scale));  --lh-subtitle: calc(22px * var(--text-scale));
+  --fs-title: calc(20px * var(--text-scale));     --lh-title: calc(26px * var(--text-scale));
+  --fs-display: calc(28px * var(--text-scale));   --lh-display: calc(34px * var(--text-scale));
+  --fw-regular: 400; --fw-medium: 500; --fw-semibold: 600; --fw-bold: 650;
+
+  /* Spacing: 4 px grid */
+  --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px;
+  --sp-5: 20px; --sp-6: 24px; --sp-8: 32px; --sp-10: 40px; --sp-12: 48px;
+
+  /* Radii */
+  --r-control: 6px;   /* buttons, fields, segmented, select */
+  --r-group: 10px;    /* grouped rows, cards */
+  --r-window: 8px;    /* window + flyout corners (Windows 11) */
+  --r-pill: 999px;
+
+  /* Sizes */
+  --h-control: calc(32px * var(--text-scale));
+  --h-row: calc(56px * var(--text-scale));      /* min height of a setting row */
+  --w-sidebar: calc(248px * min(var(--text-scale), 1.4));
+
+  /* Motion */
+  --dur-fast: 120ms;  /* hover, press */
+  --dur-std: 200ms;   /* popover, page change */
+  --dur-slow: 400ms;  /* battery ring sweep */
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-std: cubic-bezier(0.2, 0, 0, 1);
+}
+
+/* ---------- Light ---------- */
+:root, [data-theme="light"] {
+  color-scheme: light;
+  --bg-mica: #EEF0F5;          /* window base, sidebar sits on it */
+  --bg-layer: #F7F8FB;         /* content layer over Mica */
+  --bg-group: #FFFFFF;         /* grouped rows, cards */
+  --bg-flyout: #FBFBFD;        /* tray popup, menus, popovers */
+  --bg-hover: rgba(26, 28, 34, 0.05);
+  --bg-pressed: rgba(26, 28, 34, 0.09);
+  --bg-selected: #E3E6F7;      /* sidebar selection */
+  --stroke-layer: #E1E4EC;     /* layer + group outline */
+  --stroke-divider: #ECEEF3;   /* between rows */
+  --stroke-control: #7E8496;   /* 3:1 boundary for inputs/switch off */
+  --track: #D5D9E3;            /* slider track (thumb carries the 3:1) */
+
+  --text-1: #1A1C22;
+  --text-2: #5A5F6E;
+  --text-3: #656A7A;
+  --text-disabled: #A3A8B5;
+
+  --accent: #4F5BD5;
+  --accent-hover: #4450C6;
+  --accent-pressed: #3A45B1;
+  --on-accent: #FFFFFF;
+  --accent-subtle: #E8EAFB;
+  --accent-text: #3F4BC4;
+
+  --ok: #278A4F;      --ok-text: #1F7A45;      --ok-subtle: #E3F3E9;
+  --warn: #C07800;    --warn-text: #9A5B00;    --warn-subtle: #FBF0DC;
+  --crit: #D93A3A;    --crit-text: #C0262D;    --crit-subtle: #FBE5E5;
+  --ring-track: #DADDE6;
+
+  --focus-outer: #1A1C22;
+  --focus-inner: #FFFFFF;
+
+  --shadow-flyout: 0 8px 24px rgba(20, 22, 30, 0.14);
+  --shadow-dialog: 0 24px 48px rgba(20, 22, 30, 0.22);
+  --shadow-thumb: 0 1px 3px rgba(20, 22, 30, 0.25);
+  --wallpaper: #C9D1E2;
+}
+
+/* ---------- Dark ---------- */
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg-mica: #1B1D23;
+  --bg-layer: #202329;
+  --bg-group: #2A2D35;
+  --bg-flyout: #2A2D35;
+  --bg-hover: rgba(255, 255, 255, 0.06);
+  --bg-pressed: rgba(255, 255, 255, 0.10);
+  --bg-selected: #30344A;
+  --stroke-layer: #31343D;
+  --stroke-divider: #353843;
+  --stroke-control: #7A7F8F;
+  --track: #454956;
+
+  --text-1: #F2F3F7;
+  --text-2: #B4B8C5;
+  --text-3: #9499A8;
+  --text-disabled: #5E6270;
+
+  --accent: #8B95FF;
+  --accent-hover: #9CA5FF;
+  --accent-pressed: #7A84EE;
+  --on-accent: #10133A;
+  --accent-subtle: #30344A;
+  --accent-text: #A3ABFF;
+
+  --ok: #5BD08A;      --ok-text: #6FD898;      --ok-subtle: #213A2D;
+  --warn: #F0B44C;    --warn-text: #F3BE62;    --warn-subtle: #3D3221;
+  --crit: #FF7A7A;    --crit-text: #FF8A8A;    --crit-subtle: #42272A;
+  --ring-track: #3B3F4A;
+
+  --focus-outer: #FFFFFF;
+  --focus-inner: #1A1C22;
+
+  --shadow-flyout: 0 8px 24px rgba(0, 0, 0, 0.45);
+  --shadow-dialog: 0 24px 48px rgba(0, 0, 0, 0.55);
+  --shadow-thumb: 0 1px 3px rgba(0, 0, 0, 0.5);
+  --wallpaper: #12141A;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root { --dur-fast: 0ms; --dur-std: 0ms; --dur-slow: 0ms; }
+}

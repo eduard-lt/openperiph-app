@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenPeriph — SettingKind components</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="ui.css">
+<script src="shared.js"></script>
+<script src="render.js"></script>
+<style>
+  body { background: var(--bg-layer); }
+  .sheet { max-width: 760px; margin: 0 auto; padding: 40px 32px 80px; display: flex; flex-direction: column; gap: 32px; }
+  .sheet > header h1 { font-size: var(--fs-display); line-height: var(--lh-display); font-weight: var(--fw-bold); letter-spacing: -0.02em; }
+  .sheet > header p { color: var(--text-2); margin-top: 6px; max-width: 60ch; }
+  .kind-h { display: flex; align-items: baseline; gap: 10px; }
+  .kind-h code { color: var(--accent-text); font-size: 13px; }
+  .kind-h span { color: var(--text-2); font-size: var(--fs-caption); }
+</style>
+</head>
+<body>
+<div class="sheet" id="sheet"></div>
+<script>
+const K = [
+  { kind: 'Range', note: 'Slider + number field. Ticks when there are 10 stops or fewer. Unit from the schema.',
+    items: [
+      { label: 'DPI', kind: { Range: { min: 100, max: 30000, step: 50 } }, value: 1600, unit: 'DPI', description: 'Basilisk V3 Pro' },
+      { label: 'Microphone volume', kind: { Range: { min: 0, max: 7, step: 1 } }, value: 5, description: 'Arctis Nova 7' },
+      { label: 'Brightness', kind: { Range: { min: 0, max: 100, step: 1 } }, value: 70, unit: '%', description: 'Monitor 1' } ] },
+  { kind: 'Toggle', note: 'Switch with an On/Off text label beside it.',
+    items: [ { label: 'Start with Windows', kind: 'Toggle', value: false }, { label: 'Low-battery alerts', kind: 'Toggle', value: true } ] },
+  { kind: 'Choice', note: 'Segmented control for up to 4 options of 10 characters or fewer; otherwise a menu.',
+    items: [
+      { label: 'Sidetone', kind: { Choice: ['Off', 'Low', 'Medium', 'High'] }, value: 'Low', description: 'Segmented' },
+      { label: 'Polling rate', kind: { Choice: ['125 Hz', '500 Hz', '1000 Hz'] }, value: '1000 Hz', description: 'Segmented' },
+      { label: 'Turn off when idle', kind: { Choice: ['Never', '1 min', '5 min', '10 min', '15 min', '30 min', '60 min'] }, value: '30 min', description: 'Menu (7 options)' } ] },
+  { kind: 'Info', note: 'Read-only text. Selectable; copy button when the value is an identifier.',
+    items: [ { label: 'VIA protocol', kind: 'Info', value: '11' }, { label: 'USB ID', kind: 'Info', value: '320f:5055', mono: true, copy: true } ] },
+  { kind: 'Color', note: 'Planned (Phase 4 / 5b). Swatch button opens a popover: saturation/value area, hue strip, hex field, 8 presets.',
+    items: [ { label: 'Logo colour', kind: { Color: {} }, value: '#00FF6A', description: 'Lighting · Logo (Phase 5b preview)' } ] },
+];
+let html = `<header>${appMark(28)}<h1 style="margin-top:12px">Setting components</h1>
+  <p>Every <code>SettingKind</code> maps to exactly one component. Modules choose the kind; the UI chooses how it looks. Nothing here is vendor-specific.</p>
+  <p><a href="index.html">All screens</a> · <button class="btn subtle" style="height:24px;padding:0 8px" onclick="toggleTheme()">${icon('moon')} Theme</button></p></header>`;
+for (const k of K) {
+  html += `<section class="section"><div class="kind-h"><code>SettingKind::${k.kind}</code><span>${k.note}</span></div>
+    <div class="group">${k.items.map((s) => renderSetting({ ...s, section: k.kind })).join('')}</div></section>`;
+}
+html += `<section class="section"><div class="kind-h"><code>States</code><span>Disabled (device busy or off), and values the device can’t report.</span></div>
+  <div class="group disabled-group" inert>${renderSetting({ label: 'DPI', kind: { Range: { min: 100, max: 25600, step: 50 } }, value: 2400, unit: 'DPI', description: 'Disabled while Logitech G HUB holds the mouse' })}</div>
+  <p class="foot">${icon('info')}<span>This headset can’t report its settings, so these are the values OpenPeriph last set.</span></p>
+  <div class="group"><div class="row" data-kind="Choice"><div class="label"><span id="wf">Polling rate</span>
+    <span class="desc" style="color:var(--crit-text)" role="alert">The mouse didn’t accept the change. Try again.</span></div>
+    <div class="control"><div class="segmented" role="radiogroup" aria-labelledby="wf"><button role="radio" aria-checked="false" tabindex="-1">125 Hz</button><button role="radio" aria-checked="false" tabindex="-1">500 Hz</button><button role="radio" aria-checked="true" tabindex="0">1000 Hz</button></div></div></div></div>
+  <p class="foot">${icon('info')}<span>Write failed: the control returns to the previous value and the row says what happened.</span></p></section>`;
+document.getElementById('sheet').innerHTML = html;
+wire(document.getElementById('sheet'));
+
+// Colour popover, shown open for review.
+const btn = document.querySelector('[data-color]');
+const pop = document.createElement('div');
+pop.className = 'popover';
+pop.setAttribute('role', 'dialog');
+pop.setAttribute('aria-label', 'Choose logo colour');
+pop.style.cssText = 'right:0;top:40px';
+const presets = ['#FFFFFF', '#FF3B30', '#FF9500', '#FFD60A', '#00FF6A', '#00C7FF', '#4F5BD5', '#BF5AF2'];
+pop.innerHTML = `<div class="sv" style="--hue:#00FF6A" aria-label="Saturation and brightness" role="slider" tabindex="0" aria-valuetext="Saturation 100 %, brightness 100 %"><span class="knob" style="left:100%;top:0%"></span></div>
+  <div class="hue" role="slider" tabindex="0" aria-label="Hue" aria-valuemin="0" aria-valuemax="360" aria-valuenow="145"><span class="knob" style="left:40%"></span></div>
+  <div style="display:flex;gap:8px;align-items:center"><span class="swatch-btn" style="padding:0;border:0;background:none"><span class="sw" style="background:#00FF6A"></span></span>
+    <label class="numfield" style="flex:1"><span class="unit" style="padding:0 0 0 10px">#</span><input class="num" value="00FF6A" aria-label="Hex colour" style="width:100%;text-align:left;padding-left:2px"></label></div>
+  <div class="presets" role="radiogroup" aria-label="Presets">${presets.map((c) => `<button role="radio" aria-checked="${c === '#00FF6A'}" aria-label="${c}" style="background:${c}" tabindex="${c === '#00FF6A' ? 0 : -1}"></button>`).join('')}</div>`;
+btn.parentElement.appendChild(pop);
+btn.setAttribute('aria-expanded', 'true');
+btn.closest('.section').style.marginBottom = '240px';
+wire(pop);
+</script>
+</body>
+</html>

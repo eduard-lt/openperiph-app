@@ -1,26 +1,74 @@
 //! One thread per open device. It owns the device, so blocking HID reads
-//! never stall the tray, and it reports battery changes to the main loop.
+//! never stall the tray; it reports battery changes to the main loop and runs
+//! the reads and writes clients ask for ([`Command`]).
 //!
-//! A device without pushed reports sleeps on its stop channel until the next
-//! battery poll (every few minutes): no busy polling. A device that pushes
-//! reports waits in `wait_event`, waking at most once a second to check for
-//! a stop request.
+//! A device without pushed reports sleeps on its command channel until the
+//! next battery poll (every few minutes) or a command: no busy polling. A
+//! device that pushes reports waits in `wait_event`, waking once a second to
+//! check for commands (every 100 ms for a while after one, so a slider being
+//! dragged in the UI feels immediate). Dropping the channel stops the thread.
 
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender, TryRecvError};
+use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use openperiph_core::{Battery, Device, DeviceEvent};
-use tracing::{debug, warn};
+use openperiph_core::{Battery, Device, DeviceEvent, Value};
+use openperiph_ipc::{ChangeSource, Reply, Setting, SettingState};
+use tracing::{debug, info, warn};
 
+use crate::ipc::Responder;
 use crate::service::{Event, Waker};
 
 const EVENT_WAIT_MS: i32 = 1000;
+const ACTIVE_EVENT_WAIT_MS: i32 = 100;
+/// How long after a command the worker keeps checking for the next one fast.
+const ACTIVE_FOR: Duration = Duration::from_secs(30);
 const STACK_SIZE: usize = 256 * 1024;
+
+/// Re-reading settings a device changes on its own ([`Device::watched`]).
+#[derive(Clone)]
+pub struct Watch {
+    /// "Show changes made on the device" is on.
+    pub enabled: Arc<AtomicBool>,
+    /// Whether the user gave input within the given time (keyboard, mouse).
+    pub active: Arc<dyn Fn(Duration) -> bool + Send + Sync>,
+    pub every: Duration,
+}
+
+impl std::fmt::Debug for Watch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Watch")
+            .field("enabled", &self.enabled.load(Ordering::Relaxed))
+            .field("every", &self.every)
+            .finish()
+    }
+}
+
+impl Watch {
+    /// Never watches (tests).
+    #[cfg(test)]
+    pub fn off() -> Self {
+        Self {
+            enabled: Arc::new(AtomicBool::new(false)),
+            active: Arc::new(|_| false),
+            every: Duration::from_secs(2),
+        }
+    }
+}
+
+/// Work a client asked for, run on the device's own thread.
+pub enum Command {
+    Settings(Responder),
+    Get(String, Responder),
+    Set(String, Value, Responder),
+}
 
 pub struct Worker {
     id: u64,
-    stop: Option<Sender<()>>,
+    commands: Option<Sender<Command>>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -29,10 +77,11 @@ impl Worker {
         id: u64,
         device: Box<dyn Device>,
         poll: Duration,
+        watch: Watch,
         events: Sender<Event>,
         waker: Waker,
     ) -> std::io::Result<Self> {
-        let (stop_tx, stop_rx) = mpsc::channel();
+        let (cmd_tx, cmd_rx) = mpsc::channel();
         let thread = std::thread::Builder::new()
             .name(format!("device-{id}"))
             .stack_size(STACK_SIZE)
@@ -41,7 +90,9 @@ impl Worker {
                     id,
                     device,
                     poll,
-                    stop: stop_rx,
+                    watch,
+                    seen: HashMap::new(),
+                    commands: cmd_rx,
                     events,
                     waker,
                     last: None,
@@ -50,7 +101,7 @@ impl Worker {
             })?;
         Ok(Self {
             id,
-            stop: Some(stop_tx),
+            commands: Some(cmd_tx),
             thread: Some(thread),
         })
     }
@@ -59,10 +110,18 @@ impl Worker {
         self.id
     }
 
+    /// Queue a command. Gives it back if the thread has stopped.
+    pub fn send(&self, cmd: Command) -> Result<(), Command> {
+        match &self.commands {
+            Some(tx) => tx.send(cmd).map_err(|e| e.0),
+            None => Err(cmd),
+        }
+    }
+
     /// Ask the thread to stop without waiting. Lets the caller stop many
     /// workers at once, then join them.
     pub fn signal_stop(&mut self) {
-        self.stop.take();
+        self.commands.take();
     }
 }
 
@@ -81,7 +140,10 @@ struct Loop {
     id: u64,
     device: Box<dyn Device>,
     poll: Duration,
-    stop: mpsc::Receiver<()>,
+    watch: Watch,
+    /// Last value read of each watched setting.
+    seen: HashMap<&'static str, Value>,
+    commands: mpsc::Receiver<Command>,
     events: Sender<Event>,
     waker: Waker,
     last: Option<Battery>,
@@ -94,9 +156,20 @@ impl Loop {
         let mut polling = true;
         let mut failures = 0u32;
         let mut next_poll = Instant::now();
+        let mut last_command: Option<Instant> = None;
+        let watched = self.device.watched();
+        let mut next_watch = Instant::now();
 
-        loop {
+        'outer: loop {
             let now = Instant::now();
+            let watching = !watched.is_empty() && self.watch.enabled.load(Ordering::Relaxed);
+            if watching && now >= next_watch {
+                // Only while someone is using the PC: no reads when idle.
+                if (self.watch.active)(self.watch.every) {
+                    self.check_watched(watched);
+                }
+                next_watch = now + self.watch.every;
+            }
             if polling && now >= next_poll {
                 match self.device.battery() {
                     Ok(Some(b)) => {
@@ -105,24 +178,54 @@ impl Loop {
                     }
                     Ok(None) => polling = false,
                     Err(e) => {
+                        // Usually the device is off or asleep (a headset on
+                        // its stand, a wireless mouse); show no level.
                         failures += 1;
                         if failures == 1 {
-                            warn!(device = %name, "battery read failed: {e:#}");
+                            info!(device = %name, "battery unavailable: {e:#}");
                         } else {
-                            debug!(device = %name, failures, "battery read failed: {e:#}");
+                            debug!(device = %name, failures, "battery unavailable: {e:#}");
                         }
+                        self.forget();
                     }
                 }
                 next_poll = now + self.poll;
             }
 
-            if listening {
-                match self.stop.try_recv() {
-                    Err(TryRecvError::Empty) => {}
-                    _ => break,
+            loop {
+                match self.commands.try_recv() {
+                    Ok(cmd) => {
+                        self.execute(cmd);
+                        last_command = Some(Instant::now());
+                    }
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => break 'outer,
                 }
-                match self.device.wait_event(EVENT_WAIT_MS) {
+            }
+
+            if listening {
+                let active = last_command.is_some_and(|t| t.elapsed() < ACTIVE_FOR);
+                let wait = if active {
+                    ACTIVE_EVENT_WAIT_MS
+                } else {
+                    EVENT_WAIT_MS
+                };
+                let wait = if watching {
+                    wait.min(
+                        next_watch
+                            .saturating_duration_since(Instant::now())
+                            .as_millis() as i32
+                            + 1,
+                    )
+                } else {
+                    wait
+                };
+                match self.device.wait_event(wait) {
                     Ok(Some(DeviceEvent::Battery(b))) => self.report(b),
+                    Ok(Some(DeviceEvent::Setting { id, value })) => {
+                        let previous = self.seen.insert(id, value.clone());
+                        self.changed(id.to_owned(), value, ChangeSource::Device, previous)
+                    }
                     Ok(None) => {}
                     Err(e) => {
                         // Unplugged or not readable. Hotplug restarts the worker.
@@ -131,18 +234,130 @@ impl Loop {
                     }
                 }
             } else {
-                let r = if polling {
-                    self.stop
-                        .recv_timeout(next_poll.saturating_duration_since(Instant::now()))
-                } else {
-                    self.stop.recv().map_err(|_| RecvTimeoutError::Disconnected)
+                let deadline = match (polling, watching) {
+                    (true, true) => Some(next_poll.min(next_watch)),
+                    (true, false) => Some(next_poll),
+                    (false, true) => Some(next_watch),
+                    (false, false) => None,
                 };
-                if !matches!(r, Err(RecvTimeoutError::Timeout)) {
-                    break;
+                let r = if let Some(d) = deadline {
+                    self.commands
+                        .recv_timeout(d.saturating_duration_since(Instant::now()))
+                } else {
+                    self.commands
+                        .recv()
+                        .map_err(|_| RecvTimeoutError::Disconnected)
+                };
+                match r {
+                    Ok(cmd) => {
+                        self.execute(cmd);
+                        last_command = Some(Instant::now());
+                    }
+                    Err(RecvTimeoutError::Timeout) => {}
+                    Err(RecvTimeoutError::Disconnected) => break,
                 }
             }
         }
         debug!(device = %name, "worker stopped");
+    }
+
+    fn execute(&mut self, cmd: Command) {
+        match cmd {
+            Command::Settings(reply) => {
+                let settings = self
+                    .device
+                    .settings()
+                    .iter()
+                    .map(|d| {
+                        let (value, error) = match self.device.get(d.id) {
+                            Ok(v) => (Some(v), None),
+                            Err(e) => (None, Some(format!("{e:#}"))),
+                        };
+                        SettingState {
+                            setting: Setting::from(d),
+                            value,
+                            error,
+                        }
+                    })
+                    .collect();
+                reply.ok(Reply::Settings { settings });
+            }
+            Command::Get(id, reply) => match self.device.get(&id) {
+                Ok(value) => reply.ok(Reply::Value { value }),
+                Err(e) => reply.err(format!("{e:#}")),
+            },
+            Command::Set(id, value, reply) => {
+                let Some(desc) = self.device.settings().into_iter().find(|d| d.id == id) else {
+                    return reply.err(format!("no setting '{id}'"));
+                };
+                let value = match value.check_for(&desc.kind) {
+                    Ok(v) => v,
+                    Err(e) => return reply.err(e),
+                };
+                match self.device.set(&id, value.clone()) {
+                    Ok(()) => {
+                        info!(device = %self.device.info().id, setting = %id, %value, "set");
+                        reply.ok(Reply::Done);
+                        // Our own change: not news for the watch.
+                        if let Some(w) = self.device.watched().iter().find(|w| **w == id) {
+                            self.seen.insert(w, value.clone());
+                        }
+                        self.changed(id, value, ChangeSource::Client, None);
+                    }
+                    Err(e) => {
+                        warn!(device = %self.device.info().id, setting = %id, "set failed: {e:#}");
+                        reply.err(format!("{e:#}"));
+                    }
+                }
+            }
+        }
+    }
+
+    /// Re-read watched settings; report the ones that changed since last time.
+    fn check_watched(&mut self, watched: &'static [&'static str]) {
+        for id in watched {
+            let Ok(value) = self.device.get(id) else {
+                continue; // asleep: try again next time
+            };
+            match self.seen.insert(id, value.clone()) {
+                Some(prev) if prev != value => {
+                    debug!(device = %self.device.info().id, setting = id, %value, "changed on the device");
+                    self.changed((*id).to_owned(), value, ChangeSource::Device, Some(prev));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn changed(
+        &mut self,
+        setting: String,
+        value: Value,
+        source: ChangeSource,
+        previous: Option<Value>,
+    ) {
+        let descriptor = self
+            .device
+            .settings()
+            .iter()
+            .find(|d| d.id == setting)
+            .map(openperiph_ipc::Setting::from);
+        let _ = self.events.send(Event::SettingChanged {
+            worker: self.id,
+            setting,
+            value,
+            source,
+            previous,
+            descriptor,
+        });
+        self.waker.wake();
+    }
+
+    fn forget(&mut self) {
+        if self.last.take().is_some() {
+            let _ = self.events.send(Event::BatteryUnknown { worker: self.id });
+            self.waker.wake();
+        }
     }
 
     fn report(&mut self, battery: Battery) {

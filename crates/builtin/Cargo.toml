@@ -6,13 +6,19 @@ license.workspace = true
 description = "The modules compiled into OpenPeriph, selected by cargo features"
 
 [features]
-default = ["via", "ddc", "hid-battery"]
+default = ["via", "ddc", "hid-battery", "steelseries", "razer", "logitech-hidpp"]
 via = ["dep:openperiph-module-via"]
 ddc = ["dep:openperiph-module-ddc"]
 hid-battery = ["dep:openperiph-module-hid-battery"]
+steelseries = ["dep:openperiph-module-steelseries"]
+razer = ["dep:openperiph-module-razer"]
+logitech-hidpp = ["dep:openperiph-module-logitech-hidpp"]
 
 [dependencies]
 openperiph-core.workspace = true
 openperiph-module-via = { path = "../../modules/via", optional = true }
 openperiph-module-ddc = { path = "../../modules/ddc", optional = true }
 openperiph-module-hid-battery = { path = "../../modules/hid-battery", optional = true }
+openperiph-module-steelseries = { path = "../../modules/steelseries", optional = true }
+openperiph-module-razer = { path = "../../modules/razer", optional = true }
+openperiph-module-logitech-hidpp = { path = "../../modules/logitech-hidpp", optional = true }

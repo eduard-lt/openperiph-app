@@ -1,0 +1,117 @@
+// OpenPeriph design tokens (DESIGN.md). The Rust side sets the inputs from
+// Windows: app mode (light/dark), contrast theme, text size, animation
+// effects and the accent colour.
+
+import "../fonts/Inter-Regular.ttf";
+import "../fonts/Inter-Medium.ttf";
+import "../fonts/Inter-SemiBold.ttf";
+import "../fonts/Inter-Bold.ttf";
+
+export global Theme {
+    in property <bool> dark;
+    // Windows contrast theme: drop the palette, use the system colours.
+    in property <bool> high-contrast;
+    in property <color> hc-canvas: #000000;
+    in property <color> hc-canvas-text: #ffffff;
+    in property <color> hc-highlight: #1aebff;
+    in property <color> hc-highlight-text: #000000;
+    in property <color> hc-button-text: #ffffff;
+    in property <color> hc-gray-text: #3ff23f;
+    // Settings › Accessibility › Text size, 1.0–2.25.
+    in property <float> text-scale: 1.0;
+    // Settings › Accessibility › Animation effects off.
+    in property <bool> reduced-motion;
+    // Settings › Accent colour › Windows.
+    in property <bool> use-system-accent;
+    in property <color> system-accent: #0078D4;
+
+    // ---------- Surfaces ----------
+    out property <color> mica: high-contrast ? hc-canvas : dark ? #1B1D23 : #EEF0F5;
+    out property <color> layer: high-contrast ? hc-canvas : dark ? #202329 : #F7F8FB;
+    out property <color> group: high-contrast ? hc-canvas : dark ? #2A2D35 : #FFFFFF;
+    out property <color> flyout: high-contrast ? hc-canvas : dark ? #2A2D35 : #FBFBFD;
+    out property <color> hover: high-contrast ? transparent : dark ? #ffffff0f : #1a1c220d;
+    out property <color> pressed: high-contrast ? transparent : dark ? #ffffff1a : #1a1c2217;
+    out property <color> selected: high-contrast ? hc-canvas : dark ? #30344A : #E3E6F7;
+    out property <color> segment-on: high-contrast ? hc-canvas : dark ? #3A3E49 : #FFFFFF;
+    out property <color> stroke-layer: high-contrast ? hc-canvas-text : dark ? #31343D : #E1E4EC;
+    out property <color> stroke-divider: high-contrast ? hc-canvas-text : dark ? #353843 : #ECEEF3;
+    out property <color> stroke-control: high-contrast ? hc-button-text : dark ? #7A7F8F : #7E8496;
+    out property <color> track: high-contrast ? hc-gray-text : dark ? #454956 : #D5D9E3;
+    out property <color> ring-track: high-contrast ? hc-gray-text : dark ? #3B3F4A : #DADDE6;
+
+    // ---------- Text ----------
+    out property <color> text-1: high-contrast ? hc-canvas-text : dark ? #F2F3F7 : #1A1C22;
+    out property <color> text-2: high-contrast ? hc-canvas-text : dark ? #B4B8C5 : #5A5F6E;
+    out property <color> text-3: high-contrast ? hc-canvas-text : dark ? #9499A8 : #656A7A;
+    out property <color> text-disabled: high-contrast ? hc-gray-text : dark ? #5E6270 : #A3A8B5;
+
+    // ---------- Accent ----------
+    out property <color> accent: high-contrast ? hc-highlight
+        : use-system-accent ? (dark ? system-accent.brighter(0.35) : system-accent)
+        : dark ? #8B95FF : #4F5BD5;
+    out property <color> accent-hover: high-contrast ? hc-highlight
+        : use-system-accent ? accent.darker(0.08) : dark ? #9CA5FF : #4450C6;
+    out property <color> accent-pressed: high-contrast ? hc-highlight
+        : use-system-accent ? accent.darker(0.16) : dark ? #7A84EE : #3A45B1;
+    out property <color> on-accent: high-contrast ? hc-highlight-text
+        : use-system-accent ? (dark ? #000000 : #FFFFFF) : dark ? #10133A : #FFFFFF;
+    out property <color> accent-subtle: high-contrast ? hc-canvas
+        : use-system-accent ? accent.with-alpha(dark ? 0.22 : 0.12) : dark ? #30344A : #E8EAFB;
+    out property <color> accent-text: high-contrast ? hc-highlight
+        : use-system-accent ? (dark ? system-accent.brighter(0.5) : system-accent.darker(0.15))
+        : dark ? #A3ABFF : #3F4BC4;
+
+    // ---------- Status (battery and banners only) ----------
+    out property <color> ok: high-contrast ? hc-highlight : dark ? #5BD08A : #278A4F;
+    out property <color> ok-text: high-contrast ? hc-canvas-text : dark ? #6FD898 : #1F7A45;
+    out property <color> ok-subtle: high-contrast ? hc-canvas : dark ? #213A2D : #E3F3E9;
+    out property <color> warn: high-contrast ? hc-highlight : dark ? #F0B44C : #C07800;
+    out property <color> warn-text: high-contrast ? hc-canvas-text : dark ? #F3BE62 : #9A5B00;
+    out property <color> warn-subtle: high-contrast ? hc-canvas : dark ? #3D3221 : #FBF0DC;
+    out property <color> crit: high-contrast ? hc-highlight : dark ? #FF7A7A : #D93A3A;
+    out property <color> crit-text: high-contrast ? hc-canvas-text : dark ? #FF8A8A : #C0262D;
+    out property <color> crit-subtle: high-contrast ? hc-canvas : dark ? #42272A : #FBE5E5;
+
+    // Focus ring: 2 px outer + 1 px inner, inverted in dark.
+    out property <color> focus-outer: high-contrast ? hc-highlight : dark ? #FFFFFF : #1A1C22;
+    out property <color> focus-inner: high-contrast ? hc-canvas : dark ? #1A1C22 : #FFFFFF;
+
+    out property <color> shadow-flyout: dark ? #00000073 : #14161e24;
+    out property <color> shadow-thumb: dark ? #00000080 : #14161e40;
+
+    // ---------- Type ----------
+    out property <string> font: "Inter";
+    // Cascadia Mono when installed, else Consolas (set from Rust).
+    in property <string> mono: "Consolas";
+    out property <length> fs-caption: 12px * text-scale;
+    out property <length> fs-body: 14px * text-scale;
+    out property <length> fs-code: 13px * text-scale;
+    out property <length> fs-subtitle: 16px * text-scale;
+    out property <length> fs-title: 20px * text-scale;
+    out property <length> fs-display: 28px * text-scale;
+    out property <length> fs-osd: 40px * text-scale;
+
+    // ---------- Sizes ----------
+    out property <length> h-control: 32px * text-scale;
+    out property <length> h-row: 56px * text-scale;
+    out property <length> h-segment: 26px * text-scale;
+    out property <float> ring-scale: min(text-scale, 1.5);
+    out property <length> w-sidebar: 248px * min(text-scale, 1.4);
+
+    // ---------- Radii ----------
+    out property <length> r-segment: 4px;
+    out property <length> r-control: 6px;
+    out property <length> r-window: 8px;
+    out property <length> r-group: 10px;
+
+    // Width of a settings row, set by the window (the page column) and the
+    // tray popup. Rows use it to choose segmented vs menu without measuring
+    // themselves (which would be a layout loop).
+    in-out property <length> row-width: 656px;
+
+    // ---------- Motion ----------
+    out property <duration> fast: reduced-motion ? 0ms : 120ms;
+    out property <duration> standard: reduced-motion ? 0ms : 200ms;
+    out property <duration> slow: reduced-motion ? 0ms : 400ms;
+}

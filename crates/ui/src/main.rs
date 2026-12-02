@@ -1,0 +1,957 @@
+//! `openperiph-ui`: the OpenPeriph window (and, with `--popup`, the tray
+//! popup). A separate process from the service that runs only while open:
+//! closing the window exits it, so the idle cost stays the service's alone
+//! (PLAN.md › Resource budgets).
+//!
+//!   openperiph-ui                    the main window
+//!   openperiph-ui --device <id>      … opened at a device
+//!   openperiph-ui --page settings    … at a page (modules, settings, unknown)
+//!   openperiph-ui --popup            the tray popup
+//!   openperiph-ui --demo [--state S] the mockups' sample data, no service
+//!                                    (S = loading | busy | error | off)
+//!   --theme light|dark  --text-scale 1.5  --width 700   overrides for checks
+
+// No console window in release builds.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod demo;
+mod model;
+mod popup;
+mod system;
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use openperiph_ipc::{
+    parse_color, AccentChoice, Client, Config, DeviceSummary, Event, ModuleInfo, Reply, Request,
+    SettingKind, SettingState, ThemeChoice, UnknownDevice, Value,
+};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
+
+use model::{RowState, APP};
+use system::Appearance;
+
+slint::include_modules!();
+
+/// Where requests go: the service, or the demo data.
+#[derive(Clone)]
+pub enum Backend {
+    Service(Arc<Client>),
+    Demo(Arc<Mutex<demo::Demo>>),
+}
+
+impl Backend {
+    /// Send a request off the UI thread; `done` runs back on the UI thread.
+    pub fn call(
+        &self,
+        request: Request,
+        done: impl FnOnce(Result<Reply, String>) + Send + 'static,
+    ) {
+        match self {
+            Backend::Demo(d) => {
+                let r = d.lock().unwrap().answer(request);
+                let _ = slint::invoke_from_event_loop(move || done(r));
+            }
+            Backend::Service(c) => {
+                let c = c.clone();
+                std::thread::spawn(move || {
+                    let r = c.request(request).map_err(|e| format!("{e:#}"));
+                    let _ = slint::invoke_from_event_loop(move || done(r));
+                });
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct Options {
+    pub demo: bool,
+    pub demo_state: Option<String>,
+    pub device: Option<String>,
+    pub page: Option<String>,
+    pub popup: bool,
+    pub theme: Option<String>,
+    pub text_scale: Option<f32>,
+    pub width: Option<f32>,
+}
+
+fn parse_args() -> Options {
+    let mut o = Options::default();
+    let mut args = std::env::args().skip(1);
+    while let Some(a) = args.next() {
+        match a.as_str() {
+            "--demo" => o.demo = true,
+            "--state" => o.demo_state = args.next(),
+            "--device" => o.device = args.next(),
+            "--page" => o.page = args.next(),
+            "--popup" => o.popup = true,
+            "--theme" => o.theme = args.next(),
+            "--text-scale" => o.text_scale = args.next().and_then(|s| s.parse().ok()),
+            "--width" => o.width = args.next().and_then(|s| s.parse().ok()),
+            _ => {}
+        }
+    }
+    o
+}
+
+/// Everything the window shows, owned by the UI thread.
+#[derive(Default)]
+struct State {
+    backend: Option<Backend>,
+    devices: Vec<DeviceSummary>,
+    unknown: Vec<UnknownDevice>,
+    modules: Vec<ModuleInfo>,
+    config: Config,
+    version: String,
+    page: String,
+    current: usize,
+    /// The device whose settings are shown, and its settings once loaded.
+    settings: Option<(String, Option<Loaded>)>,
+    rows: RowState,
+    app_rows: RowState,
+    /// Writes in flight per (device, setting), with the newest value that
+    /// arrived meanwhile (slider drags send only the latest).
+    inflight: HashMap<(String, String), Option<Value>>,
+    appearance: Appearance,
+    forced_state: Option<String>,
+    overrides: Options,
+}
+
+/// A device's settings, or why they couldn't be read.
+type Loaded = Result<Vec<SettingState>, String>;
+
+thread_local! {
+    static STATE: RefCell<State> = RefCell::new(State::default());
+    static UI: RefCell<Option<slint::Weak<MainWindow>>> = const { RefCell::new(None) };
+}
+
+fn window() -> Option<MainWindow> {
+    UI.with(|u| u.borrow().as_ref().and_then(|w| w.upgrade()))
+}
+
+pub fn ss(s: impl AsRef<str>) -> SharedString {
+    SharedString::from(s.as_ref())
+}
+
+fn model<T: Clone + 'static>(v: Vec<T>) -> ModelRc<T> {
+    ModelRc::new(VecModel::from(v))
+}
+
+fn main() {
+    let opts = parse_args();
+    if opts.popup {
+        return popup::run(opts);
+    }
+    // One window: a second launch (tray "Open", a popup row) hands over its
+    // target to the running one and exits.
+    if !opts.demo && single::hand_over(&opts) {
+        return;
+    }
+    if let Err(e) = run(opts) {
+        eprintln!("openperiph-ui: {e:#}");
+        std::process::exit(1);
+    }
+}
+
+/// The software renderer: about 12 MB private memory with the window open,
+/// against several hundred for an OpenGL context (PLAN.md › Resource budgets).
+pub fn init_backend() {
+    let r = slint::BackendSelector::new()
+        .backend_name("winit".into())
+        .renderer_name("software".into())
+        .select();
+    if let Err(e) = r {
+        eprintln!("openperiph-ui: {e}");
+    }
+}
+
+fn run(opts: Options) -> anyhow::Result<()> {
+    init_backend();
+    let ui = MainWindow::new()?;
+    UI.with(|u| *u.borrow_mut() = Some(ui.as_weak()));
+    if let Some(w) = opts.width {
+        ui.window().set_size(slint::LogicalSize::new(w, 680.0));
+    }
+    STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        s.page = opts.page.clone().unwrap_or_else(|| "device".into());
+        s.forced_state = opts.demo_state.clone();
+        s.overrides = Options {
+            theme: opts.theme.clone(),
+            text_scale: opts.text_scale,
+            device: opts.device.clone(),
+            ..Default::default()
+        };
+    });
+    ui.set_page(ss(STATE.with(|s| s.borrow().page.clone())));
+    wire(&ui);
+    apply_appearance();
+
+    // Follow Windows (app mode, text size, contrast, accent) while open.
+    let theme_timer = slint::Timer::default();
+    theme_timer.start(
+        slint::TimerMode::Repeated,
+        Duration::from_secs(2),
+        apply_appearance,
+    );
+
+    if opts.demo {
+        connected(
+            Backend::Demo(Arc::new(Mutex::new(demo::Demo::new()))),
+            env!("CARGO_PKG_VERSION").into(),
+        );
+    } else {
+        single::listen(ui.as_weak());
+        try_connect();
+    }
+
+    ui.show()?;
+    apply_appearance();
+    ui.run()?;
+    // Closing the window ends the process, threads and all.
+    std::process::exit(0);
+}
+
+// ---------------------------------------------------------------------------
+// Connection
+// ---------------------------------------------------------------------------
+
+fn try_connect() {
+    std::thread::spawn(|| {
+        let r = Client::connect("openperiph-ui", true);
+        let _ = slint::invoke_from_event_loop(move || match r {
+            Ok(c) => {
+                let events = c.take_events();
+                let version = c.service_version().to_owned();
+                connected(Backend::Service(Arc::new(c)), version);
+                if let Some(events) = events {
+                    std::thread::spawn(move || {
+                        for e in events {
+                            let _ = slint::invoke_from_event_loop(move || on_event(e));
+                        }
+                        let _ = slint::invoke_from_event_loop(disconnected);
+                    });
+                }
+            }
+            Err(_) => disconnected(),
+        });
+    });
+}
+
+fn disconnected() {
+    STATE.with(|s| s.borrow_mut().backend = None);
+    if let Some(ui) = window() {
+        ui.set_service(ss("down"));
+        ui.set_service_message(ss(
+            "The background service shows your devices in the tray and keeps their settings. Start it to see them here.",
+        ));
+    }
+    // Retry quietly: the service may be starting.
+    slint::Timer::single_shot(Duration::from_secs(2), try_connect);
+}
+
+fn connected(backend: Backend, version: String) {
+    STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        s.backend = Some(backend.clone());
+        s.version = version;
+    });
+    if let Some(ui) = window() {
+        ui.set_version(ss(STATE.with(|s| s.borrow().version.clone())));
+    }
+    backend.call(Request::GetConfig, |r| {
+        if let Ok(Reply::Config { config }) = r {
+            STATE.with(|s| s.borrow_mut().config = config);
+            apply_appearance();
+            render_app();
+        }
+    });
+    reload_devices(true);
+}
+
+fn backend() -> Option<Backend> {
+    STATE.with(|s| s.borrow().backend.clone())
+}
+
+/// Ask for the device list; keep showing the same device if it's still there.
+fn reload_devices(first: bool) {
+    let Some(b) = backend() else { return };
+    b.call(Request::ListDevices, move |r| {
+        let Ok(Reply::Devices { devices, unknown }) = r else {
+            return;
+        };
+        let target = STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            let keep = s.settings.as_ref().map(|x| x.0.clone());
+            s.devices = devices;
+            s.unknown = unknown;
+            let wanted = if first {
+                s.overrides.device.take()
+            } else {
+                keep
+            };
+            wanted.and_then(|id| s.devices.iter().position(|d| d.id == id))
+        });
+        render_sidebar();
+        if let Some(ui) = window() {
+            ui.set_service(ss("ok"));
+            let page = ui.get_page().to_string();
+            let idx = match (page.as_str(), target) {
+                ("device", Some(i)) => i,
+                ("device", None) => {
+                    // The device went away: back to the first one.
+                    let cur = ui.get_current() as usize;
+                    if first || cur >= STATE.with(|s| s.borrow().devices.len()) {
+                        0
+                    } else {
+                        cur
+                    }
+                }
+                _ => ui.get_current() as usize,
+            };
+            let same = STATE.with(|s| {
+                let s = s.borrow();
+                page == "device"
+                    && s.settings.as_ref().map(|x| x.0.as_str())
+                        == s.devices.get(idx).map(|d| d.id.as_str())
+            });
+            if first || !same {
+                ui.invoke_go(ss(page), idx as i32);
+            } else {
+                render_header();
+            }
+        }
+    });
+}
+
+// ---------------------------------------------------------------------------
+// Rendering
+// ---------------------------------------------------------------------------
+
+fn render_sidebar() {
+    let Some(ui) = window() else { return };
+    STATE.with(|s| {
+        let s = s.borrow();
+        ui.set_devices(model(s.devices.iter().map(model::device_data).collect()));
+        ui.set_unknown(model(s.unknown.iter().map(model::unknown_data).collect()));
+        let threshold = s.config.low_battery_percent;
+        ui.set_crit_at(if threshold == 0 { 15 } else { threshold as i32 });
+        ui.set_low_battery(model::any_low(&s.devices, threshold));
+    });
+}
+
+/// Battery changes: the sidebar and header, without touching the rows.
+fn render_header() {
+    let Some(ui) = window() else { return };
+    STATE.with(|s| {
+        let s = s.borrow();
+        let m = ui.get_devices();
+        for (i, d) in s.devices.iter().enumerate() {
+            if i < m.row_count() {
+                m.set_row_data(i, model::device_data(d));
+            }
+        }
+        ui.set_low_battery(model::any_low(&s.devices, s.config.low_battery_percent));
+    });
+}
+
+fn current_device() -> Option<DeviceSummary> {
+    STATE.with(|s| {
+        let s = s.borrow();
+        let id = &s.settings.as_ref()?.0;
+        s.devices.iter().find(|d| &d.id == id).cloned()
+    })
+}
+
+/// The device page, rebuilt (navigation, settings loaded).
+fn render_device_page() {
+    let Some(ui) = window() else { return };
+    let Some(d) = current_device() else { return };
+    STATE.with(|s| {
+        let s = s.borrow();
+        let loaded = s.settings.as_ref().and_then(|x| x.1.as_ref());
+        let mut state = model::page_state(&d, loaded);
+        if let Some(forced) = &s.forced_state {
+            state = forced_state(&d, forced, state);
+        }
+        if state.state == "loading" {
+            state.expected = 2;
+        }
+        let enabled = !matches!(state.state.as_str(), "busy" | "off");
+        let sections = match loaded {
+            Some(Ok(v)) => model::sections(&d, v, enabled, &s.rows),
+            _ => vec![],
+        };
+        ui.set_page_state(state);
+        ui.set_sections(model(sections));
+        ui.set_about(model(model::about(&d)));
+    });
+}
+
+/// `--demo --state busy` etc.: show a state the dev machine can't produce
+/// on demand, for comparing with the mockups.
+fn forced_state(d: &DeviceSummary, forced: &str, real: PageState) -> PageState {
+    let word = model::kind_word(d.kind);
+    let mk = |state: &str, title: String, message: &str| PageState {
+        state: ss(state),
+        title: ss(title),
+        message: ss(message),
+        expected: 2,
+    };
+    match forced {
+        "loading" => model::page_state(d, None),
+        "busy" => mk(
+            "busy",
+            format!("Logitech G HUB is using this {word}"),
+            "While it runs, OpenPeriph can't read or change settings. Quit Logitech G HUB from its tray icon, or stop it starting with Windows in Task Manager › Startup apps.",
+        ),
+        "error" => mk(
+            "error",
+            format!("Couldn't read settings from {}", d.name),
+            &format!("The {word} didn't answer. Unplug it and plug it back in, then try again. If it keeps happening, the log shows what went wrong."),
+        ),
+        "off" => mk(
+            "off",
+            format!("The {word} is off"),
+            "The wireless receiver is connected, but the headset isn't. Turn it on to change its settings.",
+        ),
+        _ => real,
+    }
+}
+
+/// Update one row in place (keeps keyboard focus on it).
+fn refresh_row(device: &str, id: &str) {
+    let Some(ui) = window() else { return };
+    let sections = if device == APP {
+        ui.get_app_sections()
+    } else {
+        ui.get_sections()
+    };
+    let row = STATE.with(|s| {
+        let s = s.borrow();
+        if device == APP {
+            model::app_sections(&s.config, &s.app_rows)
+                .into_iter()
+                .flat_map(|sec| sec.rows.iter().collect::<Vec<_>>())
+                .find(|r| r.id == id)
+        } else {
+            let d = s.devices.iter().find(|d| d.id == device)?;
+            let (_, Some(Ok(states))) = s.settings.as_ref()? else {
+                return None;
+            };
+            let st = states.iter().find(|x| x.setting.id == id)?;
+            let enabled = !d.offline;
+            Some(model::setting_data(device, st, enabled, &s.rows))
+        }
+    });
+    let Some(row) = row else { return };
+    for sec in sections.iter() {
+        for m in [sec.rows, sec.more] {
+            for i in 0..m.row_count() {
+                if m.row_data(i).is_some_and(|r| r.id == row.id) {
+                    m.set_row_data(i, row.clone());
+                }
+            }
+        }
+    }
+}
+
+fn render_app() {
+    let Some(ui) = window() else { return };
+    STATE.with(|s| {
+        let s = s.borrow();
+        ui.set_app_sections(model(model::app_sections(&s.config, &s.app_rows)));
+    });
+}
+
+fn render_unknown(index: usize) {
+    let Some(ui) = window() else { return };
+    STATE.with(|s| {
+        let s = s.borrow();
+        let Some(u) = s.unknown.get(index) else {
+            return;
+        };
+        ui.set_unknown_sections(model(model::unknown_sections(u)));
+        ui.set_unknown_others(model(
+            s.unknown
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| *i != index)
+                .map(|(_, u)| model::unknown_data(u))
+                .collect(),
+        ));
+    });
+}
+
+fn render_modules() {
+    let Some(ui) = window() else { return };
+    STATE.with(|s| {
+        let s = s.borrow();
+        let v = s.version.clone();
+        ui.set_modules(model(
+            s.modules
+                .iter()
+                .map(|m| model::module_data(m, &v))
+                .collect(),
+        ));
+    });
+}
+
+fn apply_appearance() {
+    let Some(ui) = window() else { return };
+    let a = system::appearance();
+    STATE.with(|s| s.borrow_mut().appearance = a.clone());
+    let (config, theme, scale) = STATE.with(|s| {
+        let s = s.borrow();
+        (
+            s.config.clone(),
+            s.overrides.theme.clone(),
+            s.overrides.text_scale,
+        )
+    });
+    let dark = set_theme(&ui.global::<Theme>(), &a, &config, theme.as_deref(), scale);
+    let (caption, text) = match &a.high_contrast {
+        Some(hc) => (hc.canvas, hc.canvas_text),
+        None if dark => ([0x1B, 0x1D, 0x23], [0xF2, 0xF3, 0xF7]),
+        None => ([0xEE, 0xF0, 0xF5], [0x1A, 0x1C, 0x22]),
+    };
+    system::style_window(ui.window(), dark, caption, text);
+}
+
+/// Fill the Theme global from Windows' settings and the app's. Returns
+/// whether the dark palette is in use.
+pub fn set_theme(
+    t: &Theme,
+    a: &Appearance,
+    config: &Config,
+    theme_override: Option<&str>,
+    scale_override: Option<f32>,
+) -> bool {
+    let dark = match theme_override {
+        Some("dark") => true,
+        Some("light") => false,
+        _ => match config.theme {
+            ThemeChoice::System => a.dark,
+            ThemeChoice::Light => false,
+            ThemeChoice::Dark => true,
+        },
+    };
+    t.set_dark(dark);
+    // Cascadia Mono ships only as a variable font, which the software
+    // renderer doesn't pick up by family name; Consolas is always there.
+    t.set_mono(ss(
+        std::env::var("OPENPERIPH_MONO").unwrap_or_else(|_| "Consolas".into())
+    ));
+    t.set_text_scale(scale_override.unwrap_or(a.text_scale));
+    t.set_reduced_motion(a.reduced_motion);
+    t.set_use_system_accent(config.accent == AccentChoice::Windows);
+    t.set_system_accent(system::color(a.accent));
+    t.set_high_contrast(a.high_contrast.is_some());
+    if let Some(hc) = &a.high_contrast {
+        t.set_hc_canvas(system::color(hc.canvas));
+        t.set_hc_canvas_text(system::color(hc.canvas_text));
+        t.set_hc_highlight(system::color(hc.highlight));
+        t.set_hc_highlight_text(system::color(hc.highlight_text));
+        t.set_hc_button_text(system::color(hc.button_text));
+        t.set_hc_gray_text(system::color(hc.gray_text));
+    }
+    dark
+}
+
+// ---------------------------------------------------------------------------
+// Callbacks from the UI
+// ---------------------------------------------------------------------------
+
+fn wire(ui: &MainWindow) {
+    ui.on_navigate(navigate);
+    let pa = ui.global::<PageActions>();
+    pa.on_go(|page, index| {
+        let Some(ui) = window() else { return };
+        if page == "unknown-other" {
+            // `index` counts the other unknown devices, skipping the shown one.
+            let shown = ui.get_current() as usize;
+            let real = if (index as usize) < shown {
+                index
+            } else {
+                index + 1
+            };
+            ui.invoke_go(ss("unknown"), real);
+        } else {
+            ui.invoke_go(page, index);
+        }
+    });
+    pa.on_retry(|| {
+        if let Some(ui) = window() {
+            STATE.with(|s| s.borrow_mut().forced_state = None);
+            let (p, c) = (ui.get_page(), ui.get_current());
+            ui.invoke_go(p, c);
+        }
+    });
+    pa.on_open_logs(|| {
+        if let Some(dir) = system::logs_dir() {
+            system::open(&dir.to_string_lossy());
+        }
+    });
+    pa.on_rescan(|| {
+        if let Some(b) = backend() {
+            b.call(Request::Rescan, |_| reload_devices(false));
+        }
+    });
+    pa.on_start_service(|| {
+        if let Some(exe) = system::sibling("openperiphd") {
+            let _ = std::process::Command::new(exe).spawn();
+            if let Some(ui) = window() {
+                ui.set_service(ss("connecting"));
+            }
+        }
+    });
+
+    let a = ui.global::<Actions>();
+    a.on_set_int(|d, id, v| set_value(&d, &id, Value::Int(v as i64)));
+    a.on_preview_int(|d, id, v| set_value(&d, &id, Value::Int(v as i64)));
+    a.on_set_bool(|d, id, v| set_value(&d, &id, Value::Bool(v)));
+    a.on_set_choice(|d, id, i| {
+        if let Some(opt) = choice_option(&d, &id, i as usize) {
+            set_value(&d, &id, Value::Text(opt));
+        }
+    });
+    a.on_set_color(|d, id, c| set_value(&d, &id, Value::Color([c.red(), c.green(), c.blue()])));
+    a.on_set_color_hex(|d, id, hex| match parse_color(&hex) {
+        Ok(c) => {
+            set_value(&d, &id, Value::Color(c));
+            true
+        }
+        Err(_) => false,
+    });
+    a.on_copy(|t| system::copy_text(&t));
+    a.on_open_url(|u| system::open(&u));
+}
+
+fn choice_option(device: &str, id: &str, index: usize) -> Option<String> {
+    if device == APP {
+        return model::app_choice_options(id)
+            .get(index)
+            .map(|s| s.to_string());
+    }
+    STATE.with(|s| {
+        let s = s.borrow();
+        let (_, Some(Ok(states))) = s.settings.as_ref()? else {
+            return None;
+        };
+        match &states.iter().find(|x| x.setting.id == id)?.setting.kind {
+            SettingKind::Choice(o) => o.get(index).cloned(),
+            _ => None,
+        }
+    })
+}
+
+fn navigate(page: SharedString, index: i32) {
+    let index = index.max(0) as usize;
+    STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        s.page = page.to_string();
+        s.current = index;
+    });
+    match page.as_str() {
+        "device" => load_device(index),
+        "unknown" => render_unknown(index),
+        "modules" => {
+            if let Some(b) = backend() {
+                b.call(Request::ListModules, |r| {
+                    if let Ok(Reply::Modules { modules }) = r {
+                        STATE.with(|s| s.borrow_mut().modules = modules);
+                        render_modules();
+                    }
+                });
+            }
+        }
+        "settings" => render_app(),
+        _ => {}
+    }
+}
+
+fn load_device(index: usize) {
+    let Some(id) = STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        let id = s.devices.get(index)?.id.clone();
+        s.settings = Some((id.clone(), None));
+        s.rows = RowState::default();
+        Some(id)
+    }) else {
+        return;
+    };
+    render_device_page();
+    let Some(b) = backend() else { return };
+    let forced_loading = STATE.with(|s| s.borrow().forced_state.as_deref() == Some("loading"));
+    if forced_loading {
+        return;
+    }
+    b.call(Request::GetSettings { device: id.clone() }, move |r| {
+        let r = match r {
+            Ok(Reply::Settings { settings }) => Ok(settings),
+            Ok(other) => Err(format!("unexpected reply {other:?}")),
+            Err(e) => Err(e),
+        };
+        let still = STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            match &mut s.settings {
+                Some((cur, slot)) if *cur == id => {
+                    *slot = Some(r);
+                    true
+                }
+                _ => false,
+            }
+        });
+        if still {
+            render_device_page();
+        }
+    });
+}
+
+/// Change a setting: show it at once, send it, and put it back with an
+/// inline note if the device refuses (DESIGN.md › Row states).
+fn set_value(device: &str, id: &str, value: Value) {
+    if device == APP {
+        return set_app(id, value);
+    }
+    let key = (device.to_owned(), id.to_owned());
+    let previous = STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        let prev = {
+            let (cur, Some(Ok(states))) = s.settings.as_mut()? else {
+                return None;
+            };
+            if cur != device {
+                return None;
+            }
+            let st = states.iter_mut().find(|x| x.setting.id == id)?;
+            st.value.replace(value.clone())
+        };
+        s.rows.failed.remove(id);
+        Some(prev)
+    });
+    let Some(previous) = previous else { return };
+    refresh_row(device, id);
+
+    // One write at a time per setting; while one is out, keep only the newest.
+    let busy = STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        match s.inflight.get_mut(&key) {
+            Some(q) => {
+                *q = Some(value.clone());
+                true
+            }
+            None => {
+                s.inflight.insert(key.clone(), None);
+                s.rows.pending.push(id.to_owned());
+                false
+            }
+        }
+    });
+    if !busy {
+        send(key, value, previous);
+    }
+}
+
+fn send(key: (String, String), value: Value, previous: Option<Value>) {
+    let Some(b) = backend() else { return };
+    let req = Request::Set {
+        device: key.0.clone(),
+        setting: key.1.clone(),
+        value,
+    };
+    b.call(req, move |r| {
+        let next = STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            let queued = s.inflight.get_mut(&key).and_then(Option::take);
+            if queued.is_none() {
+                s.inflight.remove(&key);
+                s.rows.pending.retain(|p| *p != key.1);
+            }
+            if r.is_err() && queued.is_none() {
+                let word = s
+                    .devices
+                    .iter()
+                    .find(|d| d.id == key.0)
+                    .map(|d| model::kind_word(d.kind))
+                    .unwrap_or("device");
+                s.rows.failed.insert(
+                    key.1.clone(),
+                    format!("The {word} didn't accept the change. Try again."),
+                );
+                if let Some((cur, Some(Ok(states)))) = s.settings.as_mut() {
+                    if *cur == key.0 {
+                        if let Some(st) = states.iter_mut().find(|x| x.setting.id == key.1) {
+                            st.value = previous.clone();
+                        }
+                    }
+                }
+            }
+            queued
+        });
+        match next {
+            Some(v) => send(key, v, previous),
+            None => refresh_row(&key.0, &key.1),
+        }
+    });
+}
+
+fn set_app(id: &str, value: Value) {
+    let (new, ok) = STATE.with(|s| {
+        let s = s.borrow();
+        let mut c = s.config.clone();
+        let ok = model::apply_app_setting(&mut c, id, &value);
+        (c, ok)
+    });
+    if !ok {
+        return;
+    }
+    let previous = STATE.with(|s| std::mem::replace(&mut s.borrow_mut().config, new.clone()));
+    refresh_row(APP, id);
+    apply_appearance();
+    let Some(b) = backend() else { return };
+    let id = id.to_owned();
+    b.call(Request::SetConfig { config: new }, move |r| {
+        if let Err(e) = r {
+            STATE.with(|s| {
+                let mut s = s.borrow_mut();
+                s.config = previous;
+                s.app_rows.failed.insert(id.clone(), e);
+            });
+            apply_appearance();
+        } else {
+            STATE.with(|s| s.borrow_mut().app_rows.failed.remove(&id));
+        }
+        refresh_row(APP, &id);
+        render_sidebar();
+    });
+}
+
+// ---------------------------------------------------------------------------
+// Events from the service
+// ---------------------------------------------------------------------------
+
+fn on_event(e: Event) {
+    match e {
+        Event::DeviceAdded { .. } | Event::DeviceRemoved { .. } => reload_devices(false),
+        Event::BatteryChanged { device, battery } => {
+            let (was_offline, is_current) = STATE.with(|s| {
+                let mut s = s.borrow_mut();
+                let cur = s.settings.as_ref().is_some_and(|x| x.0 == device);
+                match s.devices.iter_mut().find(|d| d.id == device) {
+                    Some(d) => {
+                        let was = d.offline;
+                        d.offline = battery.is_none() && (d.battery.is_some() || d.offline);
+                        d.battery = battery;
+                        (was != d.offline, cur)
+                    }
+                    None => (false, false),
+                }
+            });
+            render_header();
+            if was_offline && is_current {
+                // Off ↔ on changes the banner and enables the rows.
+                render_device_page();
+            }
+        }
+        Event::SettingChanged {
+            device,
+            setting,
+            value,
+            ..
+        } => {
+            let changed = STATE.with(|s| {
+                let mut s = s.borrow_mut();
+                if s.inflight.contains_key(&(device.clone(), setting.clone())) {
+                    return false; // our own write; its reply settles it
+                }
+                let Some((cur, Some(Ok(states)))) = s.settings.as_mut() else {
+                    return false;
+                };
+                if *cur != device {
+                    return false;
+                }
+                match states.iter_mut().find(|x| x.setting.id == setting) {
+                    Some(st) if st.value.as_ref() != Some(&value) => {
+                        st.value = Some(value);
+                        true
+                    }
+                    _ => false,
+                }
+            });
+            if changed {
+                refresh_row(&device, &setting);
+            }
+        }
+        Event::ConfigChanged { config } => {
+            STATE.with(|s| s.borrow_mut().config = config);
+            apply_appearance();
+            render_app();
+            render_sidebar();
+        }
+        Event::ModuleChanged { .. } => {}
+    }
+}
+
+// ---------------------------------------------------------------------------
+// One window at a time
+// ---------------------------------------------------------------------------
+
+mod single {
+    use super::*;
+    use std::io::{BufRead, BufReader, Write};
+
+    fn name() -> String {
+        format!("{}-ui", openperiph_ipc::socket_name())
+    }
+
+    /// If a window is already open, tell it what to show and return true.
+    pub fn hand_over(o: &Options) -> bool {
+        use interprocess::local_socket::{prelude::*, GenericNamespaced, Stream};
+        let Ok(ns) = name().to_ns_name::<GenericNamespaced>() else {
+            return false;
+        };
+        let Ok(mut s) = Stream::connect(ns) else {
+            return false;
+        };
+        system::allow_foreground();
+        let target = match (&o.device, &o.page) {
+            (Some(d), _) => format!("device {d}\n"),
+            (None, Some(p)) => format!("page {p}\n"),
+            _ => "show\n".into(),
+        };
+        let _ = s.write_all(target.as_bytes());
+        true
+    }
+
+    /// Wait for later launches and bring this window forward for them.
+    pub fn listen(ui: slint::Weak<MainWindow>) {
+        use interprocess::local_socket::{prelude::*, GenericNamespaced, ListenerOptions};
+        let Ok(ns) = name().to_ns_name::<GenericNamespaced>() else {
+            return;
+        };
+        let Ok(listener) = ListenerOptions::new().name(ns).create_sync() else {
+            return;
+        };
+        std::thread::spawn(move || {
+            for conn in listener.incoming().flatten() {
+                let mut line = String::new();
+                let _ = BufReader::new(conn).read_line(&mut line);
+                let line = line.trim().to_owned();
+                let _ = ui.upgrade_in_event_loop(move |ui| {
+                    system::bring_to_front(ui.window());
+                    if let Some(id) = line.strip_prefix("device ") {
+                        let i = STATE.with(|s| s.borrow().devices.iter().position(|d| d.id == id));
+                        if let Some(i) = i {
+                            ui.invoke_go(ss("device"), i as i32);
+                        }
+                    } else if let Some(p) = line.strip_prefix("page ") {
+                        ui.invoke_go(ss(p), 0);
+                    }
+                });
+            }
+        });
+    }
+}

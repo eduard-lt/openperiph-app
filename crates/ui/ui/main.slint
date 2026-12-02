@@ -1,0 +1,693 @@
+// openperiph-ui: the main window and the tray popup.
+
+import { Theme } from "theme.slint";
+import { Icons } from "icons.slint";
+import { SettingData, SectionData, DeviceData, ModuleData, UnknownData, PageState, Actions } from "types.slint";
+import { Button, Caption, Chip, Icon, Ring, AppMark, FocusRing } from "controls.slint";
+import { SettingRow, Group } from "rows.slint";
+import { DevicePage, UnknownPage, ModulesPage, SettingsPage, CenterState, PageActions } from "pages.slint";
+
+export { Theme, Actions, PageActions, SettingData, SectionData, DeviceData, ModuleData, UnknownData, PageState }
+
+// One sidebar entry: a battery ring (devices) or an icon (pages).
+component NavItem {
+    in property <bool> current;
+    in property <bool> focused;
+    in property <bool> rail;
+    in property <string> name;
+    in property <string> meta;
+    in property <int> count: -1;
+    in property <bool> is-device;
+    in property <DeviceData> device;
+    in property <image> icon;
+    in property <int> crit-at: 15;
+    callback clicked;
+
+    min-height: 40px * Theme.text-scale;
+    vertical-stretch: 0;
+    accessible-role: list-item;
+    accessible-label: root.name + (root.meta != "" ? ", " + root.meta : "") + (root.count >= 0 ? ", " + root.count : "");
+    accessible-item-selected: root.current;
+    accessible-action-default => { root.clicked(); }
+
+    Rectangle {
+        border-radius: Theme.r-control;
+        background: root.current ? Theme.selected : ta.has-hover ? Theme.hover : transparent;
+        border-width: Theme.high-contrast && root.current ? 2px : 0;
+        border-color: Theme.accent;
+        animate background { duration: Theme.fast; }
+        if root.current: Rectangle {
+            x: 0;
+            y: 12px;
+            width: 3px;
+            height: parent.height - 24px;
+            border-radius: 2px;
+            background: Theme.accent;
+        }
+        HorizontalLayout {
+            padding-left: root.rail ? 0 : 10px;
+            padding-right: root.rail ? 0 : 10px;
+            padding-top: 4px;
+            padding-bottom: 4px;
+            spacing: 10px;
+            alignment: root.rail ? center : stretch;
+            if root.is-device: VerticalLayout {
+                alignment: center;
+                Ring {
+                    base: 28;
+                    glyph: Icons.for-kind(root.device.kind);
+                    has-battery: root.device.has-battery;
+                    percent: root.device.percent;
+                    charging: root.device.charging;
+                    offline: root.device.offline;
+                    crit-at: root.crit-at;
+                }
+            }
+            if !root.is-device: Icon {
+                source: root.icon;
+                size: 20px;
+                tint: Theme.text-1;
+                y: (parent.height - self.height) / 2;
+            }
+            if !root.rail: Text {
+                text: root.name;
+                color: Theme.text-1;
+                font-size: Theme.fs-body;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+            if !root.rail && root.meta != "": Text {
+                text: root.meta;
+                color: Theme.text-2;
+                font-size: Theme.fs-caption;
+                vertical-alignment: center;
+            }
+            if !root.rail && root.count >= 0: VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    min-width: 20px * Theme.text-scale;
+                    height: 20px * Theme.text-scale;
+                    border-radius: self.height / 2;
+                    background: Theme.accent-subtle;
+                    HorizontalLayout {
+                        padding-left: 6px;
+                        padding-right: 6px;
+                        Text {
+                            text: root.count;
+                            color: Theme.accent-text;
+                            font-size: Theme.fs-caption;
+                            font-weight: 600;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+        }
+        if root.rail && root.count >= 0: Rectangle {
+            x: parent.width - 16px;
+            y: 2px;
+            width: 16px;
+            height: 16px;
+            border-radius: 8px;
+            background: Theme.accent-subtle;
+            Text {
+                text: root.count;
+                color: Theme.accent-text;
+                font-size: 11px;
+                font-weight: 600;
+            }
+        }
+        ta := TouchArea {
+            clicked => { root.clicked(); }
+        }
+    }
+    if root.focused: FocusRing { }
+}
+
+export component MainWindow inherits Window {
+    title: "OpenPeriph";
+    icon: root.low-battery ? @image-url("../icons/app-mark-low.svg") : @image-url("../icons/app-mark.svg");
+    preferred-width: 1040px;
+    preferred-height: 680px;
+    min-width: 600px;
+    min-height: 460px;
+    background: Theme.mica;
+    default-font-family: Theme.font;
+    default-font-size: Theme.fs-body;
+
+    in property <[DeviceData]> devices;
+    in property <[UnknownData]> unknown;
+    in property <[ModuleData]> modules;
+    // The current device's settings, and its About section.
+    in property <[SectionData]> sections;
+    in property <[SectionData]> about;
+    in property <PageState> page-state;
+    // Unknown device page: identification rows.
+    in property <[SectionData]> unknown-sections;
+    in property <[UnknownData]> unknown-others;
+    // Settings page
+    in property <[SectionData]> app-sections;
+    // "device" | "unknown" | "modules" | "settings"
+    in-out property <string> page: "device";
+    in-out property <int> current: 0;
+    // "ok" | "connecting" | "down"
+    in property <string> service: "connecting";
+    in property <string> service-message;
+    in property <bool> low-battery;
+    in property <int> crit-at: 15;
+    in property <string> version;
+    // Pages report navigation through PageActions.go; Rust loads the data.
+    callback navigate(string, int);
+
+    property <bool> narrow: root.width < 860px;
+    // The page column's width (DESIGN.md: max 720, padding 32 / 20 narrow).
+    property <length> column: min(720px * max(1, Theme.text-scale * 0.8),
+        root.width - (root.narrow ? 64px : Theme.w-sidebar) - (root.narrow ? 40px : 64px));
+    changed column => { Theme.row-width = self.column - 2px; }
+    init => { Theme.row-width = self.column - 2px; }
+    // Sidebar entries: devices, unknown (if any), modules, settings.
+    property <int> nav-count: root.devices.length + (root.unknown.length > 0 ? 1 : 0) + 2;
+    property <int> nav-focus: 0;
+    property <bool> nav-kb;
+    property <int> nav-current: root.page == "device" ? root.current
+        : root.page == "unknown" ? root.devices.length
+        : root.page == "modules" ? root.nav-count - 2 : root.nav-count - 1;
+
+    function open-nav(i: int) {
+        if i < root.devices.length {
+            root.go("device", i);
+        } else if root.unknown.length > 0 && i == root.devices.length {
+            root.go("unknown", 0);
+        } else if i == root.nav-count - 2 {
+            root.go("modules", 0);
+        } else {
+            root.go("settings", 0);
+        }
+    }
+
+    public function go(page: string, index: int) {
+        root.page = page;
+        root.current = index;
+        root.navigate(page, index);
+        scroller.content-y = 0;
+    }
+
+    public function focus-sidebar() {
+        root.nav-focus = root.nav-current;
+        root.nav-kb = true;
+        sidebar.focus();
+    }
+
+    keys := FocusScope {
+        key-pressed(e) => {
+            if (e.text == Key.F6) {
+                if sidebar.has-focus {
+                    page-focus.focus();
+                } else {
+                    root.focus-sidebar();
+                }
+                return accept;
+            }
+            if (e.text == "," && e.modifiers.control) {
+                root.go("settings", 0);
+                return accept;
+            }
+            reject
+        }
+
+        HorizontalLayout {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
+            // ---------- Sidebar ----------
+            sidebar := FocusScope {
+                width: root.narrow ? 64px : Theme.w-sidebar;
+                accessible-role: navigation;
+                accessible-label: "Devices and app";
+                focus-gained(reason) => {
+                    root.nav-focus = root.nav-current;
+                    root.nav-kb = reason != FocusReason.pointer-click;
+                }
+                key-pressed(e) => {
+                    if (e.text == Key.DownArrow) { root.nav-focus = Math.mod(root.nav-focus + 1, root.nav-count); root.nav-kb = true; return accept; }
+                    if (e.text == Key.UpArrow) { root.nav-focus = Math.mod(root.nav-focus - 1 + root.nav-count, root.nav-count); root.nav-kb = true; return accept; }
+                    if (e.text == Key.Home) { root.nav-focus = 0; root.nav-kb = true; return accept; }
+                    if (e.text == Key.End) { root.nav-focus = root.nav-count - 1; root.nav-kb = true; return accept; }
+                    if (e.text == "\n" || e.text == " ") { root.open-nav(root.nav-focus); return accept; }
+                    reject
+                }
+                VerticalLayout {
+                    // Positioned, so the sidebar's width (narrow or not) never
+                    // feeds back into the window's size.
+                    x: 0;
+                    y: 0;
+                    width: parent.width;
+                    height: parent.height;
+                    padding-left: root.narrow ? 6px : 8px;
+                    padding-right: root.narrow ? 6px : 8px;
+                    padding-top: 4px;
+                    padding-bottom: 12px;
+                    spacing: 2px;
+                    if !root.narrow: HorizontalLayout {
+                        padding-left: 12px;
+                        padding-top: 12px;
+                        padding-bottom: 6px;
+                        Text {
+                            text: "Devices";
+                            color: Theme.text-3;
+                            font-size: Theme.fs-caption;
+                            font-weight: 500;
+                            accessible-role: none;
+                        }
+                    }
+                    if root.narrow: Rectangle { height: 8px; }
+                    if root.devices.length == 0 && !root.narrow: HorizontalLayout {
+                        padding-left: 10px;
+                        height: 40px;
+                        Text {
+                            text: root.service == "ok" ? "No devices" : "";
+                            color: Theme.text-3;
+                            font-size: Theme.fs-body;
+                            vertical-alignment: center;
+                        }
+                    }
+                    for d[i] in root.devices: NavItem {
+                        is-device: true;
+                        device: d;
+                        rail: root.narrow;
+                        name: d.name;
+                        meta: d.has-battery && !d.offline ? d.percent + " %" : "";
+                        current: root.page == "device" && root.current == i;
+                        focused: sidebar.has-focus && root.nav-kb && root.nav-focus == i;
+                        crit-at: root.crit-at;
+                        clicked => {
+                            root.nav-kb = false;
+                            root.go("device", i);
+                        }
+                    }
+                    if root.unknown.length > 0: NavItem {
+                        icon: Icons.circle-help;
+                        rail: root.narrow;
+                        name: "Unknown devices";
+                        count: root.unknown.length;
+                        current: root.page == "unknown";
+                        focused: sidebar.has-focus && root.nav-kb && root.nav-focus == root.devices.length;
+                        clicked => {
+                            root.nav-kb = false;
+                            root.go("unknown", 0);
+                        }
+                    }
+                    Rectangle { vertical-stretch: 1; }
+                    NavItem {
+                        icon: Icons.package;
+                        rail: root.narrow;
+                        name: "Modules";
+                        current: root.page == "modules";
+                        focused: sidebar.has-focus && root.nav-kb && root.nav-focus == root.nav-count - 2;
+                        clicked => {
+                            root.nav-kb = false;
+                            root.go("modules", 0);
+                        }
+                    }
+                    NavItem {
+                        icon: Icons.settings-2;
+                        rail: root.narrow;
+                        name: "Settings";
+                        current: root.page == "settings";
+                        focused: sidebar.has-focus && root.nav-kb && root.nav-focus == root.nav-count - 1;
+                        clicked => {
+                            root.nav-kb = false;
+                            root.go("settings", 0);
+                        }
+                    }
+                }
+            }
+
+            // ---------- Content layer ----------
+            Rectangle {
+                horizontal-stretch: 1;
+                // Stroke on top and left only: the right and bottom edges sit outside the window.
+                content := Rectangle {
+                    x: 0;
+                    y: 0;
+                    width: parent.width + 2px;
+                    height: parent.height + 2px;
+                    background: Theme.layer;
+                    border-width: 1px;
+                    border-color: Theme.stroke-layer;
+                    border-top-left-radius: Theme.r-window;
+                    clip: true;
+                    accessible-role: none;
+
+                    scroller := Flickable {
+                        x: 1px;
+                        y: 1px;
+                        width: parent.width - 3px;
+                        height: parent.height - 3px;
+                        content-height: max(page-column.preferred-height, self.height);
+
+                        page-column := VerticalLayout {
+                            width: scroller.width;
+                            alignment: start;
+                            HorizontalLayout {
+                                alignment: center;
+                                padding-left: root.narrow ? 20px : 32px;
+                                padding-right: root.narrow ? 20px : 32px;
+                                padding-top: root.narrow ? 24px : 28px;
+                                padding-bottom: 40px;
+                                page-focus := FocusScope {
+                                    width: root.column;
+                                    accessible-role: main;
+                                    VerticalLayout {
+                                    if root.service == "connecting": CenterState {
+                                        title: "Connecting…";
+                                        text: "Waiting for the OpenPeriph service.";
+                                        busy: true;
+                                    }
+                                    if root.service == "down": CenterState {
+                                        title: "OpenPeriph isn't running";
+                                        text: root.service-message;
+                                        icon: Icons.power;
+                                        primary: "Start OpenPeriph";
+                                        primary-clicked => { PageActions.start-service(); }
+                                    }
+                                    if root.service == "ok" && root.page == "device" && root.devices.length == 0: CenterState {
+                                        title: "No devices found";
+                                        text: "Plug in a mouse, keyboard, headset or monitor. OpenPeriph shows it here as soon as a module supports it.";
+                                        mark: true;
+                                        primary: "Scan again";
+                                        secondary: "Browse modules";
+                                        primary-clicked => { PageActions.rescan(); }
+                                        secondary-clicked => { root.go("modules", 0); }
+                                    }
+                                    if root.service == "ok" && root.page == "device" && root.current < root.devices.length: DevicePage {
+                                        device: root.devices[root.current];
+                                        sections: root.sections;
+                                        state: root.page-state;
+                                        about: root.about;
+                                        crit-at: root.crit-at;
+                                    }
+                                    if root.service == "ok" && root.page == "unknown" && root.current < root.unknown.length: UnknownPage {
+                                        device: root.unknown[root.current];
+                                        identification: root.unknown-sections;
+                                        others: root.unknown-others;
+                                    }
+                                    if root.service == "ok" && root.page == "modules": ModulesPage {
+                                        modules: root.modules;
+                                    }
+                                    if root.service == "ok" && root.page == "settings": SettingsPage {
+                                        sections: root.app-sections;
+                                        version: root.version;
+                                        low: root.low-battery;
+                                    }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    // Thin scrollbar, only when the page is taller than the window.
+                    if scroller.content-height > scroller.height: Rectangle {
+                        property <length> track: scroller.height - 8px;
+                        property <length> thumb: max(32px, self.track * scroller.height / scroller.content-height);
+                        x: parent.width - 12px;
+                        y: 5px + (self.track - self.thumb) * (-scroller.content-y) / max(1px, scroller.content-height - scroller.height);
+                        width: bar-ta.has-hover || bar-ta.pressed ? 6px : 3px;
+                        height: self.thumb;
+                        border-radius: 3px;
+                        background: Theme.stroke-control;
+                        opacity: 0.8;
+                        animate width { duration: Theme.fast; }
+                        bar-ta := TouchArea {
+                            property <length> start-y;
+                            property <length> start-view;
+                            pointer-event(e) => {
+                                if (e.kind == PointerEventKind.down) {
+                                    self.start-y = self.mouse-y;
+                                    self.start-view = scroller.content-y;
+                                }
+                            }
+                            moved => {
+                                if self.pressed {
+                                    let ratio = (scroller.content-height - scroller.height) / max(1px, parent.track - parent.thumb);
+                                    scroller.content-y = Math.clamp(self.start-view - (self.mouse-y - self.start-y) * ratio, scroller.height - scroller.content-height, 0);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The tray popup (DESIGN.md › Tray popup): battery rings, quick settings,
+// the other devices, and a way into the main window.
+export component TrayPopup inherits Window {
+    title: "OpenPeriph";
+    no-frame: true;
+    always-on-top: true;
+    width: 360px;
+    // Opens as tall as its content (the data is in before it shows).
+    preferred-height: self.wanted-height;
+    background: Theme.flyout;
+    default-font-family: Theme.font;
+    default-font-size: Theme.fs-body;
+
+    in property <[DeviceData]> battery-devices;
+    in property <[DeviceData]> others;
+    in property <[SettingData]> quick;
+    in property <bool> low;
+    in property <int> crit-at: 15;
+    in property <string> service: "connecting";
+    init => {
+        Theme.row-width = 360px - 16px - 2px;
+        keys.focus();
+    }
+    // The height the content wants; the Rust side sizes the window to it.
+    out property <length> wanted-height: body.preferred-height;
+    callback open(string /* device id, "" = window */);
+    callback open-settings();
+    callback dismiss();
+
+    pure function status(d: DeviceData) -> string {
+        if d.offline { return "Off"; }
+        if d.charging { return "Charging"; }
+        if d.percent <= root.crit-at { return "Low battery, charge soon"; }
+        if d.percent <= 30 { return "Getting low"; }
+        return "";
+    }
+
+    pure function kind-word(k: string) -> string {
+        return k;
+    }
+
+    keys := FocusScope {
+        key-pressed(e) => {
+            if (e.text == Key.Escape) {
+                root.dismiss();
+                return accept;
+            }
+            reject
+        }
+        focus-lost(reason) => {
+            if reason == FocusReason.window-activation {
+                root.dismiss();
+            }
+        }
+
+        Rectangle {
+            border-width: 1px;
+            border-color: Theme.stroke-layer;
+            body := VerticalLayout {
+                // Header
+                HorizontalLayout {
+                    padding-left: 16px;
+                    padding-right: 10px;
+                    padding-top: 12px;
+                    padding-bottom: 4px;
+                    spacing: 8px;
+                    VerticalLayout {
+                        alignment: center;
+                        AppMark {
+                            size: 18px;
+                            low: root.low;
+                        }
+                    }
+                    Text {
+                        text: "OpenPeriph";
+                        font-weight: 600;
+                        font-size: Theme.fs-body;
+                        color: Theme.text-1;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    Button {
+                        kind: "subtle";
+                        icon-only: true;
+                        has-icon: true;
+                        icon: Icons.settings-2;
+                        label: "OpenPeriph settings";
+                        clicked => { root.open-settings(); }
+                    }
+                }
+                if root.service != "ok": VerticalLayout {
+                    padding: 16px;
+                    Caption {
+                        text: root.service == "down" ? "The OpenPeriph service isn't running." : "Connecting…";
+                    }
+                }
+                if root.battery-devices.length > 0: VerticalLayout {
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    padding-top: 8px;
+                    padding-bottom: 4px;
+                    Caption {
+                        text: "Battery";
+                        color: Theme.text-3;
+                        font-weight: 500;
+                    }
+                }
+                for d in root.battery-devices: Rectangle {
+                    min-height: 52px * Theme.text-scale;
+                    background: bat-ta.has-hover ? Theme.hover : transparent;
+                    accessible-role: button;
+                    accessible-label: d.name + ", " + (d.offline ? "off" : d.percent + " %") + (root.status(d) != "" ? ", " + root.status(d) : "");
+                    accessible-action-default => { root.open(d.id); }
+                    HorizontalLayout {
+                        padding-left: 16px;
+                        padding-right: 16px;
+                        padding-top: 6px;
+                        padding-bottom: 6px;
+                        spacing: 12px;
+                        VerticalLayout {
+                            alignment: center;
+                            Ring {
+                                base: 40;
+                                glyph: Icons.for-kind(d.kind);
+                                has-battery: d.has-battery;
+                                percent: d.percent;
+                                charging: d.charging;
+                                offline: d.offline;
+                                crit-at: root.crit-at;
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            horizontal-stretch: 1;
+                            Text {
+                                text: d.name;
+                                color: Theme.text-1;
+                                font-size: Theme.fs-body;
+                                overflow: elide;
+                            }
+                            if root.status(d) != "": Text {
+                                text: root.status(d);
+                                font-size: Theme.fs-caption;
+                                color: !d.offline && !d.charging && d.percent <= root.crit-at ? Theme.crit-text : Theme.text-2;
+                            }
+                        }
+                        if !d.offline: Text {
+                            text: d.percent + " %";
+                            font-size: Theme.fs-subtitle;
+                            font-weight: 600;
+                            color: Theme.text-1;
+                            vertical-alignment: center;
+                        }
+                    }
+                    bat-ta := TouchArea {
+                        clicked => { root.open(d.id); }
+                    }
+                }
+                if root.quick.length > 0: VerticalLayout {
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    padding-top: 4px;
+                    padding-bottom: 8px;
+                    accessible-role: groupbox;
+                    accessible-label: "Quick settings";
+                    Group {
+                        rows: root.quick;
+                        compact: true;
+                    }
+                }
+                if root.others.length > 0: VerticalLayout {
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    padding-top: 8px;
+                    padding-bottom: 4px;
+                    Caption {
+                        text: "Also connected";
+                        color: Theme.text-3;
+                        font-weight: 500;
+                    }
+                }
+                for d in root.others: Rectangle {
+                    min-height: 36px * Theme.text-scale;
+                    background: other-ta.has-hover ? Theme.hover : transparent;
+                    accessible-role: button;
+                    accessible-label: d.name + ", " + d.kind;
+                    accessible-action-default => { root.open(d.id); }
+                    HorizontalLayout {
+                        padding-left: 16px;
+                        padding-right: 16px;
+                        spacing: 12px;
+                        VerticalLayout {
+                            alignment: center;
+                            Ring {
+                                base: 28;
+                                glyph: Icons.for-kind(d.kind);
+                                has-battery: false;
+                            }
+                        }
+                        Text {
+                            text: d.name;
+                            color: Theme.text-1;
+                            font-size: Theme.fs-body;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                            overflow: elide;
+                        }
+                        Text {
+                            text: d.kind;
+                            color: Theme.text-2;
+                            font-size: Theme.fs-caption;
+                            vertical-alignment: center;
+                        }
+                    }
+                    other-ta := TouchArea {
+                        clicked => { root.open(d.id); }
+                    }
+                }
+                Rectangle { height: 8px; }
+                // Footer
+                Rectangle {
+                    background: Theme.mica;
+                    Rectangle {
+                        y: 0;
+                        height: 1px;
+                        background: Theme.stroke-divider;
+                    }
+                    HorizontalLayout {
+                        padding: 12px;
+                        spacing: 12px;
+                        Caption {
+                            text: "Changes apply right away";
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
+                        Button {
+                            kind: "primary";
+                            has-icon: true;
+                            icon: Icons.app-window;
+                            text: "Open OpenPeriph";
+                            clicked => { root.open(""); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

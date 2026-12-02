@@ -25,9 +25,18 @@ pub fn menu_label(v: &DeviceView) -> String {
     }
 }
 
-/// "OpenPeriph" plus one line per device with a battery.
-pub fn tooltip(devices: &[DeviceView]) -> String {
-    let mut s = String::from("OpenPeriph");
+/// "OpenPeriph" plus one line per device with a battery. While a battery
+/// is low, the first line names it, so the red icon is never the only
+/// signal (DESIGN.md › App mark).
+pub fn tooltip(devices: &[DeviceView], threshold: u8) -> String {
+    let mut s = match first_low(devices, threshold) {
+        Some(d) => format!(
+            "OpenPeriph: {} battery low ({} %)",
+            d.name,
+            d.battery.map(|b| b.percent).unwrap_or(0)
+        ),
+        None => String::from("OpenPeriph"),
+    };
     for d in devices {
         if let Some(b) = battery_text(d) {
             let line = format!("\n{}: {b}", d.name);
@@ -42,13 +51,20 @@ pub fn tooltip(devices: &[DeviceView]) -> String {
     s
 }
 
+/// The first device at or below the threshold and not charging.
+pub fn first_low(devices: &[DeviceView], threshold: u8) -> Option<&DeviceView> {
+    if threshold == 0 {
+        return None;
+    }
+    devices.iter().find(|d| {
+        d.battery
+            .is_some_and(|b| !b.charging && b.percent <= threshold)
+    })
+}
+
 /// True if any device is at or below the threshold and not charging.
 pub fn any_low(devices: &[DeviceView], threshold: u8) -> bool {
-    threshold > 0
-        && devices.iter().any(|d| {
-            d.battery
-                .is_some_and(|b| !b.charging && b.percent <= threshold)
-        })
+    first_low(devices, threshold).is_some()
 }
 
 #[cfg(test)]
@@ -77,13 +93,25 @@ mod tests {
     #[test]
     fn tooltip_lists_batteries_only_and_fits() {
         let devices = [dev("Mouse", Some((80, false))), dev("Monitor", None)];
-        assert_eq!(tooltip(&devices), "OpenPeriph\nMouse: 80%");
-        assert_eq!(tooltip(&[]), "OpenPeriph");
+        assert_eq!(tooltip(&devices, 15), "OpenPeriph\nMouse: 80%");
+        assert_eq!(tooltip(&[], 15), "OpenPeriph");
+
+        let low = [
+            dev("Mouse", Some((80, false))),
+            dev("Arctis Nova 7", Some((14, false))),
+        ];
+        assert_eq!(
+            tooltip(&low, 15),
+            "OpenPeriph: Arctis Nova 7 battery low (14 %)\nMouse: 80%\nArctis Nova 7: 14%"
+        );
+        // Charging: no longer low.
+        let charging = [dev("Arctis Nova 7", Some((14, true)))];
+        assert!(tooltip(&charging, 15).starts_with("OpenPeriph\n"));
 
         let many: Vec<_> = (0..20)
             .map(|i| dev(&format!("Wireless device {i}"), Some((50, false))))
             .collect();
-        let t = tooltip(&many);
+        let t = tooltip(&many, 15);
         assert!(t.chars().count() <= TOOLTIP_MAX, "{}", t.len());
         assert!(t.ends_with('…'));
     }

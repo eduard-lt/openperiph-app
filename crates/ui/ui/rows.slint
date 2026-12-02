@@ -1,0 +1,637 @@
+// One component per SettingKind (DESIGN.md › Components). Modules choose
+// the kind; these choose the look. No vendor knowledge here.
+
+import { Theme } from "theme.slint";
+import { Icons } from "icons.slint";
+import { SettingData, SectionData, Actions } from "types.slint";
+import { Button, Caption, Icon, Switch, Slider, NumberField, Segmented, MenuButton, FocusRing } from "controls.slint";
+
+component Label {
+    in property <SettingData> data;
+    min-width: 120px;
+    horizontal-stretch: 1;
+    VerticalLayout {
+        alignment: center;
+        Text {
+            text: root.data.label;
+            color: Theme.text-1;
+            font-size: Theme.fs-body;
+            wrap: word-wrap;
+        }
+        if root.data.description != "": Caption {
+            text: root.data.description;
+        }
+        if root.data.context != "": Caption {
+            text: root.data.context;
+        }
+    }
+}
+
+component Failed {
+    in property <string> text;
+    VerticalLayout {
+    if root.text != "": HorizontalLayout {
+        spacing: 6px;
+        Icon {
+            source: Icons.circle-alert;
+            size: 14px;
+            tint: Theme.crit-text;
+        }
+        Text {
+            text: root.text;
+            color: Theme.crit-text;
+            font-size: Theme.fs-caption;
+            wrap: word-wrap;
+            accessible-role: AccessibleRole.text;
+        }
+    }
+    }
+}
+
+// Range → slider + number field, stacked.
+export component RangeRow {
+    in property <SettingData> data;
+    in property <bool> compact;
+    property <string> value-text: root.data.value + (root.data.unit == "" ? "" : root.data.unit == "%" ? " %" : " " + root.data.unit);
+    // The slider and field change their own value while in use; a value
+    // from the device (or a refused write) puts them back in step.
+    changed data => {
+        field.value = root.data.value;
+        if !slider-pressed() { slider.value = root.data.value; }
+    }
+    pure function slider-pressed() -> bool { return slider.dragging; }
+    VerticalLayout {
+        padding-left: root.compact ? 12px : 16px;
+        padding-right: root.compact ? 12px : 16px;
+        padding-top: root.compact ? 8px : 10px;
+        padding-bottom: root.compact ? 8px : 10px;
+        spacing: root.compact ? 4px : 10px;
+        opacity: root.data.enabled ? 1 : 0.45;
+        HorizontalLayout {
+            spacing: 16px;
+            Label { data: root.data; }
+            VerticalLayout {
+                alignment: center;
+                field := NumberField {
+                    value: root.data.value;
+                    has-value: root.data.has-value;
+                    minimum: root.data.min;
+                    maximum: root.data.max;
+                    step: root.data.step;
+                    unit: root.data.unit == "%" ? "%" : root.data.unit;
+                    enabled: root.data.enabled;
+                    label: root.data.label;
+                    committed(v) => {
+                        slider.value = v;
+                        Actions.set-int(root.data.device, root.data.id, v);
+                    }
+                }
+            }
+        }
+        VerticalLayout {
+            spacing: 2px;
+            slider := Slider {
+                value: root.data.value;
+                minimum: root.data.min;
+                maximum: root.data.max;
+                step: root.data.step;
+                enabled: root.data.enabled;
+                label: root.data.label;
+                value-text: root.data.has-value ? root.value-text : "Not set";
+                ticks: !root.compact && (root.data.max - root.data.min) / max(root.data.step, 1) <= 10;
+                moved(v) => {
+                    field.value = v;
+                    if root.data.live {
+                        Actions.preview-int(root.data.device, root.data.id, v);
+                    }
+                }
+                committed(v) => {
+                    field.value = v;
+                    Actions.set-int(root.data.device, root.data.id, v);
+                }
+            }
+            if !root.compact: HorizontalLayout {
+                Text {
+                    text: root.data.min-text;
+                    color: Theme.text-3;
+                    font-size: Theme.fs-caption;
+                    accessible-role: none;
+                }
+                Text {
+                    text: root.data.max-text;
+                    color: Theme.text-3;
+                    font-size: Theme.fs-caption;
+                    horizontal-alignment: right;
+                    accessible-role: none;
+                }
+            }
+        }
+        Failed { text: root.data.failed; }
+    }
+}
+
+// Toggle → switch with "On"/"Off" beside it.
+export component ToggleRow {
+    in property <SettingData> data;
+    in property <bool> compact;
+    VerticalLayout {
+        padding-left: root.compact ? 12px : 16px;
+        padding-right: root.compact ? 12px : 16px;
+        padding-top: 10px;
+        padding-bottom: 10px;
+        spacing: 6px;
+        HorizontalLayout {
+            spacing: 16px;
+            min-height: Theme.h-row - 20px;
+            opacity: root.data.enabled ? 1 : 0.45;
+            Label { data: root.data; }
+            HorizontalLayout {
+                spacing: 10px;
+                alignment: end;
+                Text {
+                    text: sw.checked ? "On" : "Off";
+                    color: Theme.text-2;
+                    font-size: Theme.fs-body;
+                    vertical-alignment: center;
+                    min-width: 24px;
+                    accessible-role: none;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    sw := Switch {
+                        checked: root.data.on;
+                        enabled: root.data.enabled;
+                        label: root.data.label;
+                        toggled(on) => { Actions.set-bool(root.data.device, root.data.id, on); }
+                    }
+                }
+            }
+        }
+        Failed { text: root.data.failed; }
+    }
+}
+
+// Choice → segmented (≤ 4 short options that fit) or a menu.
+export component ChoiceRow {
+    in property <SettingData> data;
+    in property <bool> compact;
+    property <length> segment-width: root.data.max-chars * 7.8px * Theme.text-scale + 24px;
+    property <length> segmented-width: root.data.options.length * (root.segment-width + 2px) + 4px;
+    // Stays segmented only while it fits beside the label (or under it, in the tray).
+    property <bool> use-segmented: root.data.segmented
+        && (root.compact ? root.segmented-width <= Theme.row-width - 24px
+            : root.segmented-width <= Theme.row-width - 32px - 140px * Theme.text-scale);
+
+    VerticalLayout {
+        padding-left: root.compact ? 12px : 16px;
+        padding-right: root.compact ? 12px : 16px;
+        padding-top: 10px;
+        padding-bottom: 10px;
+        spacing: 8px;
+        if root.compact && root.use-segmented: VerticalLayout {
+            spacing: 8px;
+            opacity: root.data.enabled ? 1 : 0.45;
+            Label { data: root.data; }
+            HorizontalLayout {
+                alignment: center;
+                Segmented {
+                    options: root.data.options;
+                    selected: root.data.selected;
+                    enabled: root.data.enabled;
+                    label: root.data.label;
+                    segment-width: (Theme.row-width - 24px - 4px) / max(root.data.options.length, 1) - 2px;
+                    picked(i) => { Actions.set-choice(root.data.device, root.data.id, i); }
+                }
+            }
+        }
+        if !(root.compact && root.use-segmented): HorizontalLayout {
+            spacing: 16px;
+            min-height: Theme.h-row - 20px;
+            opacity: root.data.enabled ? 1 : 0.45;
+            Label { data: root.data; }
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 0;
+                if root.use-segmented: Segmented {
+                    options: root.data.options;
+                    selected: root.data.selected;
+                    enabled: root.data.enabled;
+                    label: root.data.label;
+                    segment-width: root.segment-width;
+                    picked(i) => { Actions.set-choice(root.data.device, root.data.id, i); }
+                }
+                if !root.use-segmented: MenuButton {
+                    options: root.data.options;
+                    selected: root.data.selected;
+                    enabled: root.data.enabled;
+                    label: root.data.label;
+                    picked(i) => { Actions.set-choice(root.data.device, root.data.id, i); }
+                }
+            }
+        }
+        Failed { text: root.data.failed; }
+    }
+}
+
+// Info → read-only value; identifiers in code type with a Copy button.
+export component InfoRow {
+    in property <SettingData> data;
+    property <bool> copied;
+    min-height: Theme.h-row;
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        padding-top: 10px;
+        padding-bottom: 10px;
+        spacing: 16px;
+        Label { data: root.data; }
+        HorizontalLayout {
+            spacing: 4px;
+            alignment: end;
+            value := TextInput {
+                text: root.data.text;
+                read-only: true;
+                color: Theme.text-2;
+                font-family: root.data.mono ? Theme.mono : Theme.font;
+                font-size: root.data.mono ? Theme.fs-code : Theme.fs-body;
+                vertical-alignment: center;
+                horizontal-alignment: right;
+                single-line: true;
+                accessible-label: root.data.label;
+            }
+            if root.data.copy: VerticalLayout {
+                alignment: center;
+                Button {
+                    kind: "subtle";
+                    icon-only: true;
+                    has-icon: true;
+                    icon: root.copied ? Icons.check : Icons.copy;
+                    label: root.copied ? "Copied" : "Copy " + root.data.label;
+                    clicked => {
+                        Actions.copy(root.data.text);
+                        root.copied = true;
+                    }
+                }
+            }
+        }
+    }
+    Timer {
+        interval: 1.5s;
+        running: root.copied;
+        triggered => { root.copied = false; }
+    }
+}
+
+// Color → swatch button + popover (saturation/value area, hue strip, hex,
+// presets). Applies on release; Esc restores the previous colour.
+export component ColorRow {
+    in property <SettingData> data;
+    property <bool> kb-focus;
+    // Editing state while the popover is open.
+    property <float> hue;
+    property <float> sat;
+    property <float> val;
+    property <color> before;
+    property <color> current: hsv(root.hue, root.sat, root.val);
+    property <[color]> presets: [#FFFFFF, #FF3B30, #FF9500, #FFCC00, #34C759, #00FF6A, #0A84FF, #BF5AF2];
+
+    pure function hex(c: color) -> string {
+        // Rust formats it; this only shows the value it was given.
+        return root.data.text;
+    }
+
+    function open() {
+        root.before = root.data.color;
+        let h = root.data.color.to-hsv();
+        root.hue = h.hue;
+        root.sat = h.saturation;
+        root.val = h.value;
+        popup.show();
+    }
+
+    function apply() {
+        Actions.set-color(root.data.device, root.data.id, root.current);
+    }
+
+    min-height: Theme.h-row;
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        padding-top: 10px;
+        padding-bottom: 10px;
+        spacing: 16px;
+        opacity: root.data.enabled ? 1 : 0.45;
+        Label { data: root.data; }
+        VerticalLayout {
+            alignment: center;
+            swatch := FocusScope {
+                enabled: root.data.enabled;
+                height: Theme.h-control;
+                width: self.preferred-width;
+                accessible-role: button;
+                accessible-label: root.data.label;
+                accessible-description: "Current colour " + root.data.text;
+                accessible-action-default => { root.open(); }
+                focus-gained(reason) => { root.kb-focus = reason != FocusReason.pointer-click; }
+                key-pressed(e) => {
+                    if (e.text == " " || e.text == "\n") { root.open(); return accept; }
+                    reject
+                }
+                Rectangle {
+                    border-radius: Theme.r-control;
+                    background: Theme.group;
+                    border-width: 1px;
+                    border-color: Theme.stroke-layer;
+                    HorizontalLayout {
+                        padding-left: 4px;
+                        padding-right: 10px;
+                        spacing: 8px;
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 24px;
+                                height: 24px;
+                                border-radius: 4px;
+                                background: root.data.color;
+                                border-width: 1px;
+                                border-color: #00000026;
+                            }
+                        }
+                        Text {
+                            text: root.data.text;
+                            color: Theme.text-2;
+                            font-size: Theme.fs-body;
+                            vertical-alignment: center;
+                        }
+                        Icon {
+                            source: Icons.chevron-down;
+                            tint: Theme.text-2;
+                            y: (parent.height - self.height) / 2;
+                        }
+                    }
+                    TouchArea {
+                        enabled: root.data.enabled;
+                        clicked => {
+                            root.kb-focus = false;
+                            root.open();
+                        }
+                    }
+                }
+                if swatch.has-focus && root.kb-focus: FocusRing { }
+            }
+        }
+    }
+
+    popup := PopupWindow {
+        x: root.width - 264px - 16px;
+        y: root.height - 6px;
+        width: 264px;
+        close-policy: close-on-click-outside;
+        FocusScope {
+            key-pressed(e) => {
+                if (e.text == Key.Escape) {
+                    Actions.set-color(root.data.device, root.data.id, root.before);
+                    popup.close();
+                    return accept;
+                }
+                reject
+            }
+            Rectangle {
+                border-radius: Theme.r-window;
+                background: Theme.flyout;
+                border-width: 1px;
+                border-color: Theme.stroke-layer;
+                drop-shadow-blur: 24px;
+                drop-shadow-offset-y: 8px;
+                drop-shadow-color: Theme.shadow-flyout;
+                VerticalLayout {
+                    padding: 12px;
+                    spacing: 12px;
+                    // Saturation (x) and value (y) for the current hue.
+                    sv := Rectangle {
+                        height: 140px;
+                        border-radius: 6px;
+                        clip: true;
+                        background: @linear-gradient(90deg, #ffffff 0%, hsv(root.hue, 1, 1) 100%);
+                        accessible-role: slider;
+                        accessible-label: "Saturation and brightness";
+                        accessible-value: Math.round(root.sat * 100) + " % saturation, " + Math.round(root.val * 100) + " % brightness";
+                        Rectangle {
+                            background: @linear-gradient(0deg, #000000 0%, #00000000 100%);
+                        }
+                        Rectangle {
+                            x: root.sat * sv.width - 8px;
+                            y: (1 - root.val) * sv.height - 8px;
+                            width: 16px;
+                            height: 16px;
+                            border-radius: 8px;
+                            border-width: 2px;
+                            border-color: #ffffff;
+                            drop-shadow-blur: 1px;
+                            drop-shadow-color: #00000066;
+                        }
+                        TouchArea {
+                            pointer-event(e) => {
+                                if (e.kind == PointerEventKind.up) { root.apply(); }
+                            }
+                            moved => {
+                                if self.pressed {
+                                    root.sat = Math.clamp(self.mouse-x / sv.width, 0, 1);
+                                    root.val = Math.clamp(1 - self.mouse-y / sv.height, 0, 1);
+                                }
+                            }
+                            changed pressed => {
+                                if self.pressed {
+                                    root.sat = Math.clamp(self.mouse-x / sv.width, 0, 1);
+                                    root.val = Math.clamp(1 - self.mouse-y / sv.height, 0, 1);
+                                }
+                            }
+                        }
+                    }
+                    hue-strip := Rectangle {
+                        height: 12px;
+                        border-radius: 6px;
+                        background: @linear-gradient(90deg, #ff0000 0%, #ffff00 16.7%, #00ff00 33.3%, #00ffff 50%, #0000ff 66.7%, #ff00ff 83.3%, #ff0000 100%);
+                        accessible-role: slider;
+                        accessible-label: "Hue";
+                        accessible-value: Math.round(root.hue) + " degrees";
+                        Rectangle {
+                            x: root.hue / 360 * hue-strip.width - 9px;
+                            y: -3px;
+                            width: 18px;
+                            height: 18px;
+                            border-radius: 9px;
+                            border-width: 2px;
+                            border-color: #ffffff;
+                            drop-shadow-blur: 1px;
+                            drop-shadow-color: #00000066;
+                        }
+                        TouchArea {
+                            pointer-event(e) => {
+                                if (e.kind == PointerEventKind.up) { root.apply(); }
+                            }
+                            moved => {
+                                if self.pressed { root.hue = Math.clamp(self.mouse-x / hue-strip.width, 0, 0.9999) * 360; }
+                            }
+                            changed pressed => {
+                                if self.pressed { root.hue = Math.clamp(self.mouse-x / hue-strip.width, 0, 0.9999) * 360; }
+                            }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Rectangle {
+                            width: 32px;
+                            border-radius: 4px;
+                            background: root.current;
+                            border-width: 1px;
+                            border-color: #00000026;
+                        }
+                        Rectangle {
+                            height: Theme.h-control;
+                            border-radius: Theme.r-control;
+                            background: Theme.group;
+                            border-width: 1px;
+                            border-color: Theme.stroke-control;
+                            hex-input := TextInput {
+                                x: 8px;
+                                width: parent.width - 16px;
+                                text: root.data.text;
+                                color: Theme.text-1;
+                                font-size: Theme.fs-body;
+                                vertical-alignment: center;
+                                single-line: true;
+                                accessible-label: "Hex colour";
+                                accepted => {
+                                    if Actions.set-color-hex(root.data.device, root.data.id, self.text) {
+                                        popup.close();
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        accessible-role: radio-group;
+                        accessible-label: "Preset colours";
+                        for c in root.presets: Rectangle {
+                            height: self.width;
+                            border-radius: 4px;
+                            background: c;
+                            border-width: 1px;
+                            border-color: #00000026;
+                            accessible-role: radio-button;
+                            accessible-label: "Preset";
+                            accessible-checkable: true;
+                            accessible-checked: c == root.data.color;
+                            accessible-action-default => { Actions.set-color(root.data.device, root.data.id, c); }
+                            TouchArea {
+                                clicked => {
+                                    Actions.set-color(root.data.device, root.data.id, c);
+                                    popup.close();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Picks the row component for a setting.
+export component SettingRow {
+    in property <SettingData> data;
+    // Tray popup: tighter, no bounds.
+    in property <bool> compact;
+    accessible-role: none;
+    VerticalLayout {
+    if root.data.kind == "range": RangeRow {
+        data: root.data;
+        compact: root.compact;
+    }
+    if root.data.kind == "toggle": ToggleRow {
+        data: root.data;
+        compact: root.compact;
+    }
+    if root.data.kind == "choice": ChoiceRow {
+        data: root.data;
+        compact: root.compact;
+    }
+    if root.data.kind == "info": InfoRow { data: root.data; }
+    if root.data.kind == "color": ColorRow { data: root.data; }
+    }
+}
+
+// A group of rows on a `group` surface, divided by hairlines.
+export component Group {
+    in property <[SettingData]> rows;
+    in property <bool> compact;
+    Rectangle {
+        border-radius: Theme.r-group;
+        background: Theme.group;
+        border-width: 1px;
+        border-color: Theme.stroke-layer;
+        VerticalLayout {
+            padding-top: 1px;
+            padding-bottom: 1px;
+            for row[i] in root.rows: VerticalLayout {
+                if i > 0: Rectangle {
+                    height: 1px;
+                    background: Theme.stroke-divider;
+                }
+                SettingRow {
+                    data: row;
+                    compact: root.compact;
+                }
+            }
+        }
+    }
+}
+
+// A schema section: heading, group, advanced rows under "More settings",
+// footnote.
+export component Section {
+    in property <SectionData> data;
+    property <bool> expanded;
+    accessible-role: groupbox;
+    accessible-label: root.data.title;
+    VerticalLayout {
+        spacing: 8px;
+        HorizontalLayout {
+            padding-left: 4px;
+            Text {
+                text: root.data.title;
+                font-size: Theme.fs-body;
+                font-weight: 600;
+                color: Theme.text-1;
+            }
+        }
+        if root.data.rows.length > 0: Group { rows: root.data.rows; }
+        if root.data.more.length > 0: HorizontalLayout {
+            alignment: start;
+            Button {
+                kind: "subtle";
+                has-icon: true;
+                icon: root.expanded ? Icons.chevron-down : Icons.chevron-right;
+                text: root.expanded ? "Fewer settings" : "More settings";
+                clicked => { root.expanded = !root.expanded; }
+            }
+        }
+        if root.expanded && root.data.more.length > 0: Group { rows: root.data.more; }
+        if root.data.foot != "": HorizontalLayout {
+            padding-left: 4px;
+            padding-right: 4px;
+            spacing: 6px;
+            Icon {
+                source: Icons.info;
+                size: 14px * Theme.text-scale;
+                tint: Theme.text-2;
+            }
+            Caption {
+                text: root.data.foot;
+                horizontal-stretch: 1;
+            }
+        }
+    }
+}

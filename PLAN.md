@@ -3,7 +3,7 @@
 One small, open app for mice, keyboards, headsets and monitors of any brand.
 Background service + on-demand UI + installable modules. See [ARCHITECTURE.md](ARCHITECTURE.md) for the design.
 
-Status: **Phase 0 done** (CI not yet run on GitHub). **Phase 1 done on Windows** (Linux/macOS run headless until their phase). Next: Phase 2.
+Status: **Phases 0–1 done.** **Phase 2 in review**: SteelSeries, Razer and Logitech (wired G502 HERO, G610) work on the dev machine. **Phase 3 (design) done**: [DESIGN.md](DESIGN.md) and mockups in `design/mockups/`, approved 2026-12-01. **Phase 4 in review** (UI, IPC, tray popup, overlay; checked on the dev machine 2026-12-02). Next: Phase 5.
 
 ---
 
@@ -40,9 +40,10 @@ Status: **Phase 0 done** (CI not yet run on GitHub). **Phase 1 done on Windows**
 |---|---|---|
 | RDR QwertyKey75 (keyboard) | 320f:5055 | VIA (built-in) ✅ detect/layers; lighting needs Phase 8 |
 | 2 monitors | DDC/CI | DDC (built-in) ✅ |
-| SteelSeries Arctis Nova 7 | 1038:22a1 | `steelseries` module (iface 3, usage page `ffc0`) |
-| Razer Basilisk V3 Pro | 1532:00ab | `razer` module |
-| Logitech receiver | 046d:c232 | `logitech-hidpp` module (reuse OpenLogi) |
+| SteelSeries Arctis Nova 7 | 1038:22a1 | `steelseries` module (iface 3, usage page `ffc0`) ✅ battery; settings write-only |
+| Razer Basilisk V3 Pro | 1532:00ab | `razer` module (iface 0, 90-byte feature report) ✅ battery, DPI, polling rate |
+| Logitech G502 HERO (wired) | 046d:c08b | `logitech-hidpp` (HID++ on `ff00/0002`, slot `0xFF`) ✅ name, type, DPI |
+| Logitech G610 keyboard | 046d:c333 | `logitech-hidpp` (HID++ on `ff43/0602`) ✅ name, type; lighting later |
 
 ---
 
@@ -83,11 +84,15 @@ Measured on the dev machine (release build, 1 keyboard + 2 monitors): binary 0.8
 
 ### Phase 2 — First vendor modules (built-in for now, moved to WASM in Phase 6)
 
-- [ ] `steelseries`: Arctis Nova 7 battery + charging, sidetone, mic volume, auto-off timer. Protocol facts from HeadsetControl (GPL: read the protocol, write our own code)
-- [ ] `razer`: Basilisk V3 Pro battery, DPI (stages), polling rate, charging state. Protocol facts from openrazer (same rule)
-- [ ] `logitech-hidpp`: battery, DPI, receiver pairing info. Reuse/adapt OpenLogi's HID++ code (MIT/Apache) with credit
-- [ ] Capture tool: `openperiph capture <vid:pid>` records HID exchanges to a fixture file, used for tests and for contributors adding devices
-- [ ] Each module has fixture-based tests
+- [x] `steelseries`: Arctis Nova 7 battery + charging, sidetone, mic volume, auto-off timer. Protocol facts from HeadsetControl (GPL: read the protocol, write our own code). The 22a1 dongle reports battery as a percentage, not the 0–4 bars of the original model (checked with the headset on and off). The headset can't report its settings, so `get` returns the value last set; Phase 5 profiles will remember them
+- [x] `razer`: Basilisk V3 Pro battery, charging, DPI, polling rate (125/500/1000 Hz). Protocol facts from openrazer (same rule). Reads and writes checked on the real mouse. DPI stages and HyperPolling rates are not done yet
+- [x] `logitech-hidpp`: HID++ 2.0 over long reports; probes direct + receiver slots 1–6, device name and type, battery (features 0x1004, 0x1000 or 0x1001 with a voltage curve) including pushed battery notifications, DPI (0x2201). Written from the protocol rather than adapted from OpenLogi. Receiver pairing info is not done yet
+- [x] Capture tool: `openperiph capture <vid:pid> [dir]` runs every read the modules do (never a setting write) and saves one fixture per opened interface. Fixture text format in `crates/core/src/capture.rs`
+- [x] Each module has fixture-based tests; Razer and SteelSeries replay real captures from the dev machine
+- [x] Logitech on hardware: wired G502 HERO (name, DPI read and write) and G610 keyboard, both recorded as fixtures. Gaming keyboards use page `0xFF43` usage `0x0602` for the 20-byte HID++ report
+- [x] Headset sidetone checked by ear on the 22a1 (High, then Off). It only worked once the save command (0x09) was dropped: only the Gen 2 (227e) takes it. Headset on / off / charging are checked and recorded as fixtures
+- [x] Mic volume and auto-off use the same single-write path. Checked on the 22a1 on 2026-12-02: **auto-off works** (1 min → the headset switched itself off), **mic volume works** but only changes what the computer records, not sidetone (sidetone is taken from the mic before the volume stage, so 0 still sounds loud there; that is why the first by-ear check looked like a failure). Command `0x37` with levels 0–7 (0 = silent) is right: the dongle's `0x20` settings reply echoes the level at byte 1 (sidetone at byte 2), a recording reads digital silence (−97 dB) at 0 against speech at 7, and Discord's mic test confirmed the steps by ear. Shown as 0–100 % and snapped to the 8 levels (0, 14, 29 … 100); the module reports the snapped value
+- Logitech wireless receivers (slots 1–6, battery, pushed battery notifications) are fixture-tested only: there is no wireless Logitech device on the dev machine. Needs a capture from a contributor (Phase 11 "Support my device" flow)
 
 **Done when:** all dev-machine devices show battery and core settings through the CLI and tray.
 
@@ -95,34 +100,57 @@ Measured on the dev machine (release build, 1 keyboard + 2 monitors): binary 0.8
 
 Tools: `/impeccable` and `/apple-design` (both installed).
 
-- [ ] Impeccable: design direction. Calm, utility-first, Apple-inspired, at home on Windows 11 (light/dark, Mica-like surfaces)
-- [ ] `DESIGN.md`: colour tokens (light/dark), type scale (Inter), spacing, radii, elevation, motion, icon set (open licence, e.g. Lucide/Phosphor)
-- [ ] HTML mockups of every screen:
-  - Tray popup: device list with battery rings, quick toggles
-  - Main window: device sidebar + device page rendered from the settings schema (slider, toggle, choice, info)
+- [x] Impeccable: design direction. Calm, utility-first, Apple-inspired, at home on Windows 11 (light/dark, Mica-like surfaces). Product context in [PRODUCT.md](PRODUCT.md); signature element: the **battery ring** (device glyph + charge in one arc), which is also the app mark
+- [x] `DESIGN.md`: colour tokens (light/dark), type scale (Inter, bundled under OFL in `design/mockups/fonts/`), spacing, radii, elevation, motion, icon set (Lucide, ISC), keyboard rules
+- [x] HTML mockups of every screen (`design/mockups/index.html`, light and dark, all sample data from the dev machine):
+  - Tray popup: device list with battery rings, quick settings
+  - Main window: device sidebar + device page rendered from the settings schema (slider, toggle, choice, info) by one generic renderer
   - Onboarding: scan → "We found…" → choose modules → permissions → done
-  - Modules page: installed / available, permissions, update, remove
-  - Unknown device page: VID/PID with copy button, "Help add support" link
-  - App settings: start with Windows, theme, notifications, updates (off), about
-  - Empty, loading, error and "device busy (vendor app running)" states
-- [ ] apple-design review of the mockups (HIG: layout, accessibility, dark mode, controls). Fix Critical/High findings
-- [ ] Accessibility: contrast AA, keyboard-only navigation, screen reader labels on every control
-- [ ] Map each `SettingKind` to a component so the UI stays generic
+  - Modules page: installed / available, permissions, update, remove (with confirmation)
+  - Unknown device page: VID/PID with copy button, capture command, "Help add support" link
+  - App settings: start with Windows, theme, accent, notifications, updates (off), about
+  - Empty, loading, error, "device busy (vendor app running)" and "device off" states; narrow window (sidebar rail) and 200 % text size
+  - On-screen overlay: DPI changed with the mouse's button, low battery; red app mark while a battery is low
+- [x] apple-design review of the mockups (HIG: layout, accessibility, dark mode, controls). All Critical/High findings fixed; report in [design/reviews/apple-design-review.md](design/reviews/apple-design-review.md)
+- [x] Accessibility: contrast AA (computed table in DESIGN.md), keyboard-only navigation (roving sidebar focus, F6, arrow keys in segmented/tabs), screen reader names on every control (checked by script on every screen), Windows text size (checked at 150 % and 200 %) and contrast themes
+- [x] Map each `SettingKind` to a component so the UI stays generic: Range → slider + number field, Toggle → switch, Choice → segmented or menu, Info → read-only value (+ copy), Color → swatch + popover (DESIGN.md › Components). Proposes a `quick` schema flag for the tray
 
-**Done when:** `DESIGN.md` and the approved mockups exist for every screen above, and the apple-design review has no Critical/High findings left.
+**Done when:** `DESIGN.md` and the approved mockups exist for every screen above, and the apple-design review has no Critical/High findings left. ✅ Mockups approved by the maintainer on 2026-12-01.
 
 ### Phase 4 — Communication + UI app
 
-- [ ] Communication between processes: Windows named pipe / Unix socket (`interprocess` crate), JSON lines, versioned protocol
-  - Requests: `ListDevices`, `GetSettings`, `Get`, `Set`, `ListModules`, `InstallModule`, `RemoveModule`, `GetConfig`, `SetConfig`
-  - Events (subscribe): `DeviceAdded`, `DeviceRemoved`, `BatteryChanged`, `SettingChanged`, `ModuleChanged`
-- [ ] CLI switches from in-process discovery to talking to the service (falls back to in-process if the service isn't running)
-- [ ] Extend the settings schema for the UI: `section`, `order`, `unit` (DPI, Hz, %), `advanced` flag, `description`, optional `icon`
-- [ ] `crates/ui` → `openperiph-ui` in Slint, built from `DESIGN.md` tokens; tray "Open" launches it, closing the window exits it
-- [ ] Generic device page + tray popup + app settings screens
-- [ ] Resource budget check in CI (idle RAM/CPU of the service, binary sizes)
+- [x] Communication between processes: Windows named pipe / Unix socket (`interprocess` crate), JSON lines, versioned protocol (`crates/ipc`: `\.\pipe\openperiph-<user>`, Hello handshake with `PROTOCOL_VERSION`, replies matched by id, golden-line and real-pipe tests). Device reads and writes run on the device's worker thread; values are checked against the setting's kind before a module sees them
+  - Requests: `ListDevices`, `GetSettings`, `Get`, `Set`, `ListModules`, `InstallModule`, `RemoveModule`, `GetConfig`, `SetConfig` (+ `Rescan`). Install/remove answer with a clear error until Phases 6–7
+  - Events (subscribe): `DeviceAdded`, `DeviceRemoved`, `BatteryChanged`, `SettingChanged` (source: client or device), `ModuleChanged` (+ `ConfigChanged`)
+- [x] CLI switches from in-process discovery to talking to the service (falls back to in-process if the service isn't running; `--local` forces it). `scan` and `capture` stay in-process
+- [x] Extend the settings schema for the UI: `section`, `order`, `unit` (DPI, Hz, %), `advanced` flag, `description`, optional `icon`, plus `quick` (tray), `write_only` ("last set", the Arctis Nova 7) and `live` (cheap to write while dragging). Built with `SettingDescriptor::new(..).section(..).unit(..)`; every module annotated. `DeviceInfo` carries the USB id; `ListDevices` also returns unclaimed HID products with a vendor-defined interface (the Unknown device page)
+- [x] Add a `Color` setting kind (RGB value, rendered as a colour picker) so Phase 5b needs no UI rework (`SettingKind::Color`, `Value::Color([r, g, b])`, `#RRGGBB` on the CLI)
+- [x] `crates/ui` → `openperiph-ui` in Slint, built from `DESIGN.md` tokens; tray "Open" launches it, closing the window exits it. Inter is bundled as four static weights with tabular digits baked in (`crates/ui/fonts/make-fonts.py`), Lucide SVGs with their ISC licence (`crates/ui/icons/`). Software renderer: 11 MB private memory with the window open (OpenGL was 440 MB). Follows Windows app mode, text size, contrast theme, animation effects and accent; one window at a time (a second launch hands over its target). `--demo` shows the mockups' sample data for side-by-side checks
+- [x] Generic device page + tray popup + app settings screens. The popup is `openperiph-ui --popup`, started by the service on a left click on the tray icon (right click keeps the menu); it opens at its final size because `ListDevices` carries each device's quick-setting descriptors, fills the values in after, and closes on Esc, focus loss or a second click
+- [x] On-screen overlay from the service (DESIGN.md › On-screen overlay): small Win32 no-activate window, shown when a device changes a setting itself and for low battery; Settings › Notifications chooses overlay or Windows notification. Drawn into a bitmap (own anti-aliased shapes, GDI text in the bundled Inter, Lucide glyphs rasterised at build time), created on demand and destroyed when it hides; hover keeps it, click opens the device, screen readers get an alert event with the window's name. `openperiphd --demo-overlay dpi|choice|battery [dark]` shows the mockup samples. **Capture result** (`openperiph listen 1532:00ab`, new read-only tool): pressing the Basilisk V3 Pro's DPI button changes DPI (2200 → 1600) but sends nothing on any collection Windows lets an app open (the notice goes to the keyboard/mouse collections the OS keeps). So devices can declare `watched` settings, which the service re-reads every 2 s **only while there was keyboard or mouse input in that time** (no reads on an idle PC) and only with "Show changes made on the device" on. Checked on the real mouse: the overlay shows the new DPI and "was …"
+- [x] Tray icon turns red (was amber) while a battery is at or below the alert threshold; tooltip names the device ("OpenPeriph: Arctis Nova 7 battery low (14 %)"). The icon is now the app mark, rasterised by the service, in the taskbar's light or dark accent
+- [x] Resource budget check in CI (idle RAM/CPU of the service, binary sizes): `scripts/budget.ps1`, run by the `budget` job on Windows. It also opens the UI, measures it, closes its window and checks the UI process exits and the service is back at its idle figure
+
+Measured on the dev machine (release, 5 devices, 2026-12-02): service binary 1.3 MB, 2.7 MB private memory idle, 0.00 % CPU over 20 s, 11 threads; UI binary 10.2 MB, 11.2 MB private / 30.5 MB working set with the window open (software renderer; the OpenGL renderer was 440 MB private, mostly the GPU driver), 6.5 MB for the tray popup; after the window closes the UI process is gone and the service is at 2.65 MB
 
 **Done when:** every Phase 2 setting can be changed from the UI, and closing the UI returns memory use to the service-only budget.
+
+Checked on the dev machine on 2026-12-02, driving the real window through Windows UI Automation (which also exercised the screen-reader names and actions) and reading each value back with the CLI:
+
+| Device | Setting | Result |
+|---|---|---|
+| Basilisk V3 Pro | DPI (slider) | ✅ 2200 → 1800 → 2200 on the mouse |
+| Basilisk V3 Pro | Polling rate (segmented) | ✅ 1000 → 500 → 1000 Hz |
+| Arctis Nova 7 (22a1) | Sidetone (segmented) | ✅ High and Off, by ear |
+| Arctis Nova 7 (22a1) | Turn off when idle (menu) | ✅ 1 min: the headset switched itself off |
+| Arctis Nova 7 (22a1) | Microphone volume (slider) | ✅ 0 % mutes, 100 % is full level, checked in Discord's mic test (not audible through sidetone; Phase 2 note above) |
+| Monitor 1 / Monitor 2 | Brightness, contrast (sliders) | ✅ changed and restored, read back over DDC/CI |
+| G502 HERO, G610 | DPI | Not plugged in on the day; same generic Range row as the Basilisk |
+| QwertyKey75 | Protocol, layers (info) | ✅ shown; its lighting waits for Phase 8 |
+
+Found and fixed during the check: sliders exposed their value only as text (now a numeric range with set-value), menu options had no default action, and HID devices were labelled "Wired" by guess.
+
+Screenshots of the Slint app next to the mockups (light and dark: device page, headset page, modules, settings, unknown device, narrow rail, tray popup, overlay) match in layout, type, colour and states. Known differences: the native Windows title bar instead of the mockup's drawn one (coloured to match), no tooltip on icon-only buttons (accessible names are set), and the overlay announces itself with a Win32 alert event rather than a UIA notification.
 
 ### Phase 5 — Profiles
 
@@ -133,6 +161,20 @@ Tools: `/impeccable` and `/apple-design` (both installed).
 - [ ] Import/export profiles
 
 **Done when:** unplug/replug and reboot keep all settings without user action.
+
+### Phase 5b — Lighting
+
+Per-device lighting through the normal settings schema: brightness, a few effects, one colour per zone. Profiles (Phase 5) remember it, and the generic device page shows it with no lighting-specific UI.
+
+- [ ] Schema: a "Lighting" section per zone (logo, scroll wheel, underglow, backlight…) with `effect` (Choice: off, static, breathing, spectrum…), `color` (Color) and `brightness` (Range). Modules expose only what the device supports
+- [ ] `razer`: Basilisk V3 Pro zones (logo, scroll wheel, underglow), static / breathing / spectrum / off, brightness. Protocol facts from openrazer
+- [ ] `logitech-hidpp`: G502 HERO via the colour LED effects features (`0x8070` / `0x8071`); G610 white backlight brightness and effects. Check against real captures from the dev machine
+- [ ] VIA: QwertyKey75 lighting needs the keyboard definition file and comes with Phase 8
+- [ ] `openperiph set` works for every lighting setting; fixture tests from `openperiph capture`
+- [ ] Later, if there is demand: an MSI Mystic Light module (motherboard RGB, `1462:7d77`)
+- Out of scope: per-key colour painting, effects synced across brands, audio- or screen-reactive lighting, an "RGB studio". They need a constantly running effects engine, which goes against the idle budget
+
+**Done when:** the Razer and Logitech mice on the dev machine can change effect, colour and brightness from the CLI and the UI, and the setting survives replug (Phase 5 profiles).
 
 ### Phase 6 — WASM module runtime
 
@@ -202,14 +244,15 @@ Tools: `/impeccable` and `/apple-design` (both installed).
 ## Order and milestones
 
 ```
-Phase 0 ─► Phase 1 ─► Phase 2 ─► Phase 4 ─► Phase 5 ─► Phase 6 ─► Phase 7 ─► Phase 10 (v1.0)
-              Phase 3 (design) ──┘                          Phase 8, 9, 11 run alongside 6–10
+Phase 0 ─► Phase 1 ─► Phase 2 ─► Phase 4 ─► Phase 5 ─► Phase 5b ─► Phase 6 ─► Phase 7 ─► Phase 10 (v1.0)
+              Phase 3 (design) ──┘                                       Phase 8, 9, 11 run alongside 6–10
 ```
 
 | Milestone | Phases | What you get |
 |---|---|---|
 | **v0.1 "Battery"** | 0–2 | Tray with battery for all your devices, CLI for settings |
 | **v0.2 "Window"** | 3–5 | Full UI, profiles that stick |
+| **v0.2.x "Lighting"** | 5b | Effects, colour and brightness for mice and keyboards |
 | **v0.3 "Modules"** | 6–7 | Install support for any brand from the app |
 | **v0.4 "Keys"** | 8 | VIA keymap editor |
 | **v1.0** | 9–11 | Signed installers on 3 OSes, contributor guide |
@@ -230,6 +273,6 @@ Phase 0 ─► Phase 1 ─► Phase 2 ─► Phase 4 ─► Phase 5 ─► Phase
 ## Open questions
 
 1. GitHub organisation/repo name (`openperiph-app`?).
-2. Logo and icon (do it in Phase 3 with Impeccable).
+2. ~~Logo and icon~~: Phase 3 proposes an app mark (the battery ring left open, DESIGN.md › Shapes); a final app icon for the installer is still open.
 3. Who reviews Verified modules once there are other contributors?
 4. Per-app profiles: Phase 5 or after v1.0?

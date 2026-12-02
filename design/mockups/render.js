@@ -1,0 +1,196 @@
+// Generic SettingKind renderer. One function per kind; nothing here knows a
+// vendor. This is the contract Phase 4 rebuilds as Slint components.
+
+let uid = 0;
+const nextId = (p) => `${p}-${++uid}`;
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+function kindOf(s) {
+  if (s.kind === 'Info' || s.kind === 'Toggle') return s.kind;
+  return Object.keys(s.kind)[0];
+}
+
+// Choice picks its presentation: segmented for ≤ 4 short options, menu otherwise.
+function choiceIsSegmented(opts) {
+  return opts.length <= 4 && opts.every((o) => o.length <= 10);
+}
+
+function labelBlock(s, lid) {
+  const desc = s.description ? `<span class="desc">${esc(s.description)}</span>` : '';
+  return `<div class="label"><span id="${lid}">${esc(s.label)}</span>${desc}</div>`;
+}
+
+function renderRange(s, lid) {
+  const { min, max, step } = s.kind.Range;
+  const p = ((s.value - min) / (max - min)) * 100;
+  const unit = s.unit ? `<span class="unit">${esc(s.unit)}</span>` : '';
+  const stops = (max - min) / step;
+  const ticks = stops <= 10 ? `<div class="ticks" aria-hidden="true">${'<i></i>'.repeat(stops + 1)}</div>` : '';
+  const fmt = (v) => (max >= 1000 ? Number(v).toLocaleString('en-US') : v);
+  const vt = (v) => `${v}${s.unit ? (s.unit === '%' ? ' %' : ' ' + s.unit) : ''}`;
+  return `<div class="row stack" data-kind="Range">
+    <div class="head">${labelBlock(s, lid)}
+      <div class="control"><label class="numfield${max >= 10000 ? ' wide' : ''}">
+        <input class="num" type="text" inputmode="numeric" value="${s.value}" aria-label="${esc(s.label)} value${s.unit ? ' in ' + esc(s.unit) : ''}"
+          data-min="${min}" data-max="${max}" data-step="${step}">${unit}</label></div>
+    </div>
+    <div class="range"><div class="slider-col">
+      <input type="range" min="${min}" max="${max}" step="${step}" value="${s.value}" style="--p:${p}%"
+        aria-labelledby="${lid}" aria-valuetext="${vt(s.value)}" data-unit="${esc(s.unit || '')}">
+      ${ticks}
+      <div class="bounds num" aria-hidden="true"><span>${fmt(min)}</span><span>${fmt(max)}</span></div>
+    </div></div>
+  </div>`;
+}
+
+function renderToggle(s, lid) {
+  return `<div class="row" data-kind="Toggle">${labelBlock(s, lid)}
+    <div class="control switch-wrap"><span class="state" aria-hidden="true">${s.value ? 'On' : 'Off'}</span>
+      <button class="switch" role="switch" aria-checked="${!!s.value}" aria-labelledby="${lid}"></button></div>
+  </div>`;
+}
+
+function renderChoice(s, lid) {
+  const opts = s.kind.Choice;
+  let ctl;
+  if (choiceIsSegmented(opts)) {
+    ctl = `<div class="segmented" role="radiogroup" aria-labelledby="${lid}">${opts
+      .map((o) => `<button role="radio" aria-checked="${o === s.value}" tabindex="${o === s.value ? 0 : -1}">${esc(o)}</button>`)
+      .join('')}</div>`;
+  } else {
+    ctl = `<span class="select"><select aria-labelledby="${lid}">${opts
+      .map((o) => `<option${o === s.value ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select>${icon('chevronDown')}</span>`;
+  }
+  return `<div class="row" data-kind="Choice">${labelBlock(s, lid)}<div class="control">${ctl}</div></div>`;
+}
+
+function renderInfo(s, lid) {
+  const copy = s.copy
+    ? `<button class="btn subtle icon-btn" aria-label="Copy ${esc(s.label)}" title="Copy" data-copy="${esc(s.value)}">${icon('copy')}</button>`
+    : '';
+  const v = s.mono ? `<code class="v">${esc(s.value)}</code>` : `<span class="v">${esc(s.value)}</span>`;
+  return `<div class="row" data-kind="Info">${labelBlock(s, lid)}
+    <div class="control info-value" aria-labelledby="${lid}">${v}${copy}</div></div>`;
+}
+
+function renderColor(s, lid) {
+  return `<div class="row" data-kind="Color">${labelBlock(s, lid)}<div class="control" style="position:relative">
+    <button class="swatch-btn" aria-haspopup="dialog" aria-expanded="false" aria-labelledby="${lid}"
+      aria-description="Current colour ${esc(s.value)}" data-color>
+      <span class="sw" style="background:${esc(s.value)}"></span><span class="hex num">${esc(s.value)}</span>${icon('chevronDown')}</button>
+  </div></div>`;
+}
+
+const RENDERERS = { Range: renderRange, Toggle: renderToggle, Choice: renderChoice, Info: renderInfo, Color: renderColor };
+
+function renderSetting(s) {
+  return RENDERERS[kindOf(s)](s, nextId('lbl'));
+}
+
+// Group settings by `section`, keep module order.
+function renderSections(settings, opts = {}) {
+  const sections = [];
+  for (const s of settings) {
+    let sec = sections.find((x) => x.name === s.section);
+    if (!sec) sections.push((sec = { name: s.section, items: [] }));
+    sec.items.push(s);
+  }
+  return sections
+    .map((sec) => {
+      const hid = nextId('sec');
+      const foot = opts.foot && opts.foot[sec.name] ? `<p class="foot">${icon('info')}<span>${opts.foot[sec.name]}</span></p>` : '';
+      return `<section class="section" aria-labelledby="${hid}"><h2 id="${hid}">${esc(sec.name)}</h2>
+        <div class="group${opts.disabled ? ' disabled-group' : ''}">${sec.items.map(renderSetting).join('')}</div>${foot}</section>`;
+    })
+    .join('');
+}
+
+// A segmented Choice only stays segmented while it fits its row at the
+// current text size; otherwise it becomes a menu (same component, same value).
+function fitChoices(root) {
+  root.querySelectorAll('.segmented').forEach((g) => {
+    const row = g.closest('.row');
+    if (!row || g.scrollWidth <= row.clientWidth - 32) return;
+    const items = [...g.querySelectorAll('[role="radio"]')];
+    const sel = document.createElement('span');
+    sel.className = 'select';
+    sel.innerHTML = `<select aria-labelledby="${g.getAttribute('aria-labelledby')}">${items.map((b) =>
+      `<option${b.getAttribute('aria-checked') === 'true' ? ' selected' : ''}>${b.textContent}</option>`).join('')}</select>${icon('chevronDown')}`;
+    g.replaceWith(sel);
+  });
+}
+
+// Wire up behaviour for everything rendered inside `root`.
+function wire(root) {
+  fitChoices(root);
+  root.querySelectorAll('input[type="range"]').forEach((r) => {
+    const row = r.closest('.row');
+    const num = row.querySelector('.numfield input');
+    const unit = r.dataset.unit;
+    const sync = (v) => {
+      const p = ((v - r.min) / (r.max - r.min)) * 100;
+      r.style.setProperty('--p', p + '%');
+      r.setAttribute('aria-valuetext', `${v}${unit ? (unit === '%' ? ' %' : ' ' + unit) : ''}`);
+    };
+    r.addEventListener('input', () => { num.value = r.value; sync(r.value); });
+    num.addEventListener('change', () => {
+      const st = +num.dataset.step;
+      let v = Math.round(+num.value / st) * st;
+      v = Math.min(+num.dataset.max, Math.max(+num.dataset.min, isNaN(v) ? +r.value : v));
+      num.value = v; r.value = v; sync(v);
+    });
+    num.addEventListener('keydown', (e) => {
+      if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+      e.preventDefault();
+      const st = +num.dataset.step * (e.shiftKey ? 10 : 1);
+      const v = Math.min(+num.dataset.max, Math.max(+num.dataset.min, +num.value + (e.key === 'ArrowUp' ? st : -st)));
+      num.value = v; r.value = v; sync(v);
+    });
+  });
+  root.querySelectorAll('.switch').forEach((sw) => sw.addEventListener('click', () => {
+    const on = sw.getAttribute('aria-checked') !== 'true';
+    sw.setAttribute('aria-checked', on);
+    const st = sw.parentElement.querySelector('.state');
+    if (st) st.textContent = on ? 'On' : 'Off';
+  }));
+  root.querySelectorAll('[role="radiogroup"]').forEach((g) => {
+    const items = [...g.querySelectorAll('[role="radio"]')];
+    const pick = (b, focus) => {
+      items.forEach((x) => { x.setAttribute('aria-checked', x === b); x.tabIndex = x === b ? 0 : -1; });
+      if (focus) b.focus();
+    };
+    items.forEach((b, i) => {
+      b.addEventListener('click', () => pick(b));
+      b.addEventListener('keydown', (e) => {
+        const d = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+        if (!d) return;
+        e.preventDefault();
+        pick(items[(i + d + items.length) % items.length], true);
+      });
+    });
+  });
+  root.querySelectorAll('[data-copy]').forEach((b) => b.addEventListener('click', () => {
+    navigator.clipboard?.writeText(b.dataset.copy);
+    b.innerHTML = icon('check');
+    b.setAttribute('aria-label', 'Copied');
+    setTimeout(() => { b.innerHTML = icon('copy'); }, 1500);
+  }));
+  root.querySelectorAll('[role="tablist"]').forEach((tl) => {
+    const tabs = [...tl.querySelectorAll('[role="tab"]')];
+    const show = (t, focus) => {
+      tabs.forEach((x) => {
+        const on = x === t;
+        x.setAttribute('aria-selected', on); x.tabIndex = on ? 0 : -1;
+        document.getElementById(x.getAttribute('aria-controls')).hidden = !on;
+      });
+      if (focus) t.focus();
+    };
+    tabs.forEach((t, i) => {
+      t.addEventListener('click', () => show(t));
+      t.addEventListener('keydown', (e) => {
+        const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+        if (d) { e.preventDefault(); show(tabs[(i + d + tabs.length) % tabs.length], true); }
+      });
+    });
+  });
+}

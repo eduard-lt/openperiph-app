@@ -9,6 +9,7 @@ use std::ffi::{CStr, CString};
 
 use anyhow::{bail, Result};
 
+use crate::capture::CaptureLog;
 use crate::Manifest;
 
 /// An open HID interface. Implemented by hidapi devices and by test doubles.
@@ -108,6 +109,7 @@ pub struct HidCandidate {
 pub struct HidHost {
     backend: Box<dyn HidBackend>,
     candidates: Vec<HidCandidate>,
+    recorder: Option<CaptureLog>,
 }
 
 impl HidHost {
@@ -123,7 +125,15 @@ impl HidHost {
         Self {
             backend,
             candidates,
+            recorder: None,
         }
+    }
+
+    /// Log every exchange on handles opened from now on (`openperiph capture`).
+    pub fn record(&mut self) -> CaptureLog {
+        self.recorder
+            .get_or_insert_with(CaptureLog::default)
+            .clone()
     }
 
     /// Re-enumerate after a hotplug event. Open handles stay valid.
@@ -153,6 +163,10 @@ impl HidHost {
                 c.product_id
             );
         }
-        self.backend.open(&c.path)
+        let t = self.backend.open(&c.path)?;
+        Ok(match &self.recorder {
+            Some(log) => log.wrap(m.id, c, t),
+            None => t,
+        })
     }
 }

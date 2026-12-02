@@ -1,0 +1,445 @@
+//! SteelSeries headsets: Arctis Nova 7 family.
+//!
+//! The headset's 2.4 GHz dongle has a vendor interface (usage page 0xFFC0)
+//! that takes 64-byte output reports `[0x00 report id, command, args...]`.
+//! Protocol facts come from HeadsetControl (GPL-3.0), used as documentation
+//! only; this code is our own.
+//!
+//! Settings are single writes (`[0x00, command, value]`); only the Gen 2 also
+//! takes a save command (0x09). Sending it to the 22a1 stopped sidetone from
+//! working. Only the status command (battery, charging) answers. Sidetone, mic volume
+//! and the auto-off timer can be set but not read back, so `get` returns the
+//! value last set in this session.
+//!
+//! Mic volume has 8 hardware levels (0 = silent .. 7) and changes what the
+//! computer records, not sidetone: sidetone is taken from the mic before the
+//! volume stage, so it can't be used to check this setting. Checked on the
+//! 22a1 with recordings and in Discord on 2026-12-02. We show it as 0..=100 %
+//! and snap to the nearest level.
+
+use std::collections::HashMap;
+
+use anyhow::{bail, Result};
+use openperiph_core::{
+    Battery, Device, DeviceInfo, DeviceKind, HidFilter, HidHost, HidTransport, Manifest, Module,
+    SettingDescriptor, SettingKind, Value,
+};
+
+const VENDOR: u16 = 0x1038;
+const USAGE_PAGE: u16 = 0xFFC0;
+const REPORT_LEN: usize = 64;
+const TIMEOUT_MS: i32 = 500;
+
+/// How byte 2 of the status reply encodes the battery.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Scale {
+    /// 0..=4 bars (older firmware).
+    Bars,
+    /// 0..=100 percent (newer firmware, e.g. the dev machine's 22a1).
+    Percent,
+}
+
+struct Model {
+    product_id: u16,
+    scale: Scale,
+    /// Only the Gen 2 takes the save command after a setting; on other
+    /// models it is not part of the protocol.
+    save: bool,
+}
+
+const fn model(product_id: u16, scale: Scale, save: bool) -> Model {
+    Model {
+        product_id,
+        scale,
+        save,
+    }
+}
+
+/// The Nova 7 family (product ids and battery scales as listed by
+/// HeadsetControl). The Nova 7P (0x220A) is left out: sidetone does not work
+/// on it. Only 0x22A1 has been checked on hardware here.
+const NOVA_7: &[Model] = &[
+    model(0x2202, Scale::Bars, false),    // Nova 7
+    model(0x22A1, Scale::Percent, false), // Nova 7 (newer firmware)
+    model(0x227E, Scale::Percent, true),  // Nova 7 Wireless Gen 2
+    model(0x2206, Scale::Bars, false),    // Nova 7x
+    model(0x2258, Scale::Percent, false), // Nova 7x v2
+    model(0x229E, Scale::Percent, false), // Nova 7x v2
+    model(0x22AD, Scale::Percent, false), // Nova 7x v2
+    model(0x223A, Scale::Bars, false),    // Nova 7 Diablo IV
+    model(0x22A9, Scale::Percent, false), // Nova 7 Diablo IV (newer firmware)
+    model(0x227A, Scale::Bars, false),    // Nova 7 WoW Edition
+    model(0x22A4, Scale::Bars, false),    // Nova 7X
+    model(0x22A5, Scale::Percent, false), // Nova 7X (newer firmware)
+];
+
+const CMD_SAVE: u8 = 0x09;
+const CMD_MIC_VOLUME: u8 = 0x37;
+const CMD_SIDETONE: u8 = 0x39;
+const CMD_AUTO_OFF: u8 = 0xA3;
+const CMD_STATUS: u8 = 0xB0;
+
+/// Status byte 3: 0x00 headset off (other bytes are then stale),
+/// 0x01 or 0x02 charging, 0x03 on battery.
+const STATUS_OFFLINE: u8 = 0x00;
+const BARS_MAX: u16 = 4;
+
+const SIDETONE: &[&str] = &["Off", "Low", "Medium", "High"];
+/// Auto-off choices and the minutes sent for each (0 = never).
+const AUTO_OFF: &[(&str, u8)] = &[
+    ("Never", 0),
+    ("1 min", 1),
+    ("5 min", 5),
+    ("10 min", 10),
+    ("15 min", 15),
+    ("30 min", 30),
+    ("60 min", 60),
+];
+/// Highest hardware mic level; the setting is shown as a percentage.
+const MIC_LEVEL_MAX: i64 = 7;
+
+/// Nearest hardware mic level for a percentage (clamped to 0..=100).
+fn mic_level(percent: i64) -> u8 {
+    ((percent.clamp(0, 100) * MIC_LEVEL_MAX + 50) / 100) as u8
+}
+
+/// The percentage a hardware mic level stands for (0, 14, 29, ... 100).
+fn mic_percent(level: u8) -> i64 {
+    (level as i64 * 100 + MIC_LEVEL_MAX / 2) / MIC_LEVEL_MAX
+}
+
+pub struct SteelSeriesModule {
+    manifest: Manifest,
+}
+
+impl Default for SteelSeriesModule {
+    fn default() -> Self {
+        Self {
+            manifest: Manifest {
+                id: "steelseries",
+                name: "SteelSeries",
+                description: "Arctis Nova 7 headsets: battery, sidetone, mic volume, auto-off",
+                hid: vec![HidFilter {
+                    vendor_id: Some(VENDOR),
+                    usage_page: Some(USAGE_PAGE),
+                    ..Default::default()
+                }],
+                ddc: false,
+            },
+        }
+    }
+}
+
+impl Module for SteelSeriesModule {
+    fn manifest(&self) -> &Manifest {
+        &self.manifest
+    }
+
+    fn discover(&self, host: &HidHost) -> Result<Vec<Box<dyn Device>>> {
+        let mut out: Vec<Box<dyn Device>> = Vec::new();
+        for c in host.candidates_for(&self.manifest) {
+            let Some(model) = NOVA_7.iter().find(|m| m.product_id == c.product_id) else {
+                continue;
+            };
+            let Ok(hid) = host.open_for(&self.manifest, c) else {
+                continue;
+            };
+            out.push(Box::new(Headset {
+                info: DeviceInfo {
+                    id: format!(
+                        "steelseries:{:04x}:{:04x}:{}",
+                        c.vendor_id,
+                        c.product_id,
+                        c.serial.as_deref().unwrap_or("0")
+                    ),
+                    name: c.product.clone().unwrap_or_else(|| "Arctis Nova 7".into()),
+                    manufacturer: c.manufacturer.clone(),
+                    kind: DeviceKind::Headset,
+                    module: "steelseries",
+                    usb_id: Some((c.vendor_id, c.product_id)),
+                },
+                hid,
+                model,
+                last_set: HashMap::new(),
+            }));
+        }
+        Ok(out)
+    }
+}
+
+struct Headset {
+    info: DeviceInfo,
+    model: &'static Model,
+    hid: Box<dyn HidTransport>,
+    last_set: HashMap<&'static str, Value>,
+}
+
+impl Headset {
+    fn send(&mut self, data: &[u8]) -> Result<()> {
+        let mut buf = [0u8; REPORT_LEN];
+        buf[1..=data.len()].copy_from_slice(data);
+        self.hid.write(&buf)?;
+        Ok(())
+    }
+
+    fn status(&mut self) -> Result<[u8; 8]> {
+        self.send(&[CMD_STATUS])?;
+        let mut r = [0u8; 8];
+        // The dongle may still have an unrelated report queued; skip it.
+        for _ in 0..4 {
+            let n = self.hid.read_timeout(&mut r, TIMEOUT_MS)?;
+            if n == 0 {
+                bail!("headset dongle did not answer");
+            }
+            if r[0] == CMD_STATUS {
+                return Ok(r);
+            }
+        }
+        bail!("no status reply from the headset dongle")
+    }
+
+    /// Send a setting (and the save command, on models that use it).
+    fn apply(&mut self, cmd: u8, arg: u8) -> Result<()> {
+        self.send(&[cmd, arg])?;
+        if self.model.save {
+            self.send(&[CMD_SAVE])?;
+        }
+        Ok(())
+    }
+}
+
+fn choice_index(options: &[&str], v: &Value) -> Result<u8> {
+    match v {
+        Value::Text(t) => match options.iter().position(|o| o.eq_ignore_ascii_case(t)) {
+            Some(i) => Ok(i as u8),
+            None => bail!("expected one of: {}", options.join(", ")),
+        },
+        _ => bail!("expected one of: {}", options.join(", ")),
+    }
+}
+
+fn choice(options: &[&str]) -> SettingKind {
+    SettingKind::Choice(options.iter().map(|s| s.to_string()).collect())
+}
+
+impl Device for Headset {
+    fn info(&self) -> &DeviceInfo {
+        &self.info
+    }
+
+    fn battery(&mut self) -> Result<Option<Battery>> {
+        let r = self.status()?;
+        if r[3] == STATUS_OFFLINE {
+            bail!("headset is off");
+        }
+        let percent = match self.model.scale {
+            Scale::Bars => (r[2] as u16).min(BARS_MAX) * 100 / BARS_MAX,
+            Scale::Percent => (r[2] as u16).min(100),
+        } as u8;
+        Ok(Some(Battery {
+            percent,
+            charging: matches!(r[3], 0x01 | 0x02),
+        }))
+    }
+
+    fn settings(&self) -> Vec<SettingDescriptor> {
+        // The headset can't report any of these: `get` returns what was last set.
+        vec![
+            SettingDescriptor::new("sidetone", "Sidetone", choice(SIDETONE))
+                .section("Audio")
+                .describe("How much of your own voice you hear")
+                .icon("ear")
+                .quick()
+                .write_only(),
+            SettingDescriptor::new(
+                "mic_volume",
+                "Microphone volume",
+                SettingKind::Range {
+                    min: 0,
+                    max: 100,
+                    step: 1,
+                },
+            )
+            .section("Audio")
+            .unit("%")
+            .describe("How loud you sound to others; 0 mutes the mic")
+            .icon("mic")
+            .write_only(),
+            SettingDescriptor::new(
+                "auto_off",
+                "Turn off when idle",
+                SettingKind::Choice(AUTO_OFF.iter().map(|a| a.0.to_string()).collect()),
+            )
+            .section("Power")
+            .icon("power")
+            .write_only(),
+        ]
+    }
+
+    fn get(&mut self, id: &str) -> Result<Value> {
+        if !self.settings().iter().any(|s| s.id == id) {
+            bail!("unknown setting '{id}'");
+        }
+        match self.last_set.get(id) {
+            Some(v) => Ok(v.clone()),
+            None => bail!("the headset does not report this; set it once"),
+        }
+    }
+
+    fn set(&mut self, id: &str, mut value: Value) -> Result<()> {
+        let key = match id {
+            "sidetone" => {
+                let i = choice_index(SIDETONE, &value)?;
+                self.apply(CMD_SIDETONE, i)?;
+                "sidetone"
+            }
+            "auto_off" => {
+                let names: Vec<&str> = AUTO_OFF.iter().map(|a| a.0).collect();
+                let minutes = AUTO_OFF[choice_index(&names, &value)? as usize].1;
+                self.apply(CMD_AUTO_OFF, minutes)?;
+                "auto_off"
+            }
+            "mic_volume" => {
+                let Value::Int(v) = value else {
+                    bail!("expected a number")
+                };
+                let level = mic_level(v);
+                self.apply(CMD_MIC_VOLUME, level)?;
+                // Report the level actually set, not the slider position.
+                value = Value::Int(mic_percent(level));
+                "mic_volume"
+            }
+            _ => bail!("unknown setting '{id}'"),
+        };
+        self.last_set.insert(key, value);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use openperiph_core::testing::{candidate, ScriptedBackend, ScriptedHid};
+
+    fn headset_with_pid(pid: u16, fixture: &str) -> Box<dyn Device> {
+        let host = ScriptedBackend::new()
+            .with_device("h", ScriptedHid::from_fixture(fixture).unwrap())
+            .into_host(vec![
+                candidate("h", VENDOR, pid, USAGE_PAGE, 0x01),
+                // Same product's audio-control interface: not ours.
+                candidate("cc", VENDOR, pid, 0x000C, 0x01),
+            ]);
+        let mut devs = SteelSeriesModule::default().discover(&host).unwrap();
+        assert_eq!(devs.len(), 1);
+        devs.remove(0)
+    }
+
+    fn headset(fixture: &str) -> Box<dyn Device> {
+        headset_with_pid(0x22A1, fixture)
+    }
+
+    fn bat(percent: u8, charging: bool) -> Option<Battery> {
+        Some(Battery { percent, charging })
+    }
+
+    #[test]
+    fn real_captures() {
+        // Recorded with `openperiph capture 1038:22a1` on the dev machine,
+        // with the headset on (53 %), charging (52 %) and switched off.
+        let mut on = headset(include_str!("../fixtures/nova7-on.txt"));
+        assert_eq!(on.info().kind, DeviceKind::Headset);
+        assert_eq!(on.battery().unwrap(), bat(53, false));
+
+        let mut charging = headset(include_str!("../fixtures/nova7-charging.txt"));
+        assert_eq!(charging.battery().unwrap(), bat(52, true));
+
+        let mut off = headset(include_str!("../fixtures/nova7-off.txt"));
+        let err = off.battery().unwrap_err().to_string();
+        assert!(err.contains("off"), "{err}");
+    }
+
+    #[test]
+    fn percent_scale_and_charging() {
+        let mut h = headset(
+            "W 00 b0 -> b0 03 64 03
+W 00 b0 -> b0 03 32 01
+",
+        );
+        assert_eq!(h.battery().unwrap(), bat(100, false));
+        assert_eq!(h.battery().unwrap(), bat(50, true));
+    }
+
+    #[test]
+    fn bars_scale_on_the_original_model() {
+        let mut h = headset_with_pid(
+            0x2202,
+            "W 00 b0 -> b0 03 04 03
+W 00 b0 -> b0 03 02 01
+",
+        );
+        assert_eq!(h.battery().unwrap(), bat(100, false));
+        assert_eq!(h.battery().unwrap(), bat(50, true));
+    }
+
+    #[test]
+    fn stale_reports_are_skipped() {
+        // A pushed report sits in the queue before the status reply.
+        let mut h = headset(
+            "P 07 01
+W 00 b0 -> b0 03 4b 03
+",
+        );
+        assert_eq!(h.battery().unwrap(), bat(75, false));
+    }
+
+    #[test]
+    fn gen2_saves_after_each_setting() {
+        let mut h = headset_with_pid(0x227E, "W 00 39 03\nW 00 09\n");
+        h.set("sidetone", Value::Text("High".into())).unwrap();
+    }
+
+    #[test]
+    fn settings_are_sent() {
+        // No save command on 0x22A1: sending it stopped sidetone from taking
+        // effect on the dev machine. Auto-off is sent in minutes.
+        let mut h = headset("W 00 39 02\nW 00 37 07\nW 00 a3 0a\n");
+        assert!(h.get("sidetone").is_err(), "unknown until set");
+        h.set("sidetone", Value::Text("Medium".into())).unwrap();
+        h.set("mic_volume", Value::Int(100)).unwrap(); // top level, 7
+        h.set("auto_off", Value::Text("10 min".into())).unwrap();
+        assert_eq!(h.get("sidetone").unwrap(), Value::Text("Medium".into()));
+        assert!(h.set("sidetone", Value::Text("Loud".into())).is_err());
+        assert!(h.set("eq", Value::Int(1)).is_err());
+        assert!(h.get("eq").is_err());
+    }
+
+    #[test]
+    fn mic_volume_percent_snaps_to_eight_levels() {
+        // The headset has levels 0..=7 (0 = silent); byte 2 of `37` is the level.
+        let mut h = headset(
+            "W 00 37 00
+W 00 37 00
+W 00 37 01
+W 00 37 04
+W 00 37 06
+W 00 37 07
+W 00 37 07
+",
+        );
+        for (percent, shown) in [
+            (-5, 0),
+            (7, 0),
+            (8, 14),
+            (50, 57),
+            (80, 86),
+            (93, 100),
+            (250, 100),
+        ] {
+            h.set("mic_volume", Value::Int(percent)).unwrap();
+            assert_eq!(h.get("mic_volume").unwrap(), Value::Int(shown), "{percent}");
+        }
+        let percents: Vec<i64> = (0..=7).map(mic_percent).collect();
+        assert_eq!(percents, [0, 14, 29, 43, 57, 71, 86, 100]);
+        assert!((0..=7).all(|l| mic_level(mic_percent(l)) == l));
+    }
+}

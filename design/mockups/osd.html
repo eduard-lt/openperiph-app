@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenPeriph — on-screen overlay</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="ui.css">
+<script src="shared.js"></script>
+<script src="data.js"></script>
+<style>
+  body { min-height: 100vh; }
+  .desk { position: fixed; inset: 0; background: var(--wallpaper); }
+  .taskbar { position: fixed; left: 0; right: 0; bottom: 0; height: 48px; background: var(--bg-mica);
+    border-top: 1px solid var(--stroke-layer); display: flex; align-items: center; justify-content: flex-end; padding: 0 12px; gap: 4px; }
+  .taskbar .tray-icon { width: 40px; height: 40px; border-radius: 4px; display: grid; place-items: center; background: var(--bg-hover); }
+  .taskbar .clock { font-size: 12px; line-height: 16px; text-align: right; padding: 0 8px; color: var(--text-1); }
+  /* Live overlay: bottom centre, 24 px above the taskbar (where Windows 11 shows volume and brightness) */
+  .osd-live { position: fixed; left: 50%; bottom: 72px; transform: translateX(-50%); }
+  .osd-live[hidden] { display: none; }
+  .variants { position: relative; max-width: 1100px; margin: 0 auto; padding: 32px 24px; display: flex; gap: 24px; flex-wrap: wrap; justify-content: center; }
+  .variant { display: flex; flex-direction: column; gap: 8px; }
+  .variant > span { font-size: var(--fs-caption); color: var(--text-2); padding-left: 2px; }
+  .variant .osd { animation: none; }
+  .demo { position: relative; display: flex; justify-content: center; gap: 8px; }
+</style>
+</head>
+<body>
+<div class="desk"></div>
+<div class="variants" id="variants"></div>
+<div class="demo"><button class="btn primary" id="sim">${icon}</button><button class="btn" id="simlow">Simulate low battery</button></div>
+<div class="osd-live" id="live-osd" hidden></div>
+<div class="sr-only" aria-live="polite" id="announce"></div>
+<div class="taskbar" aria-hidden="true">
+  <span class="tray-icon" id="tray-ic"></span>
+  <span class="clock num">18:42<br>01/12/2026</span>
+</div>
+<script>
+const mouse = DEVICES.find((d) => d.slug === 'basilisk');
+const nova = DEVICES.find((d) => d.slug === 'nova7');
+const dpi = mouse.settings.find((s) => s.id === 'dpi');
+
+// OSD for a setting the device changed itself. Rendered by SettingKind, like the rows.
+function osdSetting(dev, s, value, prev) {
+  const k = Object.keys(s.kind)[0];
+  let body = '';
+  if (k === 'Range') {
+    const { min, max } = s.kind.Range;
+    const p = ((value - min) / (max - min)) * 100;
+    body = `<div class="osd-value"><span class="big">${Number(value).toLocaleString('en-US')}</span><span class="unit">${esc(s.unit || '')}</span>
+        ${prev != null ? `<span class="was">was ${Number(prev).toLocaleString('en-US')}</span>` : ''}</div>
+      <div class="bar" aria-hidden="true"><i style="width:${Math.max(2, p)}%"></i></div>
+      <div class="bounds" aria-hidden="true"><span>${min.toLocaleString('en-US')}</span><span>${max.toLocaleString('en-US')}</span></div>`;
+  } else if (k === 'Choice') {
+    const opts = s.kind.Choice;
+    body = `<div class="osd-value"><span class="big">${esc(value)}</span></div>
+      <div class="stops" aria-hidden="true">${opts.map((o) => `<i class="${o === value ? 'on' : ''}"></i>`).join('')}</div>`;
+  } else if (k === 'Toggle') {
+    body = `<div class="osd-value"><span class="big">${value ? 'On' : 'Off'}</span></div>`;
+  }
+  return `<div class="osd" role="status">
+    <div class="osd-head">${ring(dev, 40)}<span class="t"><span class="what">${esc(s.label)}</span><span class="dev">${esc(dev.name)}</span></span></div>
+    ${body}</div>`;
+}
+
+function osdLowBattery(dev) {
+  return `<div class="osd crit" role="alert">
+    <div class="osd-head">${ring(dev, 40)}<span class="t"><span class="what">Battery low</span><span class="dev">${esc(dev.name)}</span></span></div>
+    <div class="osd-value"><span class="big">${dev.battery.percent}</span><span class="unit">%</span></div>
+    <p class="note">Charge it soon. OpenPeriph tells you once per discharge.</p></div>`;
+}
+
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const polling = mouse.settings.find((s) => s.id === 'polling_rate');
+
+document.getElementById('variants').innerHTML = `
+  <div class="variant"><span>Range: DPI changed with the mouse’s DPI button</span>${osdSetting(mouse, dpi, 2200, 1600)}</div>
+  <div class="variant"><span>Low battery (once per discharge, replaces the Windows toast)</span>${osdLowBattery(nova)}</div>
+  <div class="variant"><span>Choice: a device that reports its own polling-rate switch</span>${osdSetting(mouse, polling, '1000 Hz')}</div>`;
+document.querySelectorAll('.variant .osd').forEach((o) => o.removeAttribute('role'));
+
+document.getElementById('tray-ic').innerHTML = appMark(18, anyLow(DEVICES));
+
+// Live demo: DPI button cycles stages; overlay hides 1.6 s after the last change (hover keeps it).
+const stages = [400, 800, 1600, 2200, 3200];
+let i = 2, timer;
+const live = document.getElementById('live-osd');
+function show(html, text, ms) {
+  live.innerHTML = html; live.hidden = false;
+  document.getElementById('announce').textContent = text;
+  clearTimeout(timer);
+  const hide = () => { timer = setTimeout(() => { if (!live.matches(':hover')) live.hidden = true; else hide(); }, ms); };
+  hide();
+}
+const sim = document.getElementById('sim');
+sim.innerHTML = `${icon('mouse')} Press DPI button`;
+sim.onclick = () => {
+  const prev = stages[i]; i = (i + 1) % stages.length;
+  show(osdSetting(mouse, dpi, stages[i], prev), `${mouse.name} DPI ${stages[i]}`, 1600);
+};
+document.getElementById('simlow').onclick = () => show(osdLowBattery(nova), `${nova.name} battery low, ${nova.battery.percent} percent`, 5000);
+show(osdSetting(mouse, dpi, 2200, 1600), '', 600000);
+stageNote();
+</script>
+</body>
+</html>

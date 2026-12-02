@@ -1,0 +1,820 @@
+// Pages of the main window (DESIGN.md › Layout, States).
+
+import { Theme } from "theme.slint";
+import { Icons } from "icons.slint";
+import { SettingData, SectionData, DeviceData, ModuleData, UnknownData, PageState, Actions } from "types.slint";
+import { Button, Caption, Chip, Banner, Icon, Ring, Skeleton, AppMark, FocusRing, Spinner } from "controls.slint";
+import { Section, Group, InfoRow } from "rows.slint";
+
+export global PageActions {
+    callback retry();
+    callback open-logs();
+    callback rescan();
+    callback start-service();
+    callback go(string /* page */, int /* index */);
+}
+
+component Title inherits Text {
+    font-size: Theme.fs-title;
+    font-weight: 600;
+    color: Theme.text-1;
+    wrap: word-wrap;
+}
+
+component SectionTitle inherits Text {
+    font-size: Theme.fs-body;
+    font-weight: 600;
+    color: Theme.text-1;
+    x: 4px;
+}
+
+export component DeviceHeader {
+    in property <DeviceData> device;
+    in property <bool> stale;
+    in property <int> crit-at: 15;
+    HorizontalLayout {
+        spacing: 20px;
+        VerticalLayout {
+            alignment: center;
+            Ring {
+                base: 72;
+                glyph: Icons.for-kind(root.device.kind);
+                has-battery: root.device.has-battery;
+                percent: root.device.percent;
+                charging: root.device.charging;
+                offline: root.device.offline;
+                stale: root.stale;
+                crit-at: root.crit-at;
+            }
+        }
+        VerticalLayout {
+            spacing: 2px;
+            alignment: center;
+            horizontal-stretch: 1;
+            Text {
+                text: root.device.name;
+                font-size: Theme.fs-display;
+                font-weight: 650;
+                letter-spacing: -0.02 * Theme.fs-display;
+                color: Theme.text-1;
+                wrap: word-wrap;
+                accessible-role: AccessibleRole.text;
+            }
+            HorizontalLayout {
+                spacing: 0;
+                alignment: start;
+                Text {
+                    text: (root.device.maker != "" ? root.device.maker + " · " : "") + root.device.kind + " · ";
+                    color: Theme.text-2;
+                    font-size: Theme.fs-body;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: root.device.module;
+                    color: Theme.text-2;
+                    font-family: Theme.mono;
+                    font-size: Theme.fs-code;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: " module";
+                    color: Theme.text-2;
+                    font-size: Theme.fs-body;
+                    vertical-alignment: center;
+                }
+            }
+            HorizontalLayout {
+                padding-top: 4px;
+                spacing: 8px;
+                alignment: start;
+                if root.device.has-battery && !root.device.offline: Text {
+                    text: root.device.percent + " %";
+                    font-size: Theme.fs-subtitle;
+                    font-weight: 600;
+                    color: Theme.text-1;
+                    vertical-alignment: center;
+                }
+                if !root.device.has-battery && !root.device.offline && root.device.connection != "": Text {
+                    text: root.device.connection;
+                    color: Theme.text-2;
+                    font-size: Theme.fs-body;
+                    vertical-alignment: center;
+                }
+                if root.device.offline: Chip {
+                    text: root.device.kind == "Headset" ? "Headset off" : "Off";
+                    has-icon: true;
+                    icon: Icons.power;
+                }
+                if root.stale && !root.device.offline: Chip { text: "Last read failed"; }
+                if !root.device.offline && !root.stale && root.device.has-battery && root.device.charging: Chip {
+                    kind: "ok";
+                    text: "Charging";
+                    has-icon: true;
+                    icon: Icons.zap;
+                }
+                if !root.device.offline && !root.stale && root.device.has-battery && !root.device.charging && root.device.percent <= root.crit-at: Chip {
+                    kind: "crit";
+                    text: "Low battery";
+                    has-icon: true;
+                    icon: Icons.triangle-alert;
+                }
+                if !root.device.offline && !root.stale && root.device.has-battery && !root.device.charging && root.device.percent > root.crit-at && root.device.percent <= 30: Chip {
+                    kind: "warn";
+                    text: "Battery getting low";
+                }
+            }
+        }
+    }
+}
+
+component SkeletonRow {
+    min-height: Theme.h-row;
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        padding-top: 10px;
+        padding-bottom: 10px;
+        VerticalLayout {
+            spacing: 6px;
+            alignment: center;
+            horizontal-stretch: 1;
+            Skeleton {
+                width: 120px;
+                height: 12px;
+            }
+            Skeleton {
+                width: 200px;
+                height: 10px;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Skeleton {
+                width: 140px;
+                height: 24px;
+            }
+        }
+    }
+}
+
+export component DevicePage {
+    in property <DeviceData> device;
+    in property <[SectionData]> sections;
+    in property <PageState> state;
+    in property <[SectionData]> about;
+    in property <int> crit-at: 15;
+    VerticalLayout {
+        spacing: 28px;
+        DeviceHeader {
+            device: root.device;
+            stale: root.state.state == "error";
+            crit-at: root.crit-at;
+        }
+        if root.state.state == "loading": Banner {
+            spinner: true;
+            title: "Reading settings…";
+            text: root.state.message;
+        }
+        if root.state.state == "busy": Banner {
+            kind: "warn";
+            icon: Icons.lock;
+            title: root.state.title;
+            text: root.state.message;
+            Button {
+                kind: "primary";
+                has-icon: true;
+                icon: Icons.refresh-cw;
+                text: "Try again";
+                clicked => { PageActions.retry(); }
+            }
+        }
+        if root.state.state == "error": Banner {
+            kind: "crit";
+            icon: Icons.circle-alert;
+            title: root.state.title;
+            text: root.state.message;
+            Button {
+                kind: "primary";
+                has-icon: true;
+                icon: Icons.refresh-cw;
+                text: "Try again";
+                clicked => { PageActions.retry(); }
+            }
+            Button {
+                kind: "subtle";
+                has-icon: true;
+                icon: Icons.folder;
+                text: "Open log folder";
+                clicked => { PageActions.open-logs(); }
+            }
+        }
+        if root.state.state == "off": Banner {
+            icon: Icons.power;
+            title: root.state.title;
+            text: root.state.message;
+        }
+        if root.state.state == "loading": VerticalLayout {
+            spacing: 8px;
+            Skeleton {
+                x: 4px;
+                width: 80px;
+                height: 12px;
+            }
+            Rectangle {
+                border-radius: Theme.r-group;
+                background: Theme.group;
+                border-width: 1px;
+                border-color: Theme.stroke-layer;
+                VerticalLayout {
+                    for i in max(root.state.expected, 1): VerticalLayout {
+                        if i > 0: Rectangle {
+                            height: 1px;
+                            background: Theme.stroke-divider;
+                        }
+                        SkeletonRow { }
+                    }
+                }
+            }
+        }
+        if root.state.state != "loading" && root.state.state != "error": VerticalLayout {
+            spacing: 28px;
+            for section in root.sections: Section { data: section; }
+        }
+        if root.state.state == "empty": Rectangle {
+            border-radius: Theme.r-group;
+            background: Theme.group;
+            border-width: 1px;
+            border-color: Theme.stroke-layer;
+            VerticalLayout {
+                padding: 28px;
+                spacing: 10px;
+                alignment: center;
+                HorizontalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 56px;
+                        height: 56px;
+                        border-radius: 28px;
+                        background: Theme.layer;
+                        border-width: 1px;
+                        border-color: Theme.stroke-layer;
+                        Icon {
+                            source: Icons.settings-2;
+                            size: 20px;
+                            tint: Theme.text-2;
+                        }
+                    }
+                }
+                Text {
+                    text: "No settings yet";
+                    font-size: Theme.fs-subtitle;
+                    font-weight: 600;
+                    color: Theme.text-1;
+                    horizontal-alignment: center;
+                }
+                Text {
+                    text: root.state.message;
+                    color: Theme.text-2;
+                    font-size: Theme.fs-body;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+            }
+        }
+        for section in root.about: Section { data: section; }
+    }
+}
+
+export component UnknownPage {
+    in property <UnknownData> device;
+    in property <[SectionData]> identification;
+    in property <[UnknownData]> others;
+    property <bool> copied;
+    VerticalLayout {
+        spacing: 28px;
+        HorizontalLayout {
+            spacing: 20px;
+            Ring {
+                base: 72;
+                glyph: Icons.cpu;
+            }
+            VerticalLayout {
+                spacing: 2px;
+                alignment: center;
+                Text {
+                    text: root.device.name;
+                    font-size: Theme.fs-display;
+                    font-weight: 650;
+                    color: Theme.text-1;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: (root.device.maker != "" ? root.device.maker + " · " : "") + "Unknown device";
+                    color: Theme.text-2;
+                    font-size: Theme.fs-body;
+                }
+                HorizontalLayout {
+                    padding-top: 4px;
+                    alignment: start;
+                    Chip { text: "No module supports this device yet"; }
+                }
+            }
+        }
+        if root.device.suggested != "": Banner {
+            kind: "info";
+            icon: Icons.package;
+            title: "A module may support it";
+            text: "“" + root.device.suggested + "” matches this maker, but it isn't installed. Installing modules comes with the module registry.";
+            Button {
+                text: "View in Modules";
+                clicked => { PageActions.go("modules", 0); }
+            }
+        }
+        for section in root.identification: Section { data: section; }
+        VerticalLayout {
+            spacing: 8px;
+            SectionTitle { text: "Help add support"; }
+            Rectangle {
+                border-radius: Theme.r-group;
+                background: Theme.group;
+                border-width: 1px;
+                border-color: Theme.stroke-layer;
+                VerticalLayout {
+                    VerticalLayout {
+                        padding-left: 16px;
+                        padding-right: 16px;
+                        padding-top: 10px;
+                        padding-bottom: 12px;
+                        spacing: 10px;
+                        VerticalLayout {
+                            Text {
+                                text: "Record what the device says";
+                                color: Theme.text-1;
+                                font-size: Theme.fs-body;
+                            }
+                            Caption { text: "Run this in a terminal. It only reads from the device and never changes its settings."; }
+                        }
+                        Rectangle {
+                            border-radius: 6px;
+                            background: Theme.mica;
+                            HorizontalLayout {
+                                padding-left: 12px;
+                                padding: 6px;
+                                spacing: 8px;
+                                TextInput {
+                                    text: root.device.command;
+                                    read-only: true;
+                                    font-family: Theme.mono;
+                                    font-size: Theme.fs-code;
+                                    color: Theme.text-1;
+                                    vertical-alignment: center;
+                                    single-line: true;
+                                    accessible-label: "Capture command";
+                                }
+                                Button {
+                                    kind: "subtle";
+                                    icon-only: true;
+                                    has-icon: true;
+                                    icon: root.copied ? Icons.check : Icons.copy;
+                                    label: root.copied ? "Copied" : "Copy command";
+                                    clicked => {
+                                        Actions.copy(root.device.command);
+                                        root.copied = true;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Rectangle {
+                        height: 1px;
+                        background: Theme.stroke-divider;
+                    }
+                    HorizontalLayout {
+                        padding-left: 16px;
+                        padding-right: 16px;
+                        padding-top: 10px;
+                        padding-bottom: 10px;
+                        spacing: 16px;
+                        min-height: Theme.h-row;
+                        VerticalLayout {
+                            alignment: center;
+                            horizontal-stretch: 1;
+                            Text {
+                                text: "Open a “Support my device” request";
+                                color: Theme.text-1;
+                                font-size: Theme.fs-body;
+                                wrap: word-wrap;
+                            }
+                            Caption { text: "Attach the capture files. You can read them first: they're plain text."; }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            Button {
+                                has-icon: true;
+                                icon: Icons.external-link;
+                                text: "Open on GitHub";
+                                clicked => { Actions.open-url("https://github.com/openperiph-app/openperiph/issues/new?title=Support+my+device:+" + root.device.usb); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if root.others.length > 0: VerticalLayout {
+            spacing: 8px;
+            SectionTitle { text: "Other unknown devices"; }
+            Rectangle {
+                border-radius: Theme.r-group;
+                background: Theme.group;
+                border-width: 1px;
+                border-color: Theme.stroke-layer;
+                VerticalLayout {
+                    for u[i] in root.others: Rectangle {
+                        min-height: Theme.h-row;
+                        background: other-ta.has-hover ? Theme.hover : transparent;
+                        accessible-role: button;
+                        accessible-label: u.name + ", " + u.usb;
+                        accessible-action-default => { PageActions.go("unknown-other", i); }
+                        HorizontalLayout {
+                            padding-left: 16px;
+                            padding-right: 16px;
+                            spacing: 12px;
+                            Text {
+                                text: u.name;
+                                color: Theme.text-1;
+                                font-size: Theme.fs-body;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                            }
+                            Text {
+                                text: u.usb;
+                                color: Theme.text-2;
+                                font-family: Theme.mono;
+                                font-size: Theme.fs-code;
+                                vertical-alignment: center;
+                            }
+                            Icon {
+                                source: Icons.chevron-right;
+                                tint: Theme.text-2;
+                                y: (parent.height - self.height) / 2;
+                            }
+                        }
+                        other-ta := TouchArea {
+                            clicked => { PageActions.go("unknown-other", i); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Timer {
+        interval: 1.5s;
+        running: root.copied;
+        triggered => { root.copied = false; }
+    }
+}
+
+component ModuleRow {
+    in property <ModuleData> module;
+    min-height: 64px * Theme.text-scale;
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        padding-top: 12px;
+        padding-bottom: 12px;
+        spacing: 16px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 36px;
+                height: 36px;
+                border-radius: 8px;
+                background: Theme.mica;
+                border-width: 1px;
+                border-color: Theme.stroke-layer;
+                Icon {
+                    source: root.module.tier == "Verified" ? Icons.shield-check : root.module.tier == "Community" ? Icons.users : Icons.package;
+                    size: 20px;
+                    tint: Theme.text-2;
+                }
+            }
+        }
+        VerticalLayout {
+            spacing: 2px;
+            horizontal-stretch: 1;
+            alignment: center;
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                Text {
+                    text: root.module.name;
+                    font-weight: 600;
+                    font-size: Theme.fs-body;
+                    color: Theme.text-1;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: root.module.version;
+                    font-size: Theme.fs-caption;
+                    color: Theme.text-3;
+                    vertical-alignment: center;
+                }
+                Chip {
+                    text: root.module.tier;
+                    kind: root.module.tier == "Verified" ? "accent" : root.module.tier == "Community" ? "warn" : "neutral";
+                }
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                Icon {
+                    source: Icons.lock;
+                    size: 12px;
+                    tint: Theme.text-2;
+                    y: (parent.height - self.height) / 2;
+                }
+                Caption {
+                    text: "Can talk to: " + root.module.permissions;
+                    horizontal-stretch: 1;
+                }
+            }
+            Caption { text: root.module.used; }
+        }
+    }
+}
+
+component Tab {
+    in property <string> text;
+    in property <int> count;
+    in property <bool> active;
+    callback clicked;
+    height: 36px * Theme.text-scale;
+    accessible-role: tab;
+    accessible-label: root.text;
+    accessible-item-selected: root.active;
+    accessible-action-default => { root.clicked(); }
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 6px;
+        Text {
+            text: root.text;
+            color: root.active || ta.has-hover ? Theme.text-1 : Theme.text-2;
+            font-weight: 500;
+            font-size: Theme.fs-body;
+            vertical-alignment: center;
+        }
+        Text {
+            text: root.count;
+            color: Theme.text-3;
+            font-size: Theme.fs-body;
+            vertical-alignment: center;
+        }
+    }
+    if root.active: Rectangle {
+        x: 12px;
+        y: root.height - 2px;
+        width: root.width - 24px;
+        height: 3px;
+        border-radius: 2px;
+        background: Theme.accent;
+    }
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+export component ModulesPage {
+    in property <[ModuleData]> modules;
+    in-out property <int> tab: 0;
+    property <bool> kb-focus;
+    VerticalLayout {
+        spacing: 16px;
+        VerticalLayout {
+            spacing: 2px;
+            Title { text: "Modules"; }
+            Text {
+                text: "Device support you've installed. A module can only talk to the devices it lists.";
+                color: Theme.text-2;
+                font-size: Theme.fs-body;
+                wrap: word-wrap;
+            }
+        }
+        VerticalLayout {
+            spacing: 0;
+            HorizontalLayout {
+                spacing: 8px;
+                tabs := FocusScope {
+                    accessible-role: tab-list;
+                    accessible-label: "Modules";
+                    focus-gained(reason) => { root.kb-focus = reason != FocusReason.pointer-click; }
+                    key-pressed(e) => {
+                        if (e.text == Key.RightArrow || e.text == Key.LeftArrow) {
+                            root.tab = 1 - root.tab;
+                            return accept;
+                        }
+                        reject
+                    }
+                    HorizontalLayout {
+                        spacing: 4px;
+                        alignment: start;
+                        Tab {
+                            text: "Installed";
+                            count: root.modules.length;
+                            active: root.tab == 0;
+                            clicked => { root.tab = 0; }
+                        }
+                        Tab {
+                            text: "Available";
+                            count: 0;
+                            active: root.tab == 1;
+                            clicked => { root.tab = 1; }
+                        }
+                    }
+                    if tabs.has-focus && root.kb-focus: FocusRing { }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                Button {
+                    kind: "subtle";
+                    has-icon: true;
+                    icon: Icons.file;
+                    text: "Install from file…";
+                    enabled: false;
+                }
+            }
+            Rectangle {
+                height: 1px;
+                background: Theme.stroke-layer;
+            }
+        }
+        if root.tab == 0: Rectangle {
+            border-radius: Theme.r-group;
+            background: Theme.group;
+            border-width: 1px;
+            border-color: Theme.stroke-layer;
+            accessible-role: tab-panel;
+            VerticalLayout {
+                for m[i] in root.modules: VerticalLayout {
+                    if i > 0: Rectangle {
+                        height: 1px;
+                        background: Theme.stroke-divider;
+                    }
+                    ModuleRow { module: m; }
+                }
+            }
+        }
+        if root.tab == 1: VerticalLayout {
+            spacing: 12px;
+            accessible-role: tab-panel;
+            Banner {
+                kind: "info";
+                icon: Icons.package;
+                title: "Every module is built in for now";
+                text: "Downloading modules, and installing them from a file, come with the module registry. The modules above already cover the devices OpenPeriph supports today.";
+            }
+        }
+    }
+}
+
+export component SettingsPage {
+    in property <[SectionData]> sections;
+    in property <string> version;
+    in property <bool> low;
+    VerticalLayout {
+        spacing: 28px;
+        Title { text: "Settings"; }
+        for section in root.sections: Section { data: section; }
+        VerticalLayout {
+            spacing: 8px;
+            SectionTitle { text: "About"; }
+            Rectangle {
+                border-radius: Theme.r-group;
+                background: Theme.group;
+                border-width: 1px;
+                border-color: Theme.stroke-layer;
+                VerticalLayout {
+                    HorizontalLayout {
+                        padding: 16px;
+                        padding-top: 10px;
+                        padding-bottom: 10px;
+                        spacing: 16px;
+                        min-height: Theme.h-row;
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 36px;
+                                height: 36px;
+                                border-radius: 8px;
+                                background: Theme.accent-subtle;
+                                AppMark {
+                                    size: 22px;
+                                    low: root.low;
+                                }
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            horizontal-stretch: 1;
+                            Text {
+                                text: "OpenPeriph " + root.version;
+                                font-weight: 600;
+                                font-size: Theme.fs-body;
+                                color: Theme.text-1;
+                            }
+                            Caption { text: "MIT or Apache-2.0. Inter (OFL) and Lucide icons (ISC) are bundled."; }
+                        }
+                    }
+                    Rectangle {
+                        height: 1px;
+                        background: Theme.stroke-divider;
+                    }
+                    HorizontalLayout {
+                        padding: 16px;
+                        padding-top: 10px;
+                        padding-bottom: 10px;
+                        min-height: Theme.h-row;
+                        VerticalLayout {
+                            alignment: center;
+                            Text {
+                                text: "Privacy";
+                                color: Theme.text-1;
+                                font-size: Theme.fs-body;
+                            }
+                            Caption { text: "No telemetry and no account. Nothing leaves this PC."; }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Centred state for the whole content area: no devices, service down.
+export component CenterState {
+    in property <string> title;
+    in property <string> text;
+    in property <bool> busy;
+    in property <bool> mark;
+    in property <image> icon;
+    in property <string> primary;
+    in property <string> secondary;
+    callback primary-clicked;
+    callback secondary-clicked;
+    VerticalLayout {
+        padding-top: 72px;
+        padding-bottom: 72px;
+        spacing: 10px;
+        alignment: start;
+        HorizontalLayout {
+            alignment: center;
+            Rectangle {
+                width: 56px;
+                height: 56px;
+                border-radius: 28px;
+                background: Theme.group;
+                border-width: 1px;
+                border-color: Theme.stroke-layer;
+                if root.mark: AppMark { size: 28px; }
+                if !root.mark && !root.busy: Icon {
+                    source: root.icon;
+                    size: 24px;
+                    tint: Theme.text-2;
+                }
+                if root.busy: Spinner { size: 24px; }
+            }
+        }
+        Text {
+            text: root.title;
+            font-size: Theme.fs-title;
+            font-weight: 600;
+            color: Theme.text-1;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            alignment: center;
+            Text {
+                text: root.text;
+                color: Theme.text-2;
+                font-size: Theme.fs-body;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+                max-width: 360px * Theme.text-scale;
+            }
+        }
+        HorizontalLayout {
+            padding-top: 10px;
+            spacing: 8px;
+            alignment: center;
+            if root.primary != "": Button {
+                kind: "primary";
+                text: root.primary;
+                clicked => { root.primary-clicked(); }
+            }
+            if root.secondary != "": Button {
+                text: root.secondary;
+                clicked => { root.secondary-clicked(); }
+            }
+        }
+    }
+}
+

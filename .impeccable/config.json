@@ -1,0 +1,32 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "overused-font",
+        "value": "inter",
+        "createdAt": "2026-12-01T16:33:04.399Z",
+        "reason": "User brief and PLAN.md D5 require Inter (bundled, no SF Pro)"
+      },
+      {
+        "rule": "cramped-padding",
+        "value": "*",
+        "files": [
+          "design/mockups/app.html"
+        ],
+        "createdAt": "2026-12-01T16:33:04.624Z",
+        "reason": "Build thread: flush children are the OS window frame edge (title bar, sidebar, content layer), not text against a border"
+      },
+      {
+        "rule": "cramped-padding",
+        "value": "*",
+        "files": [
+          "design/mockups/onboarding.html"
+        ],
+        "createdAt": "2026-12-01T16:33:04.731Z",
+        "reason": "Build thread: flush children are the OS window frame edge (title bar, sidebar, content layer), not text against a border"
+      }
+    ]
+  }
+}

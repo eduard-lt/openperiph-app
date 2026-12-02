@@ -7,6 +7,7 @@
 use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
 
+pub mod capture;
 mod hid;
 pub mod testing;
 
@@ -35,9 +36,11 @@ pub struct DeviceInfo {
     pub kind: DeviceKind,
     /// Id of the module that owns this device.
     pub module: &'static str,
+    /// USB vendor and product id, for HID devices.
+    pub usb_id: Option<(u16, u16)>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Battery {
     pub percent: u8,
     pub charging: bool,
@@ -47,7 +50,7 @@ pub struct Battery {
 // Generic settings schema: the UI renders these, it never sees vendor code.
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum SettingKind {
     Range {
         min: i64,
@@ -58,13 +61,111 @@ pub enum SettingKind {
     Choice(Vec<String>),
     /// Read-only information (firmware version, layer count...).
     Info,
+    /// An RGB colour ([`Value::Color`]), shown as a swatch and colour picker.
+    Color,
 }
 
+/// One setting of a device. Modules describe *what* a setting is; the UI
+/// decides how it looks (DESIGN.md › Components). Build with
+/// [`SettingDescriptor::new`] and the chained methods:
+///
+/// ```
+/// # use openperiph_core::{SettingDescriptor, SettingKind};
+/// let dpi = SettingDescriptor::new("dpi", "DPI", SettingKind::Range { min: 100, max: 30000, step: 50 })
+///     .section("Sensor")
+///     .unit("DPI")
+///     .describe("Pointer speed of the sensor");
+/// ```
 #[derive(Debug, Clone, Serialize)]
 pub struct SettingDescriptor {
     pub id: &'static str,
     pub label: &'static str,
     pub kind: SettingKind,
+    /// Heading the setting is grouped under ("Sensor", "Audio"). Sections
+    /// appear in the order their first setting appears.
+    pub section: &'static str,
+    /// Order within the section; ties keep the module's order.
+    pub order: i32,
+    /// Shown after the value: "DPI", "Hz", "%".
+    pub unit: Option<&'static str>,
+    /// One short sentence under the label.
+    pub description: Option<&'static str>,
+    /// Hidden under "More settings" at the end of its section.
+    pub advanced: bool,
+    /// A Lucide icon name, for places that show one (the tray).
+    pub icon: Option<&'static str>,
+    /// Offer it in the tray popup's Quick settings.
+    pub quick: bool,
+    /// The device can't report it: `get` returns the value last set through
+    /// OpenPeriph, and the UI says so.
+    pub write_only: bool,
+    /// Cheap to write: the UI may apply a Range while the slider is dragged,
+    /// not only on release.
+    pub live: bool,
+}
+
+impl SettingDescriptor {
+    pub fn new(id: &'static str, label: &'static str, kind: SettingKind) -> Self {
+        Self {
+            id,
+            label,
+            kind,
+            section: "Settings",
+            order: 0,
+            unit: None,
+            description: None,
+            advanced: false,
+            icon: None,
+            quick: false,
+            write_only: false,
+            live: false,
+        }
+    }
+
+    pub fn section(mut self, section: &'static str) -> Self {
+        self.section = section;
+        self
+    }
+
+    pub fn order(mut self, order: i32) -> Self {
+        self.order = order;
+        self
+    }
+
+    pub fn unit(mut self, unit: &'static str) -> Self {
+        self.unit = Some(unit);
+        self
+    }
+
+    pub fn describe(mut self, description: &'static str) -> Self {
+        self.description = Some(description);
+        self
+    }
+
+    pub fn advanced(mut self) -> Self {
+        self.advanced = true;
+        self
+    }
+
+    pub fn icon(mut self, icon: &'static str) -> Self {
+        self.icon = Some(icon);
+        self
+    }
+
+    pub fn quick(mut self) -> Self {
+        self.quick = true;
+        self
+    }
+
+    pub fn write_only(mut self) -> Self {
+        self.write_only = true;
+        self
+    }
+
+    pub fn live(mut self) -> Self {
+        self.live = true;
+        self
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -72,6 +173,8 @@ pub enum Value {
     Int(i64),
     Bool(bool),
     Text(String),
+    /// Red, green, blue.
+    Color([u8; 3]),
 }
 
 impl std::fmt::Display for Value {
@@ -80,8 +183,19 @@ impl std::fmt::Display for Value {
             Value::Int(v) => write!(f, "{v}"),
             Value::Bool(v) => write!(f, "{v}"),
             Value::Text(v) => write!(f, "{v}"),
+            Value::Color([r, g, b]) => write!(f, "#{r:02X}{g:02X}{b:02X}"),
         }
     }
+}
+
+/// Parse `#RRGGBB` or `RRGGBB`.
+pub fn parse_color(raw: &str) -> Result<[u8; 3]> {
+    let hex = raw.trim().trim_start_matches('#');
+    if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        bail!("expected a colour like #00FF6A");
+    }
+    let n = u32::from_str_radix(hex, 16)?;
+    Ok([(n >> 16) as u8, (n >> 8) as u8, n as u8])
 }
 
 impl Value {
@@ -102,6 +216,34 @@ impl Value {
                 None => bail!("expected one of: {}", opts.join(", ")),
             },
             SettingKind::Info => bail!("setting is read-only"),
+            SettingKind::Color => Value::Color(parse_color(raw)?),
+        })
+    }
+
+    /// Check a value that arrived already typed (from the UI over IPC)
+    /// against the setting's kind. Ranges are clamped to the nearest step;
+    /// anything else that doesn't fit is an error, so a module never sees
+    /// a value of the wrong shape.
+    pub fn check_for(self, kind: &SettingKind) -> Result<Value> {
+        Ok(match (kind, self) {
+            (SettingKind::Range { min, max, step }, Value::Int(v)) => {
+                let step = (*step).max(1);
+                let v = v.clamp(*min, *max);
+                let snapped = min + ((v - min) + step / 2) / step * step;
+                Value::Int(if snapped > *max {
+                    snapped - step
+                } else {
+                    snapped
+                })
+            }
+            (SettingKind::Toggle, v @ Value::Bool(_)) => v,
+            (SettingKind::Color, v @ Value::Color(_)) => v,
+            (SettingKind::Choice(opts), Value::Text(t)) => match opts.iter().find(|o| **o == t) {
+                Some(o) => Value::Text(o.clone()),
+                None => bail!("expected one of: {}", opts.join(", ")),
+            },
+            (SettingKind::Info, _) => bail!("setting is read-only"),
+            (kind, v) => bail!("value {v:?} doesn't fit a {kind:?} setting"),
         })
     }
 }
@@ -150,6 +292,11 @@ pub trait Module {
 #[derive(Debug, Clone, PartialEq)]
 pub enum DeviceEvent {
     Battery(Battery),
+    /// The device changed a setting itself (a DPI button), with the new value.
+    Setting {
+        id: &'static str,
+        value: Value,
+    },
 }
 
 /// An open device. `Send` because the service gives each device its own
@@ -172,6 +319,13 @@ pub trait Device: Send {
         Ok(None)
     }
     fn settings(&self) -> Vec<SettingDescriptor>;
+    /// Settings the device can change on its own (a DPI button) without
+    /// reporting it anywhere the host can read. While the user is active,
+    /// the service re-reads these every few seconds to notice the change;
+    /// an idle PC never triggers a read.
+    fn watched(&self) -> &'static [&'static str] {
+        &[]
+    }
     fn get(&mut self, id: &str) -> Result<Value>;
     fn set(&mut self, id: &str, value: Value) -> Result<()>;
 }
@@ -288,6 +442,66 @@ mod tests {
         assert!(Value::parse_for(&choice, "VGA").is_err());
 
         assert!(Value::parse_for(&SettingKind::Info, "1").is_err());
+
+        assert_eq!(
+            Value::parse_for(&SettingKind::Color, "#00ff6a").unwrap(),
+            Value::Color([0, 0xff, 0x6a])
+        );
+        assert_eq!(
+            Value::parse_for(&SettingKind::Color, "FF0000").unwrap(),
+            Value::Color([0xff, 0, 0])
+        );
+        assert!(Value::parse_for(&SettingKind::Color, "#fff").is_err());
+        assert!(Value::parse_for(&SettingKind::Color, "#gg0000").is_err());
+        assert_eq!(Value::Color([0, 0xff, 0x6a]).to_string(), "#00FF6A");
+        assert!(Value::Color([1, 2, 3])
+            .check_for(&SettingKind::Color)
+            .is_ok());
+        assert!(Value::Text("#010203".into())
+            .check_for(&SettingKind::Color)
+            .is_err());
+    }
+
+    #[test]
+    fn descriptor_builder_defaults() {
+        let s = SettingDescriptor::new("x", "X", SettingKind::Toggle);
+        assert_eq!(s.section, "Settings");
+        assert!(!s.quick && !s.advanced && !s.write_only && !s.live);
+        let s = s.section("Audio").unit("%").quick().write_only().order(2);
+        assert_eq!((s.section, s.unit, s.order), ("Audio", Some("%"), 2));
+        assert!(s.quick && s.write_only);
+    }
+
+    #[test]
+    fn typed_values_are_checked_against_the_kind() {
+        let dpi = SettingKind::Range {
+            min: 100,
+            max: 30000,
+            step: 50,
+        };
+        assert_eq!(Value::Int(1600).check_for(&dpi).unwrap(), Value::Int(1600));
+        assert_eq!(Value::Int(1624).check_for(&dpi).unwrap(), Value::Int(1600));
+        assert_eq!(Value::Int(1625).check_for(&dpi).unwrap(), Value::Int(1650));
+        assert_eq!(Value::Int(5).check_for(&dpi).unwrap(), Value::Int(100));
+        assert_eq!(
+            Value::Int(99999).check_for(&dpi).unwrap(),
+            Value::Int(30000)
+        );
+        // A step that doesn't divide the range never rounds past max.
+        let odd = SettingKind::Range {
+            min: 0,
+            max: 7,
+            step: 3,
+        };
+        assert_eq!(Value::Int(7).check_for(&odd).unwrap(), Value::Int(6));
+        assert!(Value::Text("1600".into()).check_for(&dpi).is_err());
+
+        let choice = SettingKind::Choice(vec!["Off".into(), "High".into()]);
+        assert!(Value::Text("High".into()).check_for(&choice).is_ok());
+        assert!(Value::Text("high".into()).check_for(&choice).is_err());
+        assert!(Value::Bool(true).check_for(&SettingKind::Toggle).is_ok());
+        assert!(Value::Int(1).check_for(&SettingKind::Toggle).is_err());
+        assert!(Value::Int(1).check_for(&SettingKind::Info).is_err());
     }
 
     #[test]

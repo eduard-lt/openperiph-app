@@ -1,0 +1,904 @@
+// Base controls (DESIGN.md › Components). Drawn with flat colours, 1 px
+// strokes and at most one shadow each, so they match the mockups.
+
+import { Theme } from "theme.slint";
+import { Icons } from "icons.slint";
+
+// Two-tone focus ring, shown only for keyboard focus.
+export component FocusRing {
+    in property <length> radius: Theme.r-control;
+    accessible-role: none;
+    Rectangle {
+        x: -3px;
+        y: -3px;
+        width: root.width + 6px;
+        height: root.height + 6px;
+        border-radius: root.radius + 3px;
+        border-width: 2px;
+        border-color: Theme.focus-outer;
+        Rectangle {
+            x: 2px;
+            y: 2px;
+            width: parent.width - 4px;
+            height: parent.height - 4px;
+            border-radius: root.radius + 1px;
+            border-width: 1px;
+            border-color: Theme.focus-inner;
+        }
+    }
+}
+
+export component Icon inherits Image {
+    in property <color> tint: Theme.text-1;
+    in property <length> size: 16px;
+    width: self.size;
+    height: self.size;
+    colorize: self.tint;
+    accessible-role: none;
+}
+
+export component Caption inherits Text {
+    font-size: Theme.fs-caption;
+    color: Theme.text-2;
+    wrap: word-wrap;
+}
+
+export component Button {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> has-icon;
+    // "standard" | "primary" | "subtle" | "danger"
+    in property <string> kind: "standard";
+    in property <bool> enabled: true;
+    in property <bool> icon-only;
+    // Accessible name when it differs from the text (icon-only buttons).
+    in property <string> label;
+    callback clicked;
+
+    property <bool> kb-focus;
+    property <color> fill: !root.enabled ? Theme.group
+        : root.kind == "primary" ? (ta.pressed ? Theme.accent-pressed : ta.has-hover ? Theme.accent-hover : Theme.accent)
+        : root.kind == "standard" ? (ta.pressed ? Theme.pressed : ta.has-hover ? Theme.group.mix(Theme.text-1, 0.96) : Theme.group)
+        : (ta.pressed ? Theme.pressed : ta.has-hover ? Theme.hover : transparent);
+    property <color> ink: root.kind == "primary" ? Theme.on-accent : root.kind == "danger" ? Theme.crit-text : Theme.text-1;
+
+    height: Theme.h-control;
+    min-width: root.icon-only ? Theme.h-control : 0;
+    max-width: root.icon-only ? Theme.h-control : 10000px;
+    opacity: root.enabled ? 1 : 0.45;
+    accessible-role: button;
+    accessible-label: root.label != "" ? root.label : root.text;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { root.clicked(); }
+    forward-focus: fs;
+
+    fs := FocusScope {
+        enabled: root.enabled;
+        focus-gained(reason) => { root.kb-focus = reason != FocusReason.pointer-click; }
+        key-pressed(e) => {
+            if (e.text == " " || e.text == "\n") {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+        Rectangle {
+            border-radius: Theme.r-control;
+            background: root.fill;
+            border-width: (root.kind == "standard" || Theme.high-contrast) ? 1px : 0;
+            border-color: Theme.stroke-layer;
+            animate background { duration: Theme.fast; }
+            HorizontalLayout {
+                padding-left: root.icon-only ? 0 : 14px;
+                padding-right: root.icon-only ? 0 : 14px;
+                spacing: 8px;
+                alignment: center;
+                if root.has-icon: Icon {
+                    source: root.icon;
+                    tint: root.ink;
+                    y: (parent.height - self.height) / 2;
+                }
+                if !root.icon-only: Text {
+                    text: root.text;
+                    color: root.ink;
+                    font-size: Theme.fs-body;
+                    font-weight: 500;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+            ta := TouchArea {
+                enabled: root.enabled;
+                mouse-cursor: default;
+                clicked => {
+                    root.kb-focus = false;
+                    root.clicked();
+                }
+            }
+        }
+    }
+    if fs.has-focus && root.kb-focus: FocusRing { }
+}
+
+// Toggle → switch with an On/Off word, so the state never relies on colour.
+export component Switch {
+    in property <bool> checked;
+    in property <bool> enabled: true;
+    in property <string> label;
+    callback toggled(bool);
+
+    property <bool> kb-focus;
+    width: 40px;
+    height: 20px;
+    accessible-role: switch;
+    accessible-checkable: true;
+    accessible-checked: root.checked;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { root.flip(); }
+    forward-focus: fs;
+
+    function flip() {
+        // The owner flips `checked` (the Rust side, once it has sent the change).
+        if !root.enabled { return; }
+        root.toggled(!root.checked);
+    }
+
+    fs := FocusScope {
+        enabled: root.enabled;
+        focus-gained(reason) => { root.kb-focus = reason != FocusReason.pointer-click; }
+        key-pressed(e) => {
+            if (e.text == " " || e.text == "\n") {
+                root.flip();
+                return accept;
+            }
+            reject
+        }
+        Rectangle {
+            border-radius: 10px;
+            border-width: 1px;
+            border-color: root.checked ? Theme.accent : Theme.stroke-control;
+            background: root.checked ? Theme.accent : transparent;
+            animate background { duration: Theme.fast; }
+            knob := Rectangle {
+                property <length> d: ta.has-hover ? 14px : 12px;
+                width: self.d;
+                height: 12px;
+                y: 4px;
+                x: root.checked ? (ta.has-hover ? 22px : 24px) : 4px;
+                border-radius: 6px;
+                background: root.checked ? Theme.on-accent : Theme.text-2;
+                animate x { duration: Theme.standard; easing: cubic-bezier(0.16, 1, 0.3, 1); }
+                animate width { duration: Theme.fast; }
+            }
+            ta := TouchArea {
+                enabled: root.enabled;
+                clicked => {
+                    root.kb-focus = false;
+                    root.flip();
+                }
+            }
+        }
+    }
+    if fs.has-focus && root.kb-focus: FocusRing { radius: 10px; }
+}
+
+// Range → slider. Arrows step, Page Up/Down ×10, Home/End min/max.
+export component Slider {
+    in-out property <int> value;
+    in property <int> minimum: 0;
+    in property <int> maximum: 100;
+    in property <int> step: 1;
+    in property <bool> enabled: true;
+    in property <string> label;
+    in property <string> value-text;
+    // Draw tick marks (few steps).
+    in property <bool> ticks;
+    out property <bool> dragging: ta.pressed;
+    // While dragging.
+    callback moved(int);
+    // On release, or a key press.
+    callback committed(int);
+
+    property <bool> kb-focus;
+    property <float> frac: root.maximum > root.minimum
+        ? (root.value - root.minimum) / (root.maximum - root.minimum) : 0;
+    property <length> travel: root.width - 20px;
+
+    height: root.ticks ? 28px : 20px;
+    accessible-role: slider;
+    accessible-label: root.label;
+    // Numeric, so assistive tech gets a range it can set; the unit is in
+    // the description ("1600 DPI").
+    accessible-value: root.value;
+    accessible-description: root.value-text;
+    accessible-value-minimum: root.minimum;
+    accessible-value-maximum: root.maximum;
+    accessible-value-step: root.step;
+    accessible-enabled: root.enabled;
+    accessible-action-increment => { root.nudge(1); }
+    accessible-action-decrement => { root.nudge(-1); }
+    accessible-action-set-value(v) => {
+        if v.is-float() { root.set-to(root.snap(v.to-float())); }
+    }
+    forward-focus: fs;
+
+    pure function snap(v: float) -> int {
+        let stepped = root.minimum + Math.round((v - root.minimum) / max(root.step, 1)) * max(root.step, 1);
+        return Math.clamp(stepped, root.minimum, root.maximum);
+    }
+
+    function set-to(v: int) {
+        if v != root.value {
+            root.value = v;
+        }
+        root.committed(v);
+    }
+
+    function nudge(steps: int) {
+        root.set-to(root.snap(root.value + steps * root.step));
+    }
+
+    fs := FocusScope {
+        enabled: root.enabled;
+        focus-gained(reason) => { root.kb-focus = reason != FocusReason.pointer-click; }
+        key-pressed(e) => {
+            if (e.text == Key.RightArrow || e.text == Key.UpArrow) { root.nudge(1); return accept; }
+            if (e.text == Key.LeftArrow || e.text == Key.DownArrow) { root.nudge(-1); return accept; }
+            if (e.text == Key.PageUp) { root.nudge(10); return accept; }
+            if (e.text == Key.PageDown) { root.nudge(-10); return accept; }
+            if (e.text == Key.Home) { root.set-to(root.minimum); return accept; }
+            if (e.text == Key.End) { root.set-to(root.maximum); return accept; }
+            reject
+        }
+        Rectangle {
+            // Track and fill.
+            Rectangle {
+                x: 10px;
+                y: 8px;
+                width: root.travel;
+                height: 4px;
+                border-radius: 2px;
+                background: Theme.track;
+            }
+            Rectangle {
+                x: 10px;
+                y: 8px;
+                width: root.travel * root.frac;
+                height: 4px;
+                border-radius: 2px;
+                background: Theme.accent;
+            }
+            if root.ticks: HorizontalLayout {
+                x: 10px;
+                y: 22px;
+                width: root.travel + 1px;
+                height: 6px;
+                alignment: space-between;
+                for i in (root.maximum - root.minimum) / max(root.step, 1) + 1: Rectangle {
+                    width: 1px;
+                    background: Theme.stroke-control;
+                }
+            }
+            thumb := Rectangle {
+                x: root.travel * root.frac;
+                y: 0;
+                width: 20px;
+                height: 20px;
+                border-radius: 10px;
+                background: Theme.group;
+                border-width: 1px;
+                border-color: Theme.stroke-control;
+                drop-shadow-blur: 3px;
+                drop-shadow-offset-y: 1px;
+                drop-shadow-color: Theme.shadow-thumb;
+                Rectangle {
+                    property <length> d: (ta.has-hover || ta.pressed) ? 12px : 10px;
+                    width: self.d;
+                    height: self.d;
+                    border-radius: self.d / 2;
+                    background: Theme.accent;
+                    animate width, height { duration: Theme.fast; }
+                }
+            }
+            ta := TouchArea {
+                enabled: root.enabled;
+                pointer-event(e) => {
+                    if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                        root.kb-focus = false;
+                        fs.focus();
+                    }
+                    if (e.kind == PointerEventKind.up && e.button == PointerEventButton.left) {
+                        root.committed(root.value);
+                    }
+                }
+                moved => {
+                    if self.pressed {
+                        let v = root.snap(root.minimum + (self.mouse-x - 10px) / max(root.travel, 1px) * (root.maximum - root.minimum));
+                        if v != root.value {
+                            root.value = v;
+                            root.moved(v);
+                        }
+                    }
+                }
+                changed pressed => {
+                    if self.pressed {
+                        let v = root.snap(root.minimum + (self.mouse-x - 10px) / max(root.travel, 1px) * (root.maximum - root.minimum));
+                        if v != root.value {
+                            root.value = v;
+                            root.moved(v);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if fs.has-focus && root.kb-focus: FocusRing { radius: 6px; }
+}
+
+// The number field beside a slider. Up/Down step (Shift ×10); typing
+// applies on Enter or when focus leaves, clamped to the nearest step.
+export component NumberField {
+    in-out property <int> value;
+    in property <bool> has-value: true;
+    in property <int> minimum: 0;
+    in property <int> maximum: 100;
+    in property <int> step: 1;
+    in property <string> unit;
+    in property <bool> enabled: true;
+    in property <string> label;
+    callback committed(int);
+
+    property <bool> editing: input.has-focus;
+    // Keep the text in step with values that arrive from outside.
+    changed value => {
+        if !input.has-focus { input.text = root.has-value ? root.value : "–"; }
+    }
+    changed has-value => {
+        if !input.has-focus { input.text = root.has-value ? root.value : "–"; }
+    }
+    property <bool> kb-focus;
+    property <length> digits: (root.maximum >= 10000 ? 6 : root.maximum >= 1000 ? 5 : 3) * 8.5px * Theme.text-scale;
+
+    height: Theme.h-control;
+    // The text input is what screen readers see ("DPI value in DPI").
+    accessible-role: none;
+    forward-focus: input;
+
+    pure function snap(v: float) -> int {
+        let stepped = root.minimum + Math.round((v - root.minimum) / max(root.step, 1)) * max(root.step, 1);
+        return Math.clamp(stepped, root.minimum, root.maximum);
+    }
+
+    function nudge(steps: int) {
+        let v = root.snap(root.value + steps * root.step);
+        root.value = v;
+        input.text = v;
+        root.committed(v);
+    }
+
+    function apply() {
+        let t = input.text.is-float() ? input.text.to-float() : root.value;
+        let v = root.snap(t);
+        input.text = v;
+        if v != root.value || !root.has-value {
+            root.value = v;
+            root.committed(v);
+        }
+    }
+
+    Rectangle {
+        border-radius: Theme.r-control;
+        background: Theme.group;
+        border-width: 1px;
+        border-color: Theme.stroke-layer;
+        clip: true;
+        // Underline: the control boundary (3:1), accent while typing.
+        Rectangle {
+            y: parent.height - self.height;
+            height: root.editing ? 2px : 1px;
+            background: root.editing ? Theme.accent : Theme.stroke-control;
+        }
+        HorizontalLayout {
+            padding-left: 8px;
+            padding-right: root.unit == "" ? 8px : 8px;
+            spacing: 4px;
+            input := TextInput {
+                width: root.digits;
+                text: root.has-value ? root.value : "–";
+                color: Theme.text-1;
+                font-size: Theme.fs-body;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+                single-line: true;
+                enabled: root.enabled;
+                input-type: number;
+                accessible-label: root.label + " value" + (root.unit != "" ? " in " + root.unit : "");
+                accepted => { root.apply(); }
+                changed has-focus => {
+                    if !self.has-focus { root.apply(); }
+                }
+                key-pressed(e) => {
+                    if (e.text == Key.UpArrow) { root.nudge(e.modifiers.shift ? 10 : 1); return accept; }
+                    if (e.text == Key.DownArrow) { root.nudge(e.modifiers.shift ? -10 : -1); return accept; }
+                    if (e.text == Key.Escape) { self.text = root.has-value ? root.value : "–"; return reject; }
+                    reject
+                }
+            }
+            if root.unit != "": Text {
+                text: root.unit;
+                color: Theme.text-2;
+                font-size: Theme.fs-body;
+                vertical-alignment: center;
+            }
+        }
+    }
+}
+
+// Choice with ≤ 4 short options → segmented. One tab stop; arrows move
+// and select.
+export component Segmented {
+    in property <[string]> options;
+    in property <int> selected: -1;
+    in property <bool> enabled: true;
+    in property <string> label;
+    // Width of one segment (equal widths, like the mockups' 1fr columns).
+    in property <length> segment-width: 72px;
+    callback picked(int);
+
+    property <bool> kb-focus;
+    height: Theme.h-segment + 6px;
+    width: self.options.length * (root.segment-width + 2px) + 4px;
+    accessible-role: radio-group;
+    accessible-label: root.label;
+    accessible-value: root.selected >= 0 ? root.options[root.selected] : "";
+    forward-focus: fs;
+
+    function pick(i: int) {
+        if !root.enabled || i < 0 || i >= root.options.length { return; }
+        root.picked(i);
+    }
+
+    fs := FocusScope {
+        enabled: root.enabled;
+        focus-gained(reason) => { root.kb-focus = reason != FocusReason.pointer-click; }
+        key-pressed(e) => {
+            let n = root.options.length;
+            if (e.text == Key.RightArrow || e.text == Key.DownArrow) { root.pick(Math.mod(max(root.selected, -1) + 1, n)); return accept; }
+            if (e.text == Key.LeftArrow || e.text == Key.UpArrow) { root.pick(Math.mod(max(root.selected, 0) - 1 + n, n)); return accept; }
+            if (e.text == Key.Home) { root.pick(0); return accept; }
+            if (e.text == Key.End) { root.pick(n - 1); return accept; }
+            reject
+        }
+        Rectangle {
+            border-radius: Theme.r-control;
+            background: Theme.mica;
+            border-width: 1px;
+            border-color: Theme.stroke-layer;
+            HorizontalLayout {
+                padding: 2px;
+                spacing: 2px;
+                for opt[i] in root.options: Rectangle {
+                    property <bool> on: i == root.selected;
+                    width: root.segment-width;
+                    border-radius: Theme.r-segment;
+                    background: self.on ? Theme.segment-on : seg-ta.has-hover ? Theme.hover : transparent;
+                    border-width: self.on ? 1px : 0;
+                    border-color: Theme.high-contrast ? Theme.accent : Theme.stroke-layer;
+                    drop-shadow-blur: self.on ? 2px : 0;
+                    drop-shadow-offset-y: 1px;
+                    drop-shadow-color: #0000001f;
+                    accessible-role: radio-button;
+                    accessible-label: opt;
+                    accessible-checkable: true;
+                    accessible-checked: self.on;
+                    accessible-action-default => { root.pick(i); }
+                    animate background { duration: Theme.fast; }
+                    Text {
+                        text: opt;
+                        color: parent.on || seg-ta.has-hover ? Theme.text-1 : Theme.text-2;
+                        font-size: Theme.fs-body;
+                        font-weight: 500;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    seg-ta := TouchArea {
+                        enabled: root.enabled;
+                        clicked => {
+                            root.kb-focus = false;
+                            fs.focus();
+                            root.pick(i);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if fs.has-focus && root.kb-focus: FocusRing { }
+}
+
+// Choice with many or long options → menu button (combobox). Up/Down
+// change the value like a Windows combobox; Enter, Space or Alt+Down open it.
+export component MenuButton {
+    in property <[string]> options;
+    in property <int> selected: -1;
+    in property <bool> enabled: true;
+    in property <string> label;
+    callback picked(int);
+
+    property <bool> kb-focus;
+    height: Theme.h-control;
+    min-width: 140px * Theme.text-scale;
+    accessible-role: combobox;
+    accessible-label: root.label;
+    accessible-value: root.selected >= 0 ? root.options[root.selected] : "";
+    accessible-expandable: true;
+    accessible-expanded: false;
+    accessible-action-expand => { popup.show(); }
+    forward-focus: fs;
+
+    function pick(i: int) {
+        if !root.enabled || i < 0 || i >= root.options.length || i == root.selected { return; }
+        root.picked(i);
+    }
+
+    fs := FocusScope {
+        enabled: root.enabled;
+        focus-gained(reason) => { root.kb-focus = reason != FocusReason.pointer-click; }
+        key-pressed(e) => {
+            if (e.text == Key.DownArrow && e.modifiers.alt) { popup.show(); return accept; }
+            if (e.text == Key.DownArrow) { root.pick(min(root.selected + 1, root.options.length - 1)); return accept; }
+            if (e.text == Key.UpArrow) { root.pick(max(root.selected - 1, 0)); return accept; }
+            if (e.text == " " || e.text == "\n") { popup.show(); return accept; }
+            reject
+        }
+        Rectangle {
+            border-radius: Theme.r-control;
+            background: ta.has-hover ? Theme.group.mix(Theme.text-1, 0.96) : Theme.group;
+            border-width: 1px;
+            border-color: Theme.stroke-layer;
+            clip: true;
+            Rectangle {
+                y: parent.height - 1px;
+                height: 1px;
+                background: Theme.stroke-control;
+            }
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 10px;
+                spacing: 8px;
+                Text {
+                    text: root.selected >= 0 ? root.options[root.selected] : "Not set";
+                    color: root.selected >= 0 ? Theme.text-1 : Theme.text-3;
+                    font-size: Theme.fs-body;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+                Icon {
+                    source: Icons.chevron-down;
+                    tint: Theme.text-2;
+                    y: (parent.height - self.height) / 2;
+                }
+            }
+            ta := TouchArea {
+                enabled: root.enabled;
+                clicked => {
+                    root.kb-focus = false;
+                    fs.focus();
+                    popup.show();
+                }
+            }
+        }
+    }
+    if fs.has-focus && root.kb-focus: FocusRing { }
+
+    popup := PopupWindow {
+        x: 0;
+        y: root.height + 4px;
+        width: max(root.width, 160px);
+        close-policy: close-on-click-outside;
+        Rectangle {
+            border-radius: Theme.r-window;
+            background: Theme.flyout;
+            border-width: 1px;
+            border-color: Theme.stroke-layer;
+            drop-shadow-blur: 24px;
+            drop-shadow-offset-y: 8px;
+            drop-shadow-color: Theme.shadow-flyout;
+            VerticalLayout {
+                padding: 4px;
+                spacing: 2px;
+                for opt[i] in root.options: Rectangle {
+                    height: Theme.h-control;
+                    border-radius: Theme.r-control;
+                    background: item-ta.has-hover ? Theme.hover : i == root.selected ? Theme.selected : transparent;
+                    accessible-role: list-item;
+                    accessible-label: opt;
+                    accessible-item-selected: i == root.selected;
+                    accessible-action-default => {
+                        root.pick(i);
+                        popup.close();
+                    }
+                    Rectangle {
+                        x: 0;
+                        width: 3px;
+                        height: 16px;
+                        border-radius: 2px;
+                        background: Theme.accent;
+                        visible: i == root.selected;
+                    }
+                    Text {
+                        x: 12px;
+                        text: opt;
+                        color: Theme.text-1;
+                        font-size: Theme.fs-body;
+                        vertical-alignment: center;
+                    }
+                    item-ta := TouchArea {
+                        clicked => {
+                            root.pick(i);
+                            popup.close();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Status chip: "Charging", "Low battery", tiers.
+export component Chip {
+    in property <string> text;
+    // "neutral" | "ok" | "warn" | "crit" | "accent"
+    in property <string> kind: "neutral";
+    in property <image> icon;
+    in property <bool> has-icon;
+    property <color> ink: root.kind == "ok" ? Theme.ok-text : root.kind == "warn" ? Theme.warn-text
+        : root.kind == "crit" ? Theme.crit-text : root.kind == "accent" ? Theme.accent-text : Theme.text-2;
+    height: 22px * Theme.text-scale;
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.text;
+    Rectangle {
+        border-radius: self.height / 2;
+        border-width: Theme.high-contrast ? 1px : 0;
+        border-color: Theme.text-1;
+        background: root.kind == "ok" ? Theme.ok-subtle : root.kind == "warn" ? Theme.warn-subtle
+            : root.kind == "crit" ? Theme.crit-subtle : root.kind == "accent" ? Theme.accent-subtle : Theme.hover;
+        HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 8px;
+            spacing: 4px;
+            if root.has-icon: Icon {
+                source: root.icon;
+                tint: root.ink;
+                size: 12px;
+                y: (parent.height - self.height) / 2;
+            }
+            Text {
+                text: root.text;
+                color: root.ink;
+                font-size: Theme.fs-caption;
+                font-weight: 500;
+                vertical-alignment: center;
+            }
+        }
+    }
+}
+
+export component Spinner {
+    in property <length> size: 16px;
+    width: self.size;
+    height: self.size;
+    accessible-role: progress-indicator;
+    accessible-label: "Working";
+    property <float> turn: Theme.reduced-motion ? 0.1 : Math.mod(animation-tick() / 800ms, 1);
+    property <float> r: (self.size / 1px - 2) / 2;
+    property <float> c: self.size / 2px;
+    Rectangle {
+        border-radius: root.size / 2;
+        border-width: 2px;
+        border-color: Theme.ring-track;
+    }
+    Path {
+        width: root.size;
+        height: root.size;
+        viewbox-width: root.size / 1px;
+        viewbox-height: root.size / 1px;
+        stroke: Theme.accent;
+        stroke-width: 2px;
+        fill: transparent;
+        MoveTo {
+            x: root.c + root.r * sin(root.turn * 360deg);
+            y: root.c - root.r * cos(root.turn * 360deg);
+        }
+        ArcTo {
+            radius-x: root.r;
+            radius-y: root.r;
+            sweep: true;
+            x: root.c + root.r * sin(root.turn * 360deg + 90deg);
+            y: root.c - root.r * cos(root.turn * 360deg + 90deg);
+        }
+    }
+}
+
+// Banner: icon + bold title + one or two sentences + actions (children).
+export component Banner {
+    // "neutral" | "info" | "warn" | "crit"
+    in property <string> kind: "neutral";
+    in property <image> icon;
+    in property <bool> has-icon: true;
+    in property <bool> spinner;
+    in property <string> title;
+    in property <string> text;
+    accessible-role: banner;
+    accessible-label: root.title;
+    accessible-description: root.text;
+    Rectangle {
+        border-radius: Theme.r-group;
+        background: root.kind == "warn" ? Theme.warn-subtle : root.kind == "crit" ? Theme.crit-subtle
+            : root.kind == "info" ? Theme.accent-subtle : Theme.group;
+        border-width: (root.kind == "neutral" || Theme.high-contrast) ? 1px : 0;
+        border-color: Theme.stroke-layer;
+        HorizontalLayout {
+            padding-left: 14px;
+            padding-right: 14px;
+            padding-top: 12px;
+            padding-bottom: 12px;
+            spacing: 12px;
+            VerticalLayout {
+                padding-top: 2px;
+                alignment: start;
+                if root.spinner: Spinner { size: 18px; }
+                if !root.spinner && root.has-icon: Icon {
+                    source: root.icon;
+                    size: 18px;
+                    tint: root.kind == "warn" ? Theme.warn-text : root.kind == "crit" ? Theme.crit-text
+                        : root.kind == "info" ? Theme.accent-text : Theme.text-1;
+                }
+            }
+            VerticalLayout {
+                spacing: 2px;
+                horizontal-stretch: 1;
+                Text {
+                    text: root.title;
+                    font-size: Theme.fs-body;
+                    font-weight: 600;
+                    color: Theme.text-1;
+                    wrap: word-wrap;
+                }
+                if root.text != "": Text {
+                    text: root.text;
+                    font-size: Theme.fs-body;
+                    color: root.kind == "neutral" ? Theme.text-2 : Theme.text-1.with-alpha(0.86);
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    padding-top: 8px;
+                    spacing: 8px;
+                    alignment: start;
+                    @children
+                }
+            }
+        }
+    }
+}
+
+// Placeholder bar that pulses gently while settings load.
+export component Skeleton inherits Rectangle {
+    border-radius: 4px;
+    background: Theme.pressed;
+    opacity: Theme.reduced-motion ? 1 : 0.775 + 0.225 * cos(animation-tick() / 1.6s * 180deg);
+}
+
+// The signature battery ring: the device glyph inside a thin arc that is
+// also its battery gauge (DESIGN.md › Battery ring).
+export component Ring {
+    // 28, 40 or 72 (logical px, before text scaling).
+    in property <int> base: 28;
+    in property <image> glyph;
+    in property <bool> has-battery;
+    in property <int> percent;
+    in property <bool> charging;
+    in property <bool> offline;
+    in property <bool> stale;
+    in property <int> crit-at: 15;
+
+    property <length> size: root.base == 72 ? 72px : root.base * 1px * Theme.ring-scale;
+    property <length> stroke: root.base >= 72 ? 4px : root.base >= 40 ? 3px : 2.25px;
+    property <bool> level-shown: root.has-battery && !root.offline;
+    property <float> target: root.level-shown ? Math.clamp(root.percent / 100, 0.0001, 0.9999) : 0;
+    property <float> shown: root.target;
+    property <float> r: (root.size - root.stroke) / 2px;
+    property <float> c: root.size / 2px;
+    property <color> level-color: root.stale ? Theme.text-3
+        : root.percent <= root.crit-at ? Theme.crit : root.percent <= 30 ? Theme.warn : Theme.ok;
+
+    animate shown { duration: Theme.slow; easing: ease-out; }
+    width: self.size;
+    height: self.size;
+    accessible-role: none;
+
+    Rectangle {
+        border-radius: root.size / 2;
+        border-width: root.stroke;
+        border-color: root.level-shown ? Theme.ring-track : Theme.stroke-layer;
+        background: transparent;
+    }
+    if root.shown > 0: Path {
+        width: root.size;
+        height: root.size;
+        viewbox-width: root.size / 1px;
+        viewbox-height: root.size / 1px;
+        stroke: root.level-color;
+        stroke-width: root.stroke;
+        stroke-line-cap: round;
+        fill: transparent;
+        MoveTo {
+            x: root.c;
+            y: root.c - root.r;
+        }
+        ArcTo {
+            radius-x: root.r;
+            radius-y: root.r;
+            sweep: true;
+            large-arc: root.shown > 0.5;
+            x: root.c + root.r * sin(root.shown * 360deg);
+            y: root.c - root.r * cos(root.shown * 360deg);
+        }
+    }
+    Icon {
+        source: root.glyph;
+        size: root.base == 72 ? 30px : root.base == 40 ? 18px * Theme.ring-scale : 14px * Theme.ring-scale;
+        tint: root.offline ? Theme.text-3 : Theme.text-1;
+        x: (root.size - self.width) / 2;
+        y: (root.size - self.height) / 2;
+    }
+    if root.charging && root.level-shown && !root.stale: Rectangle {
+        property <length> d: root.base == 72 ? 22px : 14px;
+        x: root.size - self.d + (root.base == 72 ? 0 : 3px);
+        y: root.size - self.d + (root.base == 72 ? 0 : 3px);
+        width: self.d;
+        height: self.d;
+        border-radius: self.d / 2;
+        background: Theme.group;
+        border-width: 1px;
+        border-color: Theme.stroke-layer;
+        Icon {
+            source: Icons.zap;
+            size: root.base == 72 ? 13px : 10px;
+            tint: Theme.ok-text;
+        }
+    }
+}
+
+// App mark: the battery ring left open, with a dot in the gap. Red while a
+// battery is low.
+export component AppMark {
+    in property <length> size: 16px;
+    in property <bool> low;
+    width: self.size;
+    height: self.size;
+    accessible-role: none;
+    property <color> ink: root.low ? Theme.crit : Theme.accent;
+    Path {
+        width: root.size;
+        height: root.size;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: "M19.36 7.75A8.5 8.5 0 1 1 12 3.5";
+        stroke: root.ink;
+        stroke-width: 3px * root.size / 24px;
+        stroke-line-cap: round;
+        fill: transparent;
+    }
+    Rectangle {
+        x: root.size * (16.6 - 1.9) / 24;
+        y: root.size * (4.2 - 1.9) / 24;
+        width: root.size * 3.8 / 24;
+        height: self.width;
+        border-radius: self.width / 2;
+        background: root.ink;
+    }
+}

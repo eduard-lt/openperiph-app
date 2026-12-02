@@ -5,9 +5,14 @@ members = [
     "crates/builtin",
     "crates/cli",
     "crates/daemon",
+    "crates/ipc",
+    "crates/ui",
     "modules/via",
     "modules/ddc",
     "modules/hid-battery",
+    "modules/steelseries",
+    "modules/razer",
+    "modules/logitech-hidpp",
 ]
 
 [workspace.package]
@@ -21,6 +26,8 @@ serde = { version = "1", features = ["derive"] }
 hidapi = "2"
 openperiph-core = { path = "crates/core" }
 openperiph-builtin = { path = "crates/builtin" }
+openperiph-ipc = { path = "crates/ipc" }
+serde_json = "1"
 
 [profile.release]
 opt-level = "s"
