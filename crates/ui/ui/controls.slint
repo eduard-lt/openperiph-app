@@ -208,13 +208,19 @@ export component Slider {
     height: root.ticks ? 28px : 20px;
     accessible-role: slider;
     accessible-label: root.label;
-    accessible-value: root.value-text;
+    // Numeric, so assistive tech gets a range it can set; the unit is in
+    // the description ("1600 DPI").
+    accessible-value: root.value;
+    accessible-description: root.value-text;
     accessible-value-minimum: root.minimum;
     accessible-value-maximum: root.maximum;
     accessible-value-step: root.step;
     accessible-enabled: root.enabled;
     accessible-action-increment => { root.nudge(1); }
     accessible-action-decrement => { root.nudge(-1); }
+    accessible-action-set-value(v) => {
+        if v.is-float() { root.set-to(root.snap(v.to-float())); }
+    }
     forward-focus: fs;
 
     pure function snap(v: float) -> int {
@@ -611,6 +617,10 @@ export component MenuButton {
                     accessible-role: list-item;
                     accessible-label: opt;
                     accessible-item-selected: i == root.selected;
+                    accessible-action-default => {
+                        root.pick(i);
+                        popup.close();
+                    }
                     Rectangle {
                         x: 0;
                         width: 3px;
