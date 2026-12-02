@@ -116,6 +116,26 @@ pub enum Request {
     },
     /// Rescan every device class now ("Scan again" in the UI).
     Rescan,
+    /// Make a saved profile the device's active one and apply its values.
+    UseProfile {
+        device: String,
+        name: String,
+    },
+    /// A new profile with the active profile's values; it becomes active.
+    NewProfile {
+        device: String,
+        name: String,
+    },
+    RenameProfile {
+        device: String,
+        from: String,
+        to: String,
+    },
+    /// Delete a profile. Deleting the active one switches to the first left.
+    DeleteProfile {
+        device: String,
+        name: String,
+    },
 }
 
 // ---------------------------------------------------------------------------
@@ -159,6 +179,10 @@ pub enum Reply {
     Config {
         config: Config,
     },
+    /// A device's profiles after a profile request.
+    Profiles {
+        profiles: Profiles,
+    },
     /// The request worked and has nothing to return.
     Done,
 }
@@ -188,6 +212,11 @@ pub enum Event {
     },
     ConfigChanged {
         config: Config,
+    },
+    /// A device's profiles changed (switched, added, renamed, deleted).
+    ProfilesChanged {
+        device: String,
+        profiles: Profiles,
     },
 }
 
@@ -225,6 +254,18 @@ pub struct DeviceSummary {
     /// tray popup can lay itself out before any device is read.
     #[serde(default)]
     pub quick: Vec<Setting>,
+    /// Saved profiles; `None` for devices with nothing to change.
+    #[serde(default)]
+    pub profiles: Option<Profiles>,
+}
+
+/// A device's named profiles (PLAN.md Phase 5). Every change to a setting is
+/// saved to the active one, and it is applied again when the device returns.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Profiles {
+    pub active: String,
+    /// In the order they were made.
+    pub names: Vec<String>,
 }
 
 /// A HID product with no module.

@@ -41,6 +41,7 @@ pub fn set_start_at_login(enabled: bool) -> Result<()> {
 pub fn run(paths: &Paths, mut config: Config) -> Result<()> {
     let (tx, rx) = mpsc::channel();
     let mut service = crate::build_service(
+        paths,
         &config,
         Box::new(LogNotifier),
         tx.clone(),

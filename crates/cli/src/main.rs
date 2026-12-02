@@ -7,6 +7,10 @@
 //!   openperiph scan                 list every HID interface + suggested modules
 //!   openperiph get <dev> <setting>  dev = index from `list` or device id
 //!   openperiph set <dev> <setting> <value>
+//!   openperiph profile <dev>        list the device's saved profiles
+//!   openperiph profile <dev> use|new|delete <name>
+//!   openperiph profile <dev> rename <old> <new>
+//!                                   (profiles live in the service)
 //!   openperiph listen <vid:pid> [seconds]
 //!                                   print every input report the device sends
 //!                                   on each interface Windows lets us open
@@ -20,7 +24,7 @@ use std::path::PathBuf;
 
 use anyhow::{anyhow, bail, Result};
 use openperiph_core::{suggest_module_for_vendor, Device, HidHost, Module, Value};
-use openperiph_ipc::{Client, DeviceSummary};
+use openperiph_ipc::{Client, DeviceSummary, Profiles, Reply, Request};
 
 fn discover(host: &HidHost, modules: &[Box<dyn Module>]) -> Vec<Box<dyn Device>> {
     let mut devices = Vec::new();
@@ -121,8 +125,60 @@ fn via_service(client: &Client, args: &[String]) -> Option<Result<()>> {
                 Ok(())
             })()
         }
+        Some("profile") => profile(client, &args[1..]),
         _ => return None,
     })
+}
+
+/// `profile <dev> [use|new|delete <name> | rename <old> <new>]`.
+fn profile(client: &Client, args: &[String]) -> Result<()> {
+    const USAGE: &str =
+        "usage: profile <dev> [use <name> | new <name> | delete <name> | rename <old> <new>]";
+    let Some((dev, rest)) = args.split_first() else {
+        bail!(USAGE)
+    };
+    let device = resolve(client, dev)?;
+    let request = match rest {
+        [] => {
+            let (devices, _) = client.list_devices()?;
+            let d = devices.iter().find(|d| d.id == device).expect("resolved");
+            match &d.profiles {
+                Some(p) => print_profiles(p),
+                None => println!("{} has no settings to keep.", d.name),
+            }
+            return Ok(());
+        }
+        [cmd, name] if cmd == "use" => Request::UseProfile {
+            device,
+            name: name.clone(),
+        },
+        [cmd, name] if cmd == "new" => Request::NewProfile {
+            device,
+            name: name.clone(),
+        },
+        [cmd, name] if cmd == "delete" => Request::DeleteProfile {
+            device,
+            name: name.clone(),
+        },
+        [cmd, from, to] if cmd == "rename" => Request::RenameProfile {
+            device,
+            from: from.clone(),
+            to: to.clone(),
+        },
+        _ => bail!(USAGE),
+    };
+    match client.request(request)? {
+        Reply::Profiles { profiles } => print_profiles(&profiles),
+        other => bail!("unexpected reply {other:?}"),
+    }
+    Ok(())
+}
+
+fn print_profiles(p: &Profiles) {
+    for name in &p.names {
+        let mark = if *name == p.active { "*" } else { " " };
+        println!("{mark} {name}");
+    }
 }
 
 /// A device index from `list`, or a device id.
@@ -176,6 +232,9 @@ fn print_header(i: usize, d: &DeviceSummary) {
         ),
         None if d.offline => println!("    battery: unavailable (off or asleep)"),
         None => {}
+    }
+    if let Some(p) = &d.profiles {
+        println!("    profile: {} (of {})", p.active, p.names.join(", "));
     }
 }
 
@@ -351,8 +410,13 @@ fn main() -> Result<()> {
             let secs = rest.first().and_then(|s| s.parse().ok()).unwrap_or(30);
             listen(&host, vid, pid, secs)?;
         }
+        Some("profile") => {
+            bail!("profiles are kept by the service: start openperiphd and try again")
+        }
         Some(other) => {
-            bail!("unknown command '{other}' (list | scan | get | set | listen | capture)")
+            bail!(
+                "unknown command '{other}' (list | scan | get | set | profile | listen | capture)"
+            )
         }
     }
     Ok(())
