@@ -406,10 +406,24 @@ impl Device for Headset {
     }
 }
 
+#[cfg(target_arch = "wasm32")]
+openperiph_module_sdk::export_module!(SteelSeriesModule);
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use openperiph_core::testing::{candidate, ScriptedBackend, ScriptedHid};
+
+    /// The module under test: native, or its WASM build with `--features wasm-tests`.
+    fn module() -> Box<dyn Module> {
+        #[cfg(feature = "wasm-tests")]
+        return Box::new(openperiph_wasm_host::testing::module(
+            env!("CARGO_MANIFEST_DIR"),
+            env!("CARGO_PKG_NAME"),
+        ));
+        #[cfg(not(feature = "wasm-tests"))]
+        Box::new(SteelSeriesModule::default())
+    }
 
     fn headset_with_pid(pid: u16, fixture: &str) -> Box<dyn Device> {
         let host = ScriptedBackend::new()
@@ -419,7 +433,7 @@ mod tests {
                 // Same product's audio-control interface: not ours.
                 candidate("cc", VENDOR, pid, 0x000C, 0x01),
             ]);
-        let mut devs = SteelSeriesModule::default().discover(&host).unwrap();
+        let mut devs = module().discover(&host).unwrap();
         assert_eq!(devs.len(), 1);
         devs.remove(0)
     }

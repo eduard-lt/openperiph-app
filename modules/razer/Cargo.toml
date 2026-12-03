@@ -7,3 +7,13 @@ license.workspace = true
 [dependencies]
 anyhow.workspace = true
 openperiph-core.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+openperiph-module-sdk = { path = "../../crates/module-sdk" }
+
+[features]
+# Run this crate's tests against its WASM build in the sandbox host.
+wasm-tests = []
+
+[dev-dependencies]
+openperiph-wasm-host = { path = "../../crates/wasm-host" }

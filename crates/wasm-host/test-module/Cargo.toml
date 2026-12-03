@@ -1,0 +1,12 @@
+[package]
+name = "openperiph-test-module"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "A module that misbehaves on purpose, for the sandbox tests in crates/wasm-host"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+anyhow.workspace = true
+openperiph-core.workspace = true
+openperiph-module-sdk = { path = "../../module-sdk" }

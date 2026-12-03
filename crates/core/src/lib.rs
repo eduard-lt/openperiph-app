@@ -8,6 +8,7 @@ use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
 
 pub mod capture;
+pub mod clock;
 mod hid;
 pub mod lighting;
 pub mod testing;

@@ -1,0 +1,19 @@
+# The module's identity and permissions (wit/openperiph.wit, crates/wasm-host/src/manifest.rs).
+id = "logitech-hidpp"
+name = "Logitech"
+version = "0.1.0"
+authors = ["OpenPeriph contributors"]
+licence = "MIT OR Apache-2.0"
+min_host = "0.1.0"
+description = "Logitech HID++ 2.0 mice and keyboards: battery, DPI, lighting"
+ddc = false
+
+[[hid]]
+vendor_id = 0x046D
+usage_page = 0xFF00
+usage = 0x0002
+
+[[hid]]
+vendor_id = 0x046D
+usage_page = 0xFF43
+usage = 0x0602

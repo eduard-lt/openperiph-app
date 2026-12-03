@@ -12,12 +12,12 @@
 //! answer and a status byte. Protocol facts come from openrazer (GPL-2.0),
 //! used as documentation only; this code is our own.
 
-use std::thread::sleep;
 use std::time::Duration;
 
 use std::collections::HashMap;
 
 use anyhow::{bail, Result};
+use openperiph_core::clock;
 use openperiph_core::lighting::{self, Effect, Part, Zone};
 use openperiph_core::{
     zone, Battery, Device, DeviceInfo, DeviceKind, HidFilter, HidHost, HidTransport, Manifest,
@@ -207,7 +207,7 @@ impl Mouse {
         let req = request(self.model.transaction_id, class, id, size, args);
         self.hid.send_feature_report(&req)?;
         for _ in 0..10 {
-            sleep(self.delay);
+            clock::sleep(self.delay);
             let mut buf = [0u8; REPORT_LEN + 1];
             let n = self.hid.get_feature_report(&mut buf)?;
             if n < REPORT_LEN {
@@ -431,11 +431,28 @@ impl Device for Mouse {
     }
 }
 
+#[cfg(target_arch = "wasm32")]
+openperiph_module_sdk::export_module!(RazerModule);
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use openperiph_core::capture::format_bytes;
     use openperiph_core::testing::{candidate, ScriptedBackend, ScriptedHid};
+
+    /// The module under test: native, or its WASM build with `--features wasm-tests`.
+    fn module() -> Box<dyn Module> {
+        #[cfg(feature = "wasm-tests")]
+        return Box::new(openperiph_wasm_host::testing::module(
+            env!("CARGO_MANIFEST_DIR"),
+            env!("CARGO_PKG_NAME"),
+        ));
+        #[cfg(not(feature = "wasm-tests"))]
+        Box::new(RazerModule {
+            delay: Duration::ZERO,
+            ..Default::default()
+        })
+    }
 
     /// Fixture lines for one command: the request and the device's answer.
     fn exchange(class: u8, id: u8, size: u8, args: &[u8], status: u8, answer: &[u8]) -> String {
@@ -459,11 +476,7 @@ mod tests {
         let host = ScriptedBackend::new()
             .with_device("m", hid)
             .into_host(vec![c1, c0]);
-        let module = RazerModule {
-            delay: Duration::ZERO,
-            ..Default::default()
-        };
-        let mut devs = module.discover(&host).unwrap();
+        let mut devs = module().discover(&host).unwrap();
         assert_eq!(devs.len(), 1, "interface 0 only");
         devs.remove(0)
     }

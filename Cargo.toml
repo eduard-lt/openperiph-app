@@ -1,5 +1,7 @@
 [workspace]
 resolver = "2"
+# Its own workspace, so it can be copied out as is.
+exclude = ["templates/module"]
 members = [
     "crates/core",
     "crates/builtin",
@@ -7,6 +9,9 @@ members = [
     "crates/daemon",
     "crates/ipc",
     "crates/ui",
+    "crates/module-sdk",
+    "crates/wasm-host",
+    "crates/wasm-host/test-module",
     "modules/via",
     "modules/ddc",
     "modules/hid-battery",
@@ -24,7 +29,7 @@ license = "MIT OR Apache-2.0"
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }
 hidapi = "2"
-openperiph-core = { path = "crates/core" }
+openperiph-core = { path = "crates/core", default-features = false }
 openperiph-builtin = { path = "crates/builtin" }
 openperiph-ipc = { path = "crates/ipc" }
 serde_json = "1"

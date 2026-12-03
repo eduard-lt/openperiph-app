@@ -3,7 +3,7 @@
 One small, open app for mice, keyboards, headsets and monitors of any brand.
 Background service + on-demand UI + installable modules. See [ARCHITECTURE.md](ARCHITECTURE.md) for the design.
 
-Status: **Phases 0–1 done.** **Phase 2 in review**: SteelSeries, Razer and Logitech (wired G502 HERO, G610) work on the dev machine. **Phase 3 (design) done**: [DESIGN.md](DESIGN.md) and mockups in `design/mockups/`, approved 2026-12-01. **Phase 4 in review** (UI, IPC, tray popup, overlay; checked on the dev machine 2026-12-02). **Phase 5 in review** (profiles: saved per device, put back on reconnect and resume, named profiles in the window and tray; checked on the dev machine 2026-12-03). **Phase 5b in review** (lighting on the Basilisk V3 Pro, G502 HERO and G610; checked on the dev machine 2026-12-03).
+Status: **Phases 0–1 done.** **Phase 2 in review**: SteelSeries, Razer and Logitech (wired G502 HERO, G610) work on the dev machine. **Phase 3 (design) done**: [DESIGN.md](DESIGN.md) and mockups in `design/mockups/`, approved 2026-12-01. **Phase 4 in review** (UI, IPC, tray popup, overlay; checked on the dev machine 2026-12-02). **Phase 5 in review** (profiles: saved per device, put back on reconnect and resume, named profiles in the window and tray; checked on the dev machine 2026-12-03). **Phase 5b in review** (lighting on the Basilisk V3 Pro, G502 HERO and G610; checked on the dev machine 2026-12-03). **Phase 6 in review** (SteelSeries, Razer and Logitech run as sandboxed WASM modules; checked on the dev machine 2026-12-03, except the monitor retry after resume).
 
 ---
 
@@ -194,14 +194,16 @@ Checked on the dev machine on 2026-12-03:
 
 ### Phase 6 — WASM module runtime
 
-- [ ] `wit/openperiph.wit`: the module interface
-  - Host provides: `hid.open(granted-handle)`, `write`, `read-timeout`, `get/send-feature-report`, `log`, `now`, `sleep`, small key-value storage
-  - Module provides: `manifest`, `discover(candidates) -> list<device>`, `battery`, `settings`, `get`, `set`
-- [ ] Host in `crates/wasm-host` with wasmtime: component model, memory cap per module, CPU limit (epoch interruption), modules loaded only while a matching device is present
-- [ ] Measure size/RAM; if over budget, try `wasmi` instead
-- [ ] `module.toml` format: id, name, version, authors, licence, min host version, `[[hid]]` filters, `ddc` flag
-- [ ] Module template repo + `cargo` build to `wasm32-wasip2`
-- [ ] Move `steelseries`, `razer` and `logitech-hidpp` to WASM; VIA, DDC and generic battery stay built-in
+- [x] `wit/openperiph.wit`: the module interface (`openperiph:module@0.1.0`)
+  - Host provides: `hid.open(granted-handle)`, `write`, `read-timeout`, `get/send-feature-report`, `log`, `now`, `sleep`, small key-value storage (64 KB, 256 keys per module, `module-data/<id>.json`)
+  - Module provides: `manifest`, `discover(candidates) -> list<device>`, `battery`, `settings`, `get`, `set`, plus `has-events` / `wait-event` and `watched`. The settings schema carries everything the core one does: Color, `shown_when`, `write_only`, sections, icons, units
+  - Guest side: `crates/module-sdk` (`export_module!(Type)`), so a module is ordinary Rust against `openperiph-core` and also runs natively in tests. Time goes through `openperiph_core::clock`, which the SDK points at the host
+- [x] Host in `crates/wasm-host` with wasmtime 51: component model; one store per physical USB device (a module on two devices runs twice, and one trapping doesn't stop the other); 16 MB memory cap per store; 500 ms of guest CPU per call by epoch interruption (host time doesn't count, and the ticker thread only runs while guest code does); a trapped store stays stopped until the device is plugged in again. Handles can be opened only during `discover` and only for the candidates the manifest grants. WASI is not offered beyond an empty environment and a random seed; anything else traps. A module is compiled only when a matching device is present and unloaded with its last device; compiled code is cached (`<sha256>.cwasm`). Tested with a module that misbehaves on purpose (`crates/wasm-host/test-module`, 8 tests: it tries handles 0–15 and only its own device opens)
+- [x] Measure size/RAM. Service binary 1.3 → 7.6 MB with wasmtime and Cranelift (under the 8 MB check; 2.3 MB without the compiler). Idle with no vendor device (the CI budget case): 2.5 MB, 0.00 % CPU, unchanged. With the 3 modules and 4 devices: 3.8 MB from the compile cache, 8.8–10.5 MB on a first start while compiling; a 64 KB module stack instead of Rust's 1 MB took that from 12.7 MB. `wasmi` would add about 1.2 MB but can't run components, so wasmtime stays
+- [x] `module.toml` format: id, name, version, authors, licence, min host version, description, `[[hid]]` filters (each needs a `vendor_id`), `ddc` flag (refused for WASM modules for now). Unknown fields are refused
+- [x] Module template (`templates/module`, to become its own repo) builds to `wasm32-wasip2` with `cargo build`; an example lamp with a fixture test that runs natively and, with `--features wasm-tests`, in the real sandbox host. CI checks it
+- [x] Move `steelseries`, `razer` and `logitech-hidpp` to WASM; VIA, DDC and generic battery stay built-in. `scripts/build-modules.ps1` builds them into `<bin>/modules/<id>/`; the service also loads modules from `%APPDATA%\OpenPeriph\modules`. Their fixture tests run both natively and against the WASM build (`--features wasm-tests`, in CI). Device ids and profiles are unchanged
+- [x] Hardware check on the dev machine, 2026-12-03: Basilisk V3 Pro (cable and dongle), G502 HERO, G610 and Arctis Nova 7 through the WASM modules, plus the two monitors. Settings, the DPI overlay, replugging every device and sleep/resume all worked, with saved profiles and Phase 5b lighting put back. The check found one bug outside the WASM path: after resume the monitors were looked for once, 3 s in, while the screens were still dark, and never again (they don't leave Windows' device list, so no hotplug follows). Now monitors that were there before are looked for again every 5 s for about 30 s (two tests). **That fix is not yet checked on hardware**
 
 **Done when:** vendor modules run as WASM with the same fixture tests passing, and a module can't open a device outside its manifest (tested).
 

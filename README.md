@@ -20,9 +20,11 @@ Vendor apps (G HUB, Synapse, GG, monitor utilities) use hundreds of MB to show a
 
 ## Try it
 
-Requires a Rust toolchain (stable). On Linux, install `libudev-dev` first.
+Requires a Rust toolchain (stable) with the WASM target, which the vendor modules are built for. On Linux, install `libudev-dev` first.
 
 ```sh
+rustup target add wasm32-wasip2
+pwsh scripts/build-modules.ps1 -Bin target/debug   # vendor modules, next to the binaries
 cargo run -p openperiph-cli --            # list supported devices and settings
 cargo run -p openperiph-cli -- scan       # every HID device + which module would support it
 cargo run -p openperiph-cli -- get 0 layers
@@ -41,11 +43,14 @@ The service keeps its settings in `%APPDATA%\OpenPeriph\config.toml` and its log
 - `crates/core`: device model, module API, generic settings schema, HID access with per-module permissions
 - `crates/daemon`: `openperiphd`, the background service: tray, battery, hotplug
 - `crates/cli`: the `openperiph` command
-- `crates/builtin`: the list of built-in modules, shared by both
+- `crates/builtin`: the modules both of them run: built-in ones and installed WASM modules
+- `crates/wasm-host`: runs WASM modules in a sandbox (wasmtime); `wit/openperiph.wit` is the module interface
+- `crates/module-sdk`: the glue that turns a Rust module into a WASM component
 - `modules/via`, `modules/ddc`, `modules/hid-battery`: built-in modules for any brand
-- `modules/steelseries`, `modules/razer`, `modules/logitech-hidpp`: vendor modules (built in for now; sandboxed WASM from Phase 6)
+- `modules/steelseries`, `modules/razer`, `modules/logitech-hidpp`: vendor modules, run as sandboxed WASM
+- `templates/module`: start here to write a module
 
-Device support comes from **modules**. The UI never contains brand-specific code: modules describe their settings (slider, toggle, choice) and the UI draws them. Community modules will run as sandboxed WebAssembly and can only open the devices listed in their manifest. Details in [ARCHITECTURE.md](ARCHITECTURE.md).
+Device support comes from **modules**. The UI never contains brand-specific code: modules describe their settings (slider, toggle, choice) and the UI draws them. Vendor modules run as sandboxed WebAssembly and can only open the devices listed in their `module.toml`. Details in [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Contributing
 

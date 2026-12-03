@@ -7,4 +7,9 @@ license.workspace = true
 [dependencies]
 anyhow.workspace = true
 serde.workspace = true
-hidapi.workspace = true
+hidapi = { workspace = true, optional = true }
+
+[features]
+default = ["hidapi"]
+# Real HID devices. Off for modules built to WASM, which reach HID through the host.
+hidapi = ["dep:hidapi"]

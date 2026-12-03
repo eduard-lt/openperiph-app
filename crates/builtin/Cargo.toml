@@ -3,22 +3,21 @@ name = "openperiph-builtin"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "The modules compiled into OpenPeriph, selected by cargo features"
+description = "The modules OpenPeriph runs: built-in ones (cargo features) and installed WASM modules"
 
 [features]
-default = ["via", "ddc", "hid-battery", "steelseries", "razer", "logitech-hidpp"]
+default = ["via", "ddc", "hid-battery", "wasm"]
 via = ["dep:openperiph-module-via"]
 ddc = ["dep:openperiph-module-ddc"]
 hid-battery = ["dep:openperiph-module-hid-battery"]
-steelseries = ["dep:openperiph-module-steelseries"]
-razer = ["dep:openperiph-module-razer"]
-logitech-hidpp = ["dep:openperiph-module-logitech-hidpp"]
+# Vendor modules installed as WebAssembly components (PLAN.md Phase 6).
+wasm = ["dep:openperiph-wasm-host", "dep:dirs", "dep:tracing"]
 
 [dependencies]
 openperiph-core.workspace = true
 openperiph-module-via = { path = "../../modules/via", optional = true }
 openperiph-module-ddc = { path = "../../modules/ddc", optional = true }
 openperiph-module-hid-battery = { path = "../../modules/hid-battery", optional = true }
-openperiph-module-steelseries = { path = "../../modules/steelseries", optional = true }
-openperiph-module-razer = { path = "../../modules/razer", optional = true }
-openperiph-module-logitech-hidpp = { path = "../../modules/logitech-hidpp", optional = true }
+openperiph-wasm-host = { path = "../wasm-host", optional = true }
+dirs = { version = "6", optional = true }
+tracing = { version = "0.1", optional = true }

@@ -75,7 +75,18 @@ plus well-known capabilities the shell treats specially (battery in the tray, ke
 - Rust has no stable ABI → native plugins break on every compiler update and must be built per OS/arch. One `.wasm` runs on Windows, Linux and macOS.
 - A native plugin has full access to your machine. A WASM module can only call the host functions we give it.
 - The host API is defined once in WIT (`wit/openperiph.wit`), so modules can be written in any language that targets the component model.
-- Cost: wasmtime adds ~10–15 MB to the binary, and memory is only used while modules are loaded. If that is too heavy, `wasmi` (an interpreter) works for modules that mostly sleep and send a few HID reports.
+- Cost (measured in Phase 6, release build): wasmtime with its compiler takes the service binary from 1.3 to 7.6 MB. Idle memory is 2.5 MB with no vendor device plugged in (nothing is loaded) and 3.8 MB with the 3 vendor modules and 4 devices open (compiled modules come from a cache; the first start, which compiles them, peaks at 8.8 MB). `wasmi` would add only ~1.2 MB but can't run components.
+
+### The WASM runtime (`crates/wasm-host`)
+
+- The interface is `wit/openperiph.wit`. The host provides HID (`open`, `write`, `read-timeout`, feature reports), `log`, `now`, `sleep` and a small key-value store; the module provides `manifest`, `discover` and a `device` resource with `battery`, `wait-event`, `settings`, `watched`, `get` and `set`, the same shape as the `Module` and `Device` traits.
+- Module code is plain Rust against `openperiph-core` (built without hidapi); `crates/module-sdk` exports it with `export_module!(MyModule)`. The same code and the same fixture tests run natively and in the sandbox (`--features wasm-tests`).
+- **One store per physical device.** Interfaces are grouped by vendor, product and serial; each group gets its own store and `discover` call, so devices of one module run on their own worker threads. Devices on one receiver share a store (a call on one can wait up to the other's 1 s event wait).
+- **Permissions.** `discover` gets only the interfaces matching `module.toml`, as numbered handles; `hid.open` refuses any other number and only works during `discover`. The module's own id must match `module.toml`, and its device ids must start with it.
+- **Limits.** 16 MB of memory per store; 500 ms of guest CPU per call (epoch interruption; time in host calls doesn't count, and the ticker thread only runs while guest code does); `sleep` ≤ 1 s, reads ≤ 5 s, reports ≤ 4 KB, text interned per module ≤ 256 KB. A trap stops that store until the device is opened again.
+- **WASI.** Rust's std imports some WASI; modules get an empty environment and a random seed (for `HashMap`), and everything else traps: no files, clocks, network. Time comes from `openperiph_core::clock`, which the SDK points at the host.
+- **Loading.** Only `module.toml` is read at start. The `.wasm` is compiled (or mapped from `%LOCALAPPDATA%\OpenPeriph\cache\modules`) when a matching device appears, and dropped with its last device.
+- **Where modules live.** `<exe dir>\modules\<id>\` (bundled, built by `scripts/build-modules.ps1`) and `%APPDATA%\OpenPeriph\modules\<id>\` (installed; wins over a bundled one). Each holds `module.toml` and `module.wasm`. Built-in ids (`via`, `ddc`, `hid-battery`) can't be taken.
 
 ### Permission model
 
@@ -86,12 +97,17 @@ id = "steelseries"
 name = "SteelSeries"
 version = "0.1.0"
 
+authors = ["OpenPeriph contributors"]
+licence = "MIT OR Apache-2.0"
+min_host = "0.1.0"     # oldest OpenPeriph it works with
+ddc = false            # DDC/CI permission (not offered to WASM modules yet)
+
 [[hid]]            # the only devices this module may open
-vendor_id = 0x1038
+vendor_id = 0x1038 # required; product_id, usage_page, usage optional
 usage_page = 0xFFC0
 ```
 
-The host opens HID handles **on behalf of** the module and refuses anything outside its filters. Installing a module shows "This module can talk to: SteelSeries devices." Same model as phone permissions. Filtering is already enforced in `HidHost::open_for` in the skeleton.
+The host opens HID handles **on behalf of** the module and refuses anything outside its filters (`HidHost::open_for`, and the handle check in `crates/wasm-host`). Installing a module shows "This module can talk to: SteelSeries devices." Same model as phone permissions.
 
 ## Onboarding
 
@@ -122,7 +138,11 @@ See [PLAN.md](PLAN.md) for phases, tasks and milestones.
 
 ```
 crates/core         device model, Module/Device traits, settings schema, HID host + permission filter
-crates/builtin      the built-in module list (cargo features), shared by CLI and service
+crates/builtin      the modules CLI and service run: built-in (cargo features) + installed WASM modules
+crates/wasm-host    the WASM module runtime (wasmtime): sandbox, permissions, limits
+crates/module-sdk   guest-side glue: export a Rust `Module` as a WASM component
+wit/openperiph.wit  the module interface
+templates/module    a module to copy when writing a new one
 crates/daemon       `openperiphd`: tray, hotplug, one worker thread per device, low-battery alerts
 crates/ipc          protocol between the service and its clients: JSON lines over a named pipe / Unix socket
 crates/ui           `openperiph-ui`: the Slint window and tray popup, only running while open
@@ -130,7 +150,7 @@ crates/cli          `openperiph` binary (talks to the service; in-process when i
 modules/via         built-in: QMK/VIA keyboards over raw HID
 modules/ddc         built-in: monitors over DDC/CI
 modules/hid-battery built-in: battery from the standard HID battery usages, any brand
-modules/steelseries vendor: Arctis Nova 7 headsets
-modules/razer       vendor: Razer mice (90-byte feature reports)
-modules/logitech-hidpp vendor: Logitech HID++ 2.0 receivers and devices
+modules/steelseries vendor (WASM): Arctis Nova 7 headsets
+modules/razer       vendor (WASM): Razer mice (90-byte feature reports)
+modules/logitech-hidpp vendor (WASM): Logitech HID++ 2.0 receivers and devices
 ```
