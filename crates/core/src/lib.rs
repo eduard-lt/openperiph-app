@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 pub mod capture;
 mod hid;
+pub mod lighting;
 pub mod testing;
 
 pub use hid::{HidBackend, HidCandidate, HidHost, HidTransport};
