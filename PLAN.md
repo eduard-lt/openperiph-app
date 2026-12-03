@@ -3,7 +3,7 @@
 One small, open app for mice, keyboards, headsets and monitors of any brand.
 Background service + on-demand UI + installable modules. See [ARCHITECTURE.md](ARCHITECTURE.md) for the design.
 
-Status: **Phases 0–1 done.** **Phase 2 in review**: SteelSeries, Razer and Logitech (wired G502 HERO, G610) work on the dev machine. **Phase 3 (design) done**: [DESIGN.md](DESIGN.md) and mockups in `design/mockups/`, approved 2026-12-01. **Phase 4 in review** (UI, IPC, tray popup, overlay; checked on the dev machine 2026-12-02). **Phase 5 in review** (profiles: saved per device, put back on reconnect and resume, named profiles in the window and tray; checked on the dev machine 2026-12-03). **Phase 5b in review** (lighting on the Basilisk V3 Pro, G502 HERO and G610; checked on the dev machine 2026-12-03). **Phase 6 in review** (SteelSeries, Razer and Logitech run as sandboxed WASM modules; checked on the dev machine 2026-12-03, except the monitor retry after resume). **Phase 7 in review** (signed module registry live at r1; a fresh install onboarded on the dev machine 2026-12-03, installing Razer and SteelSeries from the registry).
+Status: **Phases 0–1 done.** **Phase 2 in review**: SteelSeries, Razer and Logitech (wired G502 HERO, G610) work on the dev machine. **Phase 3 (design) done**: [DESIGN.md](DESIGN.md) and mockups in `design/mockups/`, approved 2026-12-01. **Phase 4 in review** (UI, IPC, tray popup, overlay; checked on the dev machine 2026-12-02). **Phase 5 in review** (profiles: saved per device, put back on reconnect and resume, named profiles in the window and tray; checked on the dev machine 2026-12-03). **Phase 5b in review** (lighting on the Basilisk V3 Pro, G502 HERO and G610; checked on the dev machine 2026-12-03). **Phase 6 in review** (SteelSeries, Razer and Logitech run as sandboxed WASM modules; checked on the dev machine 2026-12-03, except the monitor retry after resume). **Phase 7 in review** (signed module registry live at r1; a fresh install onboarded on the dev machine 2026-12-03, installing Razer and SteelSeries from the registry). **Phase 8 in review** (VIA definitions, keymap and macro editing in the window and CLI, VIA lighting; the QwertyKey75 edited on the dev machine 2026-12-04).
 
 ---
 
@@ -38,7 +38,7 @@ Status: **Phases 0–1 done.** **Phase 2 in review**: SteelSeries, Razer and Log
 
 | Device | VID:PID | Route |
 |---|---|---|
-| RDR QwertyKey75 (keyboard) | 320f:5055 | VIA (built-in) ✅ detect/layers; lighting needs Phase 8 |
+| RDR QwertyKey75 (keyboard) | 320f:5055 | VIA (built-in) ✅ definition, keymap, macros, lighting (Phase 8) |
 | 2 monitors | DDC/CI | DDC (built-in) ✅ |
 | SteelSeries Arctis Nova 7 | 1038:22a1 | `steelseries` module (iface 3, usage page `ffc0`) ✅ battery; settings write-only |
 | Razer Basilisk V3 Pro | 1532:00ab | `razer` module (iface 0, 90-byte feature report) ✅ battery, DPI, polling rate |
@@ -146,7 +146,7 @@ Checked on the dev machine on 2026-12-02, driving the real window through Window
 | Arctis Nova 7 (22a1) | Microphone volume (slider) | ✅ 0 % mutes, 100 % is full level, checked in Discord's mic test (not audible through sidetone; Phase 2 note above) |
 | Monitor 1 / Monitor 2 | Brightness, contrast (sliders) | ✅ changed and restored, read back over DDC/CI |
 | G502 HERO, G610 | DPI | Not plugged in on the day; same generic Range row as the Basilisk |
-| QwertyKey75 | Protocol, layers (info) | ✅ shown; its lighting waits for Phase 8 |
+| QwertyKey75 | Protocol, layers (info) | ✅ shown; keymap, macros and lighting followed in Phase 8 |
 
 Found and fixed during the check: sliders exposed their value only as text (now a numeric range with set-value), menu options had no default action, and HID devices were labelled "Wired" by guess.
 
@@ -220,12 +220,14 @@ Checked on the dev machine on 2026-12-03:
 
 ### Phase 8 — VIA keymap editor + macros
 
-- [ ] Load keyboard definitions (VIA JSON, from `the-via/keyboards` or the keyboard itself if it supports it). Needed for lighting on VIA v2 boards like the QwertyKey75, which use custom menus
-- [ ] Keymap editor: layers, keycode picker, QMK special keys
-- [ ] VIA macros, lighting effects (channels 1/2/3/5)
-- [ ] Mouse button remap / macros where modules support it (generic schema: `Keymap`, `Macro` kinds)
+- [x] Load keyboard definitions (VIA JSON): from a file, or downloaded from the VIA library on request; stored per USB ID in `%APPDATA%\OpenPeriph\keyboards`, shown on the device page (banner until loaded, About › Keyboard definition). Reading one from the keyboard itself is left for later (no board here supports it)
+- [x] Keymap editor: layers, keycode picker (categories, search, layer keys, Any with a live explanation), QMK special keys; keys that reboot to the bootloader or clear EEPROM are never assigned. Every write is read back; backups (original, before each session, manual) and restore. The QwertyKey75 answers `0x04` (get one key) with junk, so keys are read back from the keymap buffer
+- [x] VIA macros (saved with the VIA app's sequence: plain chunk writes leave the QwertyKey75's buffer reading FF), lighting effects (channels 1/2/3/5)
+- [x] Generic schema: `Keymap` (QMK keycodes or a fixed action list, for mouse buttons) and `Macro` kinds, stored on the device so profiles leave them alone. No mouse module uses them yet
 
 **Done when:** the QwertyKey75 keymap can be edited without the VIA web app.
+
+Checked on the dev machine 2026-12-04: definition loaded from file; lighting changes kept after replug; a key remapped (from the CLI and from the window), typed correctly after replug, then undone; a macro typed "hi" and was cleared; backups listed and the original restored. Budgets met with the window open (UI 11.7 MB private; service binary 7.8 MB of its 8 MB budget).
 
 ### Phase 9 — Quality + vendor app coexistence
 
