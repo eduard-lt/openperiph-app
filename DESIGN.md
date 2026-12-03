@@ -320,6 +320,8 @@ Each `SettingKind` maps to exactly **one** component. Modules choose the kind an
 | `Toggle` | **ToggleRow**: switch | Switch 40 × 20 on the right with an "On"/"Off" text beside it, so state never relies on fill colour alone | role switch, checked state, name = label |
 | `Choice(options)` | **ChoiceRow**: segmented *or* menu | Segmented control (equal-width segments) when ≤ 4 options, each ≤ 10 characters, **and** it fits the row at the current text size; otherwise a menu button (ComboBox). Same component, same value | Segmented: radio group, one tab stop, arrows move and select. Menu: combobox |
 | `Info` | **InfoRow**: read-only value | Value right-aligned in `text-2`, selectable. Identifiers (`mono`) in code type with a Copy button that confirms with a check for 1.5 s | Text with its label; Copy button named "Copy <label>" |
+| `Keymap` | **KeymapRow**: summary + **Edit keymap** | Description "4 layers · changes are saved on the keyboard"; the button (chevron) opens the Keymap page (§ Keymaps and macros) | Button named "Edit keymap", described by the label |
+| `Macro` | **MacroRow**: summary + **Edit macros** | Description "3 of 16 used · 142 of 1024 bytes"; the button opens the Macros page | Button named "Edit macros" |
 | `Color` | **ColorRow**: swatch button + popover | 24 px swatch + hex. Popover (264 px, level 2): saturation/value area, hue strip, hex field, 8 presets. Applies on release; Esc restores the previous colour | Button "Logo colour, current #00FF6A"; area and hue are sliders with value text; presets a radio group |
 
 Planned schema fields (Phase 4) and how the UI uses them: `section` → groups rows under a heading, module order kept; `order` → order within a section; `unit` → number field suffix and value text; `description` → caption under the label; `advanced` → hidden under a "More settings" disclosure at the end of the section; `icon` → unused on rows for now (kept for the tray). Proposed addition: **`quick: bool`** — the shell shows quick settings in the tray popup (at most 4 across all devices).
@@ -382,6 +384,30 @@ A white-only device (G610) gets Effect and Brightness, no Colour. A device that 
 
 Lighting rows are never quick settings, and the tray popup doesn't show them. Profiles remember them like any setting, so a zone switched off in the "Work" profile comes back off.
 
+### Keymaps and macros
+
+A keyboard that speaks VIA (PLAN.md Phase 8) can be remapped without the VIA web app. Mockups: `app.html#device/qk75`, `#device/qk75/nodef`, `#device/qk75/nodef-404`, `#keymap/qk75` (states `layer1`, `layers`, `any`, `error`, `backups`), `#macros/qk75` (state `error`).
+
+**The definition.** VIA keyboards describe their layout and lighting menus in a JSON *definition*. OpenPeriph keeps one per USB ID. Until it has one, the device page shows an info banner, first after the header: "OpenPeriph needs this keyboard’s VIA definition" + one sentence + **Load from file…** (primary) and **Download** (subtle; fetches it from the VIA library, only when pressed). If the library doesn’t have it, the banner says so and keeps only **Load from file…**. Without a definition the keyboard still shows what the protocol alone gives (standard lighting rows, if any). About gains a row "Keyboard definition: QwertyKey75 · from file qk75.json, 3 Dec" with **Change…** and **Remove**. A definition for another USB ID, or one that isn’t a VIA v3 definition, is refused with the reason under the banner.
+
+**Device page.** The keymap and macros are one section, **Keys**, of two rows (KeymapRow, MacroRow), followed by the lighting the definition describes, as ordinary rows (§ Lighting; a lighting control appears only for the effects that use it, like Colour). Keymaps and macros are stored on the keyboard itself, so profiles don’t include them; lighting rows are in profiles as usual.
+
+**Keymap page** (breadcrumb "QwertyKey75 ›", title "Keymap"; same page width as every page):
+
+1. Header actions: **Undo** (subtle, Ctrl+Z, the last 50 changes of this visit, each written back like any change) and **Backups…**.
+2. **Layer** segmented control (Layer 0 … n−1).
+3. The keyboard, drawn from the definition’s layout and scaled to fit the page: keys are 4 px-radius buttons on `bg-mica` with the keycode’s short label in caption size; a transparent key (falls through to the layer below) shows ▽ in `text-3`; the selected key gets the accent ring and `accent-subtle` fill; a key that differs from the original keymap carries a 5 px accent dot, so changes are visible at a glance. Only the layout options the keyboard reports are drawn.
+4. A status line: "**Caps** on layer 0 is **Ctrl**" on the left; on the right "Saved to the keyboard" (`ok-text`, check icon) after a write, or the error in `crit-text`.
+5. The **keycode picker**: a search field, then category tabs (Basic, Modifiers, Media, Layers, Lighting, Macros, Keyboard, Any) over a grid of keycode buttons. *Keyboard* lists the definition’s own keycodes. *Layers* asks for the layer (a segmented Layer control) and, for LT, the key, then **Assign**. *Any* takes a QMK name (`LCTL(KC_C)`, `LT(1,KC_SPC)`) or a hex code, explained as it’s typed ("Space when tapped, layer 1 while held"). Keys that restart the keyboard into its bootloader, or reset its memory, are never offered and are refused when typed.
+
+Picking a keycode writes it at once, as everywhere in OpenPeriph (no Save button), then moves the selection to the next key. Every write is read back: if the keyboard didn’t keep it, the old keycode is put back and the status line says so ("The keyboard didn’t keep the change to Del on layer 1, so it was put back.").
+
+**Backups** (dialog, level 2, 520 px): OpenPeriph keeps the keymap and macros it first found (**Original**, never overwritten), a copy before each editing session (the last 10) and copies made with **Back up now**. Each has **Restore…**; restoring is destructive, so it asks first (§ Dialogs: "Restore the original keymap?" + what changes back, "The current keymap is backed up first"), then writes only the keys that differ.
+
+**Macros page** (breadcrumb, title "Macros", one sentence): a meter of the keyboard’s macro memory ("142 of 1,024 bytes", 4 px bar) and one row per slot, M0 … M15, each a monospaced text field in VIA’s own macro syntax, explained in a footnote: text types as is, `{KC_F5}` taps a key, `{KC_LCTL,KC_C}` presses keys together, `{+KC_LSFT}` / `{-KC_LSFT}` hold and release, `{100}` waits 100 ms. A change is checked as it’s typed and saved on Enter or when the field loses focus; a mistake is shown under the field (`crit-text`, "A { isn’t closed. Write `\{` for a literal brace.") and nothing is written. A macro that wouldn’t fit in memory is refused the same way.
+
+**Keyboard and screen readers.** The keyboard is one tab stop; arrow keys move between keys by position, Enter moves to the picker, Esc back to the key. Each key is a button named "Layer 1, Caps Lock key, assigned Control" (plus ", changed"). Picker categories are tabs (one tab stop, arrows move); the grid is a listbox. The status line is a live region.
+
 ### Tray popup
 
 Opens on tray left-click, closes on Esc, focus loss or a second click. Battery devices as 52 px rows (40 px ring, name, status text, large percentage). Profiles and Quick settings use the normal row components in groups, each under a caption heading; a write-only setting's row says "· last set" after the device name. At large text sizes the footer note wraps above the button. Other devices as compact 36 px rows. Every row opens the device in the main window.
@@ -399,7 +425,7 @@ Implementation note: the service (`openperiphd`) shows it, because the UI proces
 
 ### Dialogs
 
-Only for destructive confirmations (remove module). Title as a question, one sentence of consequence, **Cancel** focused by default, destructive action on the right. Esc cancels.
+Only for destructive confirmations (remove module, restore a keymap backup) and the keymap Backups list. Title as a question, one sentence of consequence, **Cancel** focused by default, destructive action on the right. Esc cancels.
 
 ### Motion
 

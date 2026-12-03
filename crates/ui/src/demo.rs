@@ -52,6 +52,7 @@ fn dev(
         usb_id: usb,
         quick: vec![],
         profiles: None,
+        definition: None,
     }
 }
 

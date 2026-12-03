@@ -122,6 +122,11 @@ fn every_message_round_trips() {
         usb_id: Some((0x1038, 0x22a1)),
         quick: vec![Setting::new("sidetone", "Sidetone", SettingKind::Toggle)],
         profiles: Some(profiles()),
+        definition: Some(DefinitionStatus {
+            name: Some("QwertyKey75".into()),
+            source: Some("file qk75.json 2026-12-03".into()),
+            error: None,
+        }),
     };
     let requests = [
         Request::ListDevices,
@@ -166,6 +171,33 @@ fn every_message_round_trips() {
         Request::DeleteProfile {
             device: "d".into(),
             name: "Office".into(),
+        },
+        Request::SetDefinition {
+            device: "d".into(),
+            json: "{}".into(),
+            source: "file x.json".into(),
+        },
+        Request::RemoveDefinition { device: "d".into() },
+        Request::ListBackups { device: "d".into() },
+        Request::Backup { device: "d".into() },
+        Request::RestoreBackup {
+            device: "d".into(),
+            name: "original".into(),
+        },
+        Request::Set {
+            device: "d".into(),
+            setting: "keymap".into(),
+            value: Value::Keymap(vec![vec![0x29, 0x5221]]),
+        },
+        Request::Set {
+            device: "d".into(),
+            setting: "macros".into(),
+            value: Value::Macros(vec![vec![
+                MacroStep::Text("Hi".into()),
+                MacroStep::Tap(0x28),
+                MacroStep::Delay(100),
+                MacroStep::Raw(vec![1, 5]),
+            ]]),
         },
     ];
     for (id, request) in requests.into_iter().enumerate() {
@@ -220,7 +252,72 @@ fn every_message_round_trips() {
                     value: None,
                     error: Some("device is off".into()),
                 },
+                SettingState {
+                    setting: Setting::new(
+                        "keymap",
+                        "Keymap",
+                        SettingKind::Keymap(KeymapSpec {
+                            layers: 1,
+                            keys: vec![KeySpec {
+                                x: 0.0,
+                                y: 0.0,
+                                w: 1.25,
+                                h: 1.0,
+                                row: 0,
+                                col: 1,
+                                label: None,
+                            }],
+                            keycodes: KeycodeSet::Qmk {
+                                protocol: 11,
+                                custom: vec![CustomKey {
+                                    name: "BT1".into(),
+                                    title: "Bluetooth 1".into(),
+                                }],
+                                macros: 16,
+                                lighting: true,
+                            },
+                        }),
+                    ),
+                    value: Some(Value::Keymap(vec![vec![0x29]])),
+                    error: None,
+                },
+                SettingState {
+                    setting: Setting::new(
+                        "buttons",
+                        "Buttons",
+                        SettingKind::Keymap(KeymapSpec {
+                            layers: 1,
+                            keys: vec![],
+                            keycodes: KeycodeSet::List(vec![KeyAction {
+                                code: 1,
+                                label: "Left click".into(),
+                            }]),
+                        }),
+                    ),
+                    value: None,
+                    error: None,
+                },
+                SettingState {
+                    setting: Setting::new(
+                        "macros",
+                        "Macros",
+                        SettingKind::Macro(MacroSpec {
+                            count: 16,
+                            bytes: 1024,
+                            protocol: 11,
+                        }),
+                    ),
+                    value: Some(Value::Macros(vec![vec![]])),
+                    error: None,
+                },
             ],
+        },
+        Reply::Backups {
+            backups: vec![BackupInfo {
+                name: "original".into(),
+                kind: "original".into(),
+                taken: 1_764_790_000,
+            }],
         },
         Reply::Value {
             value: Value::Bool(true),

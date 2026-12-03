@@ -87,7 +87,7 @@ pub(crate) fn build_service(
     events: Sender<Event>,
     waker: Waker,
 ) -> Result<Service> {
-    Ok(Service::new(
+    let service = Service::new(
         openperiph_builtin::builtin_modules(),
         HidHost::new().context("opening HID")?,
         Settings {
@@ -108,5 +108,9 @@ pub(crate) fn build_service(
         events,
         waker,
     )
-    .with_store(Box::new(modules::Modules::detect())))
+    .with_store(Box::new(modules::Modules::detect()));
+    Ok(match modules::Definitions::detect() {
+        Some(d) => service.with_definitions(Box::new(d)),
+        None => service,
+    })
 }

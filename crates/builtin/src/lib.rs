@@ -31,6 +31,10 @@ pub struct ModuleDirs {
     pub cache: Option<PathBuf>,
     /// Module key-value storage.
     pub storage: Option<PathBuf>,
+    /// VIA keyboard definitions (`<vvvv>-<pppp>.json`).
+    pub keyboards: Option<PathBuf>,
+    /// Keymap backups, one folder per device.
+    pub backups: Option<PathBuf>,
 }
 
 impl ModuleDirs {
@@ -56,7 +60,9 @@ impl ModuleDirs {
             bundled,
             installed: config.as_ref().map(|c| c.join("modules")),
             cache: local.map(|l| l.join("cache").join("modules")),
-            storage: config.map(|c| c.join("module-data")),
+            storage: config.as_ref().map(|c| c.join("module-data")),
+            keyboards: config.as_ref().map(|c| c.join("keyboards")),
+            backups: config.map(|c| c.join("backups")),
         }
     }
 }
@@ -104,6 +110,18 @@ pub struct Found {
 /// Ids of the built-in modules; no WASM module may take one.
 pub const BUILT_IN: &[&str] = &["via", "ddc", "hid-battery"];
 
+/// The VIA module's files, if both folders are known.
+#[cfg(feature = "via")]
+pub fn via_store(dirs: &ModuleDirs) -> Option<via::Store> {
+    Some(via::Store {
+        keyboards: dirs.keyboards.clone()?,
+        backups: dirs.backups.clone()?,
+    })
+}
+
+#[cfg(feature = "via")]
+pub use openperiph_module_via as via;
+
 /// Every module, in discovery order (the CLI's view).
 pub fn modules() -> Vec<Box<dyn Module>> {
     let mut v: Vec<Box<dyn Module>> = Vec::new();
@@ -120,12 +138,20 @@ pub fn modules() -> Vec<Box<dyn Module>> {
 /// The modules compiled into OpenPeriph. They come after the WASM modules
 /// in discovery, so a device with its own module is listed before the
 /// generic battery reader.
-// Entries depend on cargo features, so the vec can't be built with `vec![]`.
-#[allow(unused_mut, clippy::vec_init_then_push)]
 pub fn builtin_modules() -> Vec<Box<dyn Module>> {
+    builtin_modules_in(&ModuleDirs::detect())
+}
+
+/// [`builtin_modules`] with their files in `dirs` (VIA definitions and
+/// keymap backups).
+// Entries depend on cargo features, so the vec can't be built with `vec![]`.
+#[allow(unused_mut, clippy::vec_init_then_push, unused_variables)]
+pub fn builtin_modules_in(dirs: &ModuleDirs) -> Vec<Box<dyn Module>> {
     let mut v: Vec<Box<dyn Module>> = Vec::new();
     #[cfg(feature = "via")]
-    v.push(Box::new(openperiph_module_via::ViaModule::default()));
+    v.push(Box::new(openperiph_module_via::ViaModule::with_store(
+        via_store(dirs),
+    )));
     #[cfg(feature = "ddc")]
     v.push(Box::new(openperiph_module_ddc::DdcModule::default()));
     #[cfg(feature = "hid-battery")]

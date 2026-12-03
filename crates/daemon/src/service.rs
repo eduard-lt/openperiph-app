@@ -211,6 +211,8 @@ struct Entry {
     profiles: bool,
     /// The last apply couldn't finish; try again when the device answers.
     retry_apply: bool,
+    /// Which definition file the device uses (VIA keyboards), at open.
+    definition: Option<openperiph_core::DefinitionStatus>,
 }
 
 impl Entry {
@@ -230,6 +232,7 @@ impl Entry {
             } else {
                 None
             },
+            definition: self.definition.clone(),
         }
     }
 
@@ -256,6 +259,14 @@ pub trait ModuleStore: Send {
     /// Install; returns the module's id.
     fn install(&self, path: &Path, approve: bool) -> anyhow::Result<String>;
     fn remove(&self, id: &str) -> anyhow::Result<()>;
+}
+
+/// Keyboard definition files (VIA JSON), kept per VID:PID. The VIA
+/// module's store in the service; a fake in tests.
+pub trait DefinitionStore: Send {
+    /// Check and keep a definition; refuses one for another VID:PID.
+    fn save(&self, vid: u16, pid: u16, json: &str, source: &str) -> anyhow::Result<()>;
+    fn remove(&self, vid: u16, pid: u16) -> anyhow::Result<()>;
 }
 
 /// An installed module and where it came from.
@@ -291,6 +302,7 @@ pub struct Service {
     /// HID products with a vendor-defined interface that no module claimed.
     unknown: Vec<UnknownDevice>,
     profiles: Store,
+    definitions: Option<Box<dyn DefinitionStore>>,
 }
 
 impl Service {
@@ -320,7 +332,14 @@ impl Service {
             next_worker: 0,
             subscribers: HashMap::new(),
             unknown: Vec::new(),
+            definitions: None,
         }
+    }
+
+    /// Keep keyboard definitions in `definitions`.
+    pub fn with_definitions(mut self, definitions: Box<dyn DefinitionStore>) -> Self {
+        self.definitions = Some(definitions);
+        self
     }
 
     /// Use installed modules from `store` (loaded now).
@@ -357,6 +376,7 @@ impl Service {
             .iter()
             .map(|i| i.module.as_ref())
             .chain(self.modules.iter().map(|m| m.as_ref()));
+        let mut found = Vec::new();
         for m in modules {
             let class = DeviceClass::of(m.manifest());
             if !classes.contains(&class) {
@@ -369,53 +389,10 @@ impl Service {
                     continue;
                 }
             };
-            for device in devices {
-                let info = device.info().clone();
-                // Descriptors need no I/O; values do, and the worker reads those.
-                let descriptors = device.settings();
-                let quick = descriptors
-                    .iter()
-                    .filter(|s| s.quick)
-                    .map(openperiph_ipc::Setting::from)
-                    .collect();
-                let has_profiles = descriptors
-                    .iter()
-                    .any(|s| s.kind != openperiph_core::SettingKind::Info);
-                self.next_worker += 1;
-                match Worker::spawn(
-                    self.next_worker,
-                    device,
-                    self.settings.battery_poll,
-                    self.settings.watch.clone(),
-                    class == DeviceClass::Monitor,
-                    self.events.clone(),
-                    self.waker.clone(),
-                ) {
-                    Ok(worker) => {
-                        let entry = Entry {
-                            info,
-                            class,
-                            worker,
-                            battery: None,
-                            offline: false,
-                            quick,
-                            profiles: has_profiles,
-                            retry_apply: false,
-                        };
-                        if has_profiles {
-                            // The first thing the worker does: put the
-                            // active profile back.
-                            let values = self
-                                .profiles
-                                .open(&entry.info.id, &entry.info.name)
-                                .active_values();
-                            entry.apply(values, false);
-                        }
-                        self.entries.push(entry);
-                    }
-                    Err(e) => warn!(device = %info.id, "could not start worker: {e}"),
-                }
-            }
+            found.extend(devices.into_iter().map(|d| (d, class)));
+        }
+        for (device, class) in found {
+            self.start(device, class);
         }
         info!(
             devices = self.entries.len(),
@@ -460,6 +437,107 @@ impl Service {
         for device in added {
             self.broadcast(Notice::DeviceAdded { device });
         }
+    }
+
+    /// Start a worker for a device that was just discovered.
+    fn start(&mut self, device: Box<dyn openperiph_core::Device>, class: DeviceClass) {
+        let info = device.info().clone();
+        // Descriptors need no I/O; values do, and the worker reads those.
+        let descriptors = device.settings();
+        let definition = device.definition();
+        let quick = descriptors
+            .iter()
+            .filter(|s| s.quick)
+            .map(openperiph_ipc::Setting::from)
+            .collect();
+        let has_profiles = descriptors
+            .iter()
+            .any(|s| s.kind != openperiph_core::SettingKind::Info && !s.kind.stored_on_device());
+        self.next_worker += 1;
+        match Worker::spawn(
+            self.next_worker,
+            device,
+            self.settings.battery_poll,
+            self.settings.watch.clone(),
+            class == DeviceClass::Monitor,
+            self.events.clone(),
+            self.waker.clone(),
+        ) {
+            Ok(worker) => {
+                let entry = Entry {
+                    info,
+                    class,
+                    worker,
+                    battery: None,
+                    offline: false,
+                    quick,
+                    profiles: has_profiles,
+                    retry_apply: false,
+                    definition,
+                };
+                if has_profiles {
+                    // The first thing the worker does: put the active
+                    // profile back.
+                    let values = self
+                        .profiles
+                        .open(&entry.info.id, &entry.info.name)
+                        .active_values();
+                    entry.apply(values, false);
+                }
+                self.entries.push(entry);
+            }
+            Err(e) => warn!(device = %info.id, "could not start worker: {e}"),
+        }
+    }
+
+    /// A device's definition changed: save or remove it, then open HID
+    /// devices again so the device picks it up. Clients see the device
+    /// go and come back, so they read it afresh.
+    fn definition_request(
+        &mut self,
+        device: &str,
+        json: Option<(String, String)>,
+        reply: Responder,
+    ) {
+        let Some(e) = self.entries.iter().find(|e| e.info.id == device) else {
+            return reply.err(format!("no device '{device}'"));
+        };
+        if e.definition.is_none() {
+            return reply.err(format!(
+                "'{}' doesn't use keyboard definitions",
+                e.info.name
+            ));
+        }
+        let Some((vid, pid)) = e.info.usb_id else {
+            return reply.err("this device has no USB id");
+        };
+        let Some(store) = &self.definitions else {
+            return reply.err("this OpenPeriph can't keep keyboard definitions");
+        };
+        let result = match &json {
+            Some((json, source)) => store.save(vid, pid, json, source),
+            None => store.remove(vid, pid),
+        };
+        if let Err(e) = result {
+            return reply.err(format!("{e:#}"));
+        }
+        info!(
+            device,
+            removed = json.is_none(),
+            "keyboard definition changed"
+        );
+        self.rescan(&[DeviceClass::Hid]);
+        let again: Vec<DeviceSummary> = self
+            .entries
+            .iter()
+            .filter(|e| e.info.usb_id == Some((vid, pid)))
+            .map(|e| e.summary(&self.profiles))
+            .collect();
+        for d in again {
+            self.broadcast(Notice::DeviceRemoved { id: d.id.clone() });
+            self.broadcast(Notice::DeviceAdded { device: d });
+        }
+        reply.ok(Reply::Done);
     }
 
     fn broadcast(&mut self, event: Notice) {
@@ -785,6 +863,17 @@ impl Service {
             | Request::NewProfile { .. }
             | Request::RenameProfile { .. }
             | Request::DeleteProfile { .. }) => self.profile_request(r, reply),
+            Request::SetDefinition {
+                device,
+                json,
+                source,
+            } => self.definition_request(&device, Some((json, source)), reply),
+            Request::RemoveDefinition { device } => self.definition_request(&device, None, reply),
+            Request::ListBackups { device } => self.to_worker(&device, reply, Command::Backups),
+            Request::Backup { device } => self.to_worker(&device, reply, Command::Backup),
+            Request::RestoreBackup { device, name } => {
+                self.to_worker(&device, reply, |r| Command::Restore(name, r))
+            }
             other => return Some((other, reply)),
         }
         None
@@ -796,7 +885,12 @@ impl Service {
         };
         if let Err(cmd) = e.worker.send(cmd(reply)) {
             let reply = match cmd {
-                Command::Settings(r) | Command::Get(_, r) | Command::Set(_, _, r) => r,
+                Command::Settings(r)
+                | Command::Get(_, r)
+                | Command::Set(_, _, r)
+                | Command::Backups(r)
+                | Command::Backup(r)
+                | Command::Restore(_, r) => r,
                 Command::Apply(_) => return,
             };
             reply.err(format!("'{device}' is not available"));
@@ -1060,10 +1154,32 @@ mod tests {
     /// Devices currently "plugged in": (id, battery), and every write any
     /// of them received ("m1 dpi=1600").
     #[derive(Clone, Default)]
+    /// Devices whose id starts with "kb" are keyboards that use a
+    /// definition: the third field is the stored one's name.
     struct Plugged(
         Shared<Vec<(String, Shared<Option<Battery>>)>>,
         Shared<Vec<String>>,
+        Shared<Option<String>>,
     );
+
+    /// Keeps a "definition" (its text is its name) in a `Plugged`;
+    /// refuses the text "bad".
+    struct FakeDefinitions(Shared<Option<String>>);
+
+    impl DefinitionStore for FakeDefinitions {
+        fn save(&self, vid: u16, pid: u16, json: &str, _source: &str) -> Result<()> {
+            assert_eq!((vid, pid), (0x320F, 0x5055));
+            if json == "bad" {
+                bail!("not a VIA definition");
+            }
+            *self.0.lock().unwrap() = Some(json.into());
+            Ok(())
+        }
+        fn remove(&self, _vid: u16, _pid: u16) -> Result<()> {
+            *self.0.lock().unwrap() = None;
+            Ok(())
+        }
+    }
 
     impl Plugged {
         fn plug(&self, id: &str, battery: Option<Battery>) -> Shared<Option<Battery>> {
@@ -1116,7 +1232,13 @@ mod tests {
                 .unwrap()
                 .iter()
                 .map(|(id, battery)| {
+                    let kb = id.starts_with("kb");
                     Box::new(FakeDevice {
+                        definition: kb.then(|| openperiph_core::DefinitionStatus {
+                            name: self.plugged.2.lock().unwrap().clone(),
+                            source: None,
+                            error: None,
+                        }),
                         info: DeviceInfo {
                             id: id.clone(),
                             name: format!("Device {id}"),
@@ -1127,7 +1249,7 @@ mod tests {
                                 DeviceKind::Mouse
                             },
                             module: self.manifest.id,
-                            usb_id: None,
+                            usb_id: kb.then_some((0x320F, 0x5055)),
                         },
                         battery: battery.clone(),
                         dpi: 800,
@@ -1142,6 +1264,7 @@ mod tests {
     /// A fresh one forgets everything: DPI back to 800, `mode` (write-only)
     /// unknown until set.
     struct FakeDevice {
+        definition: Option<openperiph_core::DefinitionStatus>,
         info: DeviceInfo,
         battery: Shared<Option<Battery>>,
         dpi: i64,
@@ -1152,6 +1275,9 @@ mod tests {
     impl Device for FakeDevice {
         fn info(&self) -> &DeviceInfo {
             &self.info
+        }
+        fn definition(&self) -> Option<openperiph_core::DefinitionStatus> {
+            self.definition.clone()
         }
         fn battery(&mut self) -> Result<Option<Battery>> {
             match *self.battery.lock().unwrap() {
@@ -1270,7 +1396,8 @@ mod tests {
             Box::new(notes.clone()),
             tx,
             Waker::new(|| {}),
-        );
+        )
+        .with_definitions(Box::new(FakeDefinitions(mice.2.clone())));
         Harness {
             service,
             rx,
@@ -1498,6 +1625,105 @@ mod tests {
                 other => panic!("not an event: {other:?}"),
             })
             .collect()
+    }
+
+    #[test]
+    fn a_new_definition_reopens_the_keyboard() {
+        let mut h = harness(SLOW);
+        h.mice.plug("kb1", None);
+        h.mice.plug("m1", None);
+        h.service.scan_all();
+        let rx = subscribe(&mut h, 1);
+        let definition = |h: &mut Harness| {
+            let Ok(Reply::Devices { devices, .. }) = ask(h, Request::ListDevices) else {
+                panic!()
+            };
+            let kb = devices.iter().find(|d| d.id == "kb1").unwrap();
+            assert!(devices
+                .iter()
+                .find(|d| d.id == "m1")
+                .unwrap()
+                .definition
+                .is_none());
+            kb.definition.clone().unwrap().name
+        };
+        assert_eq!(definition(&mut h), None);
+
+        let load = |json: &str| Request::SetDefinition {
+            device: "kb1".into(),
+            json: json.into(),
+            source: "file qk75.json".into(),
+        };
+        let err = ask(&mut h, load("bad")).unwrap_err();
+        assert!(err.contains("not a VIA definition"), "{err}");
+        assert!(events(&rx).is_empty());
+
+        assert!(matches!(ask(&mut h, load("Test75")), Ok(Reply::Done)));
+        assert_eq!(definition(&mut h).as_deref(), Some("Test75"));
+        // Clients see the keyboard go and come back, and nothing else.
+        let seen: Vec<String> = events(&rx)
+            .into_iter()
+            .map(|e| match e {
+                Notice::DeviceRemoved { id } => format!("- {id}"),
+                Notice::DeviceAdded { device } => format!(
+                    "+ {} {}",
+                    device.id,
+                    device.definition.and_then(|d| d.name).unwrap_or_default()
+                ),
+                other => format!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(seen, ["- kb1", "+ kb1 Test75"]);
+
+        let remove = Request::RemoveDefinition {
+            device: "kb1".into(),
+        };
+        assert!(matches!(ask(&mut h, remove), Ok(Reply::Done)));
+        assert_eq!(definition(&mut h), None);
+
+        let err = ask(
+            &mut h,
+            Request::SetDefinition {
+                device: "m1".into(),
+                json: "Test75".into(),
+                source: String::new(),
+            },
+        )
+        .unwrap_err();
+        assert!(err.contains("doesn't use keyboard definitions"), "{err}");
+    }
+
+    #[test]
+    fn backups_go_to_the_device() {
+        let mut h = harness(SLOW);
+        h.mice.plug("m1", None);
+        h.service.scan_all();
+        let Ok(Reply::Backups { backups }) = ask(
+            &mut h,
+            Request::ListBackups {
+                device: "m1".into(),
+            },
+        ) else {
+            panic!()
+        };
+        assert!(backups.is_empty());
+        let err = ask(
+            &mut h,
+            Request::RestoreBackup {
+                device: "m1".into(),
+                name: "original".into(),
+            },
+        )
+        .unwrap_err();
+        assert!(err.contains("nothing to restore"), "{err}");
+        let err = ask(
+            &mut h,
+            Request::Backup {
+                device: "m1".into(),
+            },
+        )
+        .unwrap_err();
+        assert!(err.contains("nothing to back up"), "{err}");
     }
 
     #[test]
@@ -2299,6 +2525,8 @@ mod tests {
                 installed: Some(root.join("home/modules")),
                 cache: None,
                 storage: None,
+                keyboards: None,
+                backups: None,
             },
             keys: vec![key.clone()],
         };

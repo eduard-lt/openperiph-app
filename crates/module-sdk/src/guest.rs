@@ -209,11 +209,11 @@ impl exp::GuestDevice for GuestDevice {
 
     fn wait_event(&self, timeout_ms: i32) -> Result<Option<wit::DeviceEvent>, String> {
         let e = self.0.borrow_mut().wait_event(timeout_ms).map_err(err)?;
-        Ok(e.map(|e| match e {
-            core_api::DeviceEvent::Battery(b) => wit::DeviceEvent::Battery(battery_to_wit(b)),
-            core_api::DeviceEvent::Offline => wit::DeviceEvent::Offline,
+        Ok(e.and_then(|e| match e {
+            core_api::DeviceEvent::Battery(b) => Some(wit::DeviceEvent::Battery(battery_to_wit(b))),
+            core_api::DeviceEvent::Offline => Some(wit::DeviceEvent::Offline),
             core_api::DeviceEvent::Setting { id, value } => {
-                wit::DeviceEvent::Setting((id.into(), value_to_wit(value)))
+                value_to_wit(value).map(|v| wit::DeviceEvent::Setting((id.into(), v)))
             }
         }))
     }
@@ -223,7 +223,7 @@ impl exp::GuestDevice for GuestDevice {
             .borrow()
             .settings()
             .into_iter()
-            .map(setting_to_wit)
+            .filter_map(setting_to_wit)
             .collect()
     }
 
@@ -237,7 +237,8 @@ impl exp::GuestDevice for GuestDevice {
     }
 
     fn get(&self, id: String) -> Result<wit::Value, String> {
-        self.0.borrow_mut().get(&id).map(value_to_wit).map_err(err)
+        let v = self.0.borrow_mut().get(&id).map_err(err)?;
+        value_to_wit(v).ok_or_else(|| NO_KEYMAPS.to_string())
     }
 
     fn set(&self, id: String, value: wit::Value) -> Result<(), String> {
@@ -267,15 +268,20 @@ fn battery_to_wit(b: core_api::Battery) -> wit::Battery {
     }
 }
 
-fn value_to_wit(v: core_api::Value) -> wit::Value {
+/// `None` for keymaps and macros: the module interface (WIT 0.1.0) can't
+/// carry them yet (PLAN.md Phase 8).
+fn value_to_wit(v: core_api::Value) -> Option<wit::Value> {
     use core_api::Value as V;
-    match v {
+    Some(match v {
         V::Int(i) => wit::Value::Int(i),
         V::Bool(b) => wit::Value::Boolean(b),
         V::Text(t) => wit::Value::Text(t),
         V::Color([r, g, b]) => wit::Value::Color(wit::Rgb { r, g, b }),
-    }
+        V::Keymap(_) | V::Macros(_) => return None,
+    })
 }
+
+const NO_KEYMAPS: &str = "keymaps and macros can't cross the module interface yet";
 
 fn value_from_wit(v: wit::Value) -> core_api::Value {
     use core_api::Value as V;
@@ -287,9 +293,10 @@ fn value_from_wit(v: wit::Value) -> core_api::Value {
     }
 }
 
-fn setting_to_wit(s: core_api::SettingDescriptor) -> wit::Setting {
+/// `None` for kinds WIT 0.1.0 doesn't have (keymaps, macros).
+fn setting_to_wit(s: core_api::SettingDescriptor) -> Option<wit::Setting> {
     use core_api::SettingKind as K;
-    wit::Setting {
+    Some(wit::Setting {
         id: s.id.into(),
         label: s.label.into(),
         kind: match s.kind {
@@ -298,6 +305,7 @@ fn setting_to_wit(s: core_api::SettingDescriptor) -> wit::Setting {
             K::Choice(o) => wit::SettingKind::Choice(o),
             K::Info => wit::SettingKind::Info,
             K::Color => wit::SettingKind::Color,
+            K::Keymap(_) | K::Macro(_) => return None,
         },
         section: s.section.into(),
         order: s.order,
@@ -312,5 +320,5 @@ fn setting_to_wit(s: core_api::SettingDescriptor) -> wit::Setting {
             setting: w.setting.into(),
             values: w.values.iter().map(|v| v.to_string()).collect(),
         }),
-    }
+    })
 }

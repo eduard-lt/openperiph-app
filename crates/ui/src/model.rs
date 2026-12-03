@@ -172,6 +172,16 @@ pub fn setting_data(device: &str, st: &SettingState, enabled: bool, rs: &RowStat
             d.color = Color::from_rgb_u8(c[0], c[1], c[2]);
             d.text = ss(hex(c));
         }
+        // Until the Keymap and Macros pages exist (DESIGN.md › Keymaps and
+        // macros): a read-only summary, like an Info row.
+        SettingKind::Keymap(_) | SettingKind::Macro(_) => {
+            d.kind = ss("info");
+            d.text = ss(st
+                .value
+                .as_ref()
+                .map(Value::to_string)
+                .unwrap_or_else(|| "–".into()));
+        }
     }
     // A setting the device couldn't read (and isn't merely write-only).
     if st.value.is_none() && !s.write_only && d.failed.is_empty() {
@@ -653,6 +663,7 @@ mod tests {
             usb_id: Some((0x1532, 0x00ab)),
             quick: vec![],
             profiles: None,
+            definition: None,
         }
     }
 

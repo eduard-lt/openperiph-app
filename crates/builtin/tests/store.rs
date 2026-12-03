@@ -50,6 +50,8 @@ impl Fixture {
                 installed: Some(self.root.join("installed")),
                 cache: None,
                 storage: None,
+                keyboards: None,
+                backups: None,
             },
             keys: vec![Key::from_base64(&self.pair.pk.to_base64()).unwrap()],
         }

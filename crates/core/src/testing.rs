@@ -219,10 +219,11 @@ impl HidTransport for ScriptedHid {
     }
 }
 
-/// Backend that hands out [`ScriptedHid`] devices by path. Each opens once.
+/// Backend that hands out [`ScriptedHid`] devices (or any other test
+/// transport) by path. Each opens once.
 #[derive(Default)]
 pub struct ScriptedBackend {
-    devices: RefCell<HashMap<CString, ScriptedHid>>,
+    devices: RefCell<HashMap<CString, Box<dyn HidTransport>>>,
     candidates: Vec<HidCandidate>,
 }
 
@@ -232,6 +233,11 @@ impl ScriptedBackend {
     }
 
     pub fn with_device(self, path: &str, hid: ScriptedHid) -> Self {
+        self.with_transport(path, Box::new(hid))
+    }
+
+    /// A device simulated by any transport (e.g. a fake keyboard firmware).
+    pub fn with_transport(self, path: &str, hid: Box<dyn HidTransport>) -> Self {
         self.devices
             .borrow_mut()
             .insert(CString::new(path).expect("path without NUL"), hid);
@@ -252,7 +258,7 @@ impl HidBackend for ScriptedBackend {
             .borrow_mut()
             .remove(path)
             .ok_or_else(|| anyhow!("no scripted device at {path:?} (or already opened)"))?;
-        Ok(Box::new(hid))
+        Ok(hid)
     }
 
     fn enumerate(&mut self) -> Result<Vec<HidCandidate>> {

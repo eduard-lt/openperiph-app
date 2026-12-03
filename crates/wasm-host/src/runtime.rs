@@ -639,8 +639,8 @@ fn value_from(v: wit::Value) -> Value {
     }
 }
 
-fn value_to(v: &Value) -> wit::Value {
-    match v {
+fn value_to(v: &Value) -> Result<wit::Value> {
+    Ok(match v {
         Value::Int(i) => wit::Value::Int(*i),
         Value::Bool(b) => wit::Value::Boolean(*b),
         Value::Text(t) => wit::Value::Text(t.clone()),
@@ -649,7 +649,11 @@ fn value_to(v: &Value) -> wit::Value {
             g: *g,
             b: *b,
         }),
-    }
+        // The module interface (WIT 0.1.0) has no keymaps or macros yet.
+        Value::Keymap(_) | Value::Macros(_) => {
+            bail!("WASM modules can't take keymaps or macros yet")
+        }
+    })
 }
 
 fn setting_from(module: &str, s: wit::Setting) -> Result<SettingDescriptor> {
@@ -743,7 +747,7 @@ impl Device for WasmDevice {
     }
 
     fn set(&mut self, id: &str, value: Value) -> Result<()> {
-        let v = value_to(&value);
+        let v = value_to(&value)?;
         let r = self.call(|s, d, r| d.call_set(s, r, id, &v))?;
         r.map_err(|e| anyhow!(e))
     }
