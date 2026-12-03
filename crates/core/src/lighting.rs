@@ -68,6 +68,10 @@ pub enum Effect {
     Spectrum,
 }
 
+/// Names of the effects that show the zone's colour ([`Effect::uses_color`]):
+/// the Colour row is shown only for these.
+pub const COLOR_EFFECTS: &[&str] = &["Static", "Breathing"];
+
 impl Effect {
     pub fn name(self) -> &'static str {
         match self {
@@ -110,8 +114,8 @@ pub fn settings(zone: Zone, effects: &[Effect], brightness: bool) -> Vec<Setting
         out.push(
             SettingDescriptor::new(zone.color, "Colour", SettingKind::Color)
                 .section(zone.section)
-                .describe("Used by Static and Breathing")
-                .icon("contrast"),
+                .icon("contrast")
+                .shown_when(zone.effect, COLOR_EFFECTS),
         );
     }
     if brightness {
@@ -180,6 +184,25 @@ mod tests {
 
         let mono = settings(z, &[Effect::Off, Effect::Spectrum], false);
         assert_eq!(mono.len(), 1, "no colour, no brightness");
+    }
+
+    #[test]
+    fn colour_is_shown_only_for_effects_that_use_it() {
+        let all = [
+            Effect::Off,
+            Effect::Static,
+            Effect::Breathing,
+            Effect::Spectrum,
+        ];
+        let named: Vec<&str> = all
+            .iter()
+            .filter(|e| e.uses_color())
+            .map(|e| e.name())
+            .collect();
+        assert_eq!(named, COLOR_EFFECTS);
+        let s = settings(zone!("logo", "Logo lighting"), &all, false);
+        let w = s[1].shown_when.as_ref().unwrap();
+        assert_eq!((w.setting, w.values), ("logo_effect", COLOR_EFFECTS));
     }
 
     #[test]

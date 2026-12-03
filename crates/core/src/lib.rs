@@ -103,6 +103,19 @@ pub struct SettingDescriptor {
     /// Cheap to write: the UI may apply a Range while the slider is dragged,
     /// not only on release.
     pub live: bool,
+    /// Shown only while another setting of the device has one of these
+    /// values (a lighting colour only for effects that use one). Hidden,
+    /// it keeps its value and is still saved and applied.
+    pub shown_when: Option<ShownWhen>,
+}
+
+/// See [`SettingDescriptor::shown_when`].
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ShownWhen {
+    /// Id of the other setting.
+    pub setting: &'static str,
+    /// Its values (Choice options) that show this one.
+    pub values: &'static [&'static str],
 }
 
 impl SettingDescriptor {
@@ -120,7 +133,14 @@ impl SettingDescriptor {
             quick: false,
             write_only: false,
             live: false,
+            shown_when: None,
         }
+    }
+
+    /// Show only while `setting` is one of `values`.
+    pub fn shown_when(mut self, setting: &'static str, values: &'static [&'static str]) -> Self {
+        self.shown_when = Some(ShownWhen { setting, values });
+        self
     }
 
     pub fn section(mut self, section: &'static str) -> Self {

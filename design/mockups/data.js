@@ -5,12 +5,19 @@
 // "Default"). `writeOnly` lists settings the device can't report. Values are mock.
 
 // Phase 5b: a lighting zone is a normal section of three rows (DESIGN.md › Lighting).
+// The Colour row shows only while the effect uses it (Static, Breathing).
 function lightingZone(key, section, effect, color, brightness) {
   return [
     { id: `${key}_effect`, label: 'Effect', section, kind: { Choice: ['Off', 'Static', 'Breathing', 'Spectrum'] }, value: effect },
-    { id: `${key}_color`, label: 'Colour', section, kind: { Color: {} }, value: color, description: 'Used by Static and Breathing' },
+    { id: `${key}_color`, label: 'Colour', section, kind: { Color: {} }, value: color, shownWhen: { setting: `${key}_effect`, values: ['Static', 'Breathing'] } },
     { id: `${key}_brightness`, label: 'Brightness', section, kind: { Range: { min: 0, max: 100, step: 1 } }, value: brightness, unit: '%' },
   ];
+}
+
+// Rows whose shownWhen condition holds (the UI's model::shown).
+function shownSettings(settings) {
+  return settings.filter((s) => !s.shownWhen
+    || s.shownWhen.values.includes(settings.find((o) => o.id === s.shownWhen.setting)?.value));
 }
 
 const DEVICES = [

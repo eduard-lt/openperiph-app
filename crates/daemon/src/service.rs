@@ -83,7 +83,7 @@ pub enum Event {
         /// The value before, when known (device changes).
         previous: Option<Value>,
         /// The setting's descriptor, for the overlay.
-        descriptor: Option<Setting>,
+        descriptor: Option<Box<Setting>>,
     },
     /// A worker finished putting saved values back ([`Command::Apply`]).
     Applied {
@@ -488,7 +488,7 @@ impl Service {
                             name: e.info.name.clone(),
                             kind: e.info.kind,
                             battery: e.battery,
-                            setting: descriptor,
+                            setting: *descriptor,
                             value: value.clone(),
                             previous,
                         };
@@ -1502,11 +1502,11 @@ mod tests {
             value: Value::Int(2200),
             source,
             previous,
-            descriptor: Some(openperiph_ipc::Setting::new(
+            descriptor: Some(Box::new(openperiph_ipc::Setting::new(
                 "dpi",
                 "DPI",
                 SettingKind::Toggle,
-            )),
+            ))),
         };
         // "Show changes made on the device" off: nothing.
         h.service
@@ -1767,6 +1767,72 @@ mod tests {
         applied(&mut h);
         assert_eq!(h.mice.writes(), ["m1 dpi=1600"]);
         assert_eq!(get(&mut h, "m1", "dpi"), Ok(Value::Int(1600)));
+    }
+
+    #[test]
+    fn a_mouse_waking_up_shows_at_the_next_watch() {
+        // Seen on hardware: the Razer took seconds to show it was back. The
+        // watch reads it every 2 s while the PC is in use; a read that works
+        // again checks the battery at once.
+        let watch = Watch {
+            enabled: Arc::new(std::sync::atomic::AtomicBool::new(true)),
+            active: Arc::new(|_| true),
+            every: Duration::from_millis(10),
+        };
+        let mut h = harness_with(SLOW, watch);
+        let level = h.mice.plug("m1", bat(60, false));
+        h.service.scan_all();
+        h.expect(bat(60, false));
+
+        *level.lock().unwrap() = Some(OFF);
+        pump_until(&mut h, |e| matches!(e, Event::BatteryUnknown { .. }));
+        *level.lock().unwrap() = bat(59, false);
+        let woke = Instant::now();
+        pump_until(&mut h, |e| matches!(e, Event::Battery { .. }));
+        // Not the 2 s offline poll.
+        assert!(
+            woke.elapsed() < Duration::from_secs(1),
+            "{:?}",
+            woke.elapsed()
+        );
+    }
+
+    #[test]
+    fn an_asleep_mouse_is_checked_as_soon_as_someone_uses_the_pc() {
+        // It fell asleep while nobody was using the PC: checked rarely, but
+        // the moment someone is (waking it), it is checked again.
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let active = Arc::new(AtomicBool::new(true));
+        let enabled = Arc::new(AtomicBool::new(true));
+        let flag = active.clone();
+        let watch = Watch {
+            enabled: enabled.clone(),
+            active: Arc::new(move |_| flag.load(Ordering::Relaxed)),
+            every: Duration::from_millis(10),
+        };
+        // A poll longer than the 2 s offline check.
+        let mut h = harness_with(Duration::from_secs(10), watch);
+        let level = h.mice.plug("m1", bat(60, false));
+        h.service.scan_all();
+        h.expect(bat(60, false));
+
+        *level.lock().unwrap() = Some(OFF);
+        pump_until(&mut h, |e| matches!(e, Event::BatteryUnknown { .. }));
+        // From here only the battery poll can see it (no DPI watch).
+        enabled.store(false, Ordering::Relaxed);
+        active.store(false, Ordering::Relaxed);
+        *level.lock().unwrap() = bat(59, false);
+        // Nobody about: not looked at for a while.
+        assert!(h.rx.recv_timeout(Duration::from_millis(2500)).is_err());
+        active.store(true, Ordering::Relaxed);
+        let woke = Instant::now();
+        h.expect(bat(59, false));
+        // At the next 2 s check, not 10 s after it fell asleep.
+        assert!(
+            woke.elapsed() < Duration::from_millis(2500),
+            "{:?}",
+            woke.elapsed()
+        );
     }
 
     #[test]

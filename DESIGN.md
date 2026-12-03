@@ -375,7 +375,7 @@ While the device is busy or off the whole group is disabled like the rows (50 %)
 Lighting has no components of its own (PLAN.md Phase 5b): each lighting zone of a device is an ordinary section, named after the zone ("Logo lighting", "Scroll wheel lighting", "Underglow lighting", "Backlight"), after the device's other sections and before About. Mockup: `app.html#device/basilisk`. A zone has up to three rows, only those the device supports:
 
 1. **Effect**: a ChoiceRow, normally segmented: Off · Static · Breathing · Spectrum (a device may offer fewer).
-2. **Colour**: a ColorRow, description "Used by Static and Breathing". It stays enabled under Off and Spectrum: a colour picked then is kept and shown as soon as Static or Breathing is picked, so choosing the colour first and the effect second works too. It never switches the effect by itself.
+2. **Colour**: a ColorRow, shown only while the effect uses it (Static, Breathing); under Off and Spectrum the row is hidden, since a control that does nothing reads as broken. Hidden, the colour is kept (and saved in the profile) and comes back with Static or Breathing. The row appears and disappears in place, without moving focus off the Effect row. It never switches the effect by itself. In the schema this is `SettingDescriptor::shown_when` (crates/core): any setting can be shown only for some values of another.
 3. **Brightness**: a RangeRow 0–100 %.
 
 A white-only device (G610) gets Effect and Brightness, no Colour. A device that can't report its lighting (G610) shows the usual "last set" footnote under each zone. A device with no brightness control (G502 HERO) gets Effect and Colour only. Mockups: `app.html#device/g610`, `#device/g502`.

@@ -182,6 +182,16 @@ pub fn setting_data(device: &str, st: &SettingState, enabled: bool, rs: &RowStat
     d
 }
 
+/// Whether a setting's row shows: hidden while the setting its
+/// `shown_when` names has another value.
+pub fn shown(states: &[SettingState], st: &SettingState) -> bool {
+    let Some(w) = &st.setting.shown_when else {
+        return true;
+    };
+    let other = states.iter().find(|x| x.setting.id == w.setting);
+    w.shows(other.and_then(|x| x.value.as_ref()))
+}
+
 /// Group settings by `section` (sections in the order they first appear),
 /// sort by `order` within a section (ties keep module order), and move
 /// `advanced` ones under "More settings".
@@ -200,8 +210,10 @@ pub fn sections(
     order
         .into_iter()
         .map(|name| {
-            let mut items: Vec<&SettingState> =
-                states.iter().filter(|s| s.setting.section == name).collect();
+            let mut items: Vec<&SettingState> = states
+                .iter()
+                .filter(|s| s.setting.section == name && shown(states, s))
+                .collect();
             items.sort_by_key(|s| s.setting.order);
             let write_only = items.iter().any(|s| s.setting.write_only);
             let (more, main): (Vec<_>, Vec<_>) = items.into_iter().partition(|s| s.setting.advanced);
@@ -838,6 +850,36 @@ mod tests {
         assert!(secs[1]
             .foot
             .contains("This headset can't report this setting"));
+    }
+
+    #[test]
+    fn a_colour_row_shows_only_for_effects_that_use_it() {
+        let d = device(DeviceKind::Mouse);
+        let effect = setting(
+            "logo_effect",
+            "Logo lighting",
+            SettingKind::Choice(vec!["Static".into(), "Spectrum".into()]),
+        );
+        let mut color = setting("logo_color", "Logo lighting", SettingKind::Color);
+        color.shown_when = Some(openperiph_ipc::ShownWhen {
+            setting: "logo_effect".into(),
+            values: vec!["Static".into(), "Breathing".into()],
+        });
+        let ids = |effect_value: Option<&str>| {
+            let states = vec![
+                st(effect.clone(), effect_value.map(|v| Value::Text(v.into()))),
+                st(color.clone(), Some(Value::Color([0, 80, 255]))),
+            ];
+            sections(&d, &states, true, &RowState::default())[0]
+                .rows
+                .iter()
+                .map(|r| r.id.to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(Some("Static")), ["logo_effect", "logo_color"]);
+        assert_eq!(ids(Some("Spectrum")), ["logo_effect"]);
+        // Effect unknown (couldn't be read): shown, rather than lost.
+        assert_eq!(ids(None), ["logo_effect", "logo_color"]);
     }
 
     #[test]

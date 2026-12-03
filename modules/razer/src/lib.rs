@@ -470,20 +470,34 @@ mod tests {
 
     #[test]
     fn real_capture() {
-        // Recorded with `openperiph capture 1532:00ab` on the dev machine.
+        // Recorded with `openperiph capture 1532:00ab` on the dev machine
+        // (2026-12-03, with lighting).
         let mut m = mouse(include_str!("../fixtures/basilisk-v3-pro.txt"));
         assert_eq!(
             m.battery().unwrap(),
             Some(Battery {
-                percent: 77,
+                percent: 29,
                 charging: false
             })
         );
-        assert_eq!(m.get("dpi").unwrap(), Value::Int(1600));
-        assert_eq!(
-            m.get("polling_rate").unwrap(),
-            Value::Text("1000 Hz".into())
-        );
+        assert_eq!(m.get("dpi").unwrap(), Value::Int(3200));
+        assert_eq!(m.get("polling_rate").unwrap(), Value::Text("500 Hz".into()));
+        // Lighting as set from the UI: logo static blue at 85 %, scroll
+        // wheel off (its colour is the kept default), underglow static green.
+        let lighting = [
+            ("logo_effect", Value::Text("Static".into())),
+            ("logo_color", Value::Color([0x00, 0x00, 0xFF])),
+            ("logo_brightness", Value::Int(85)),
+            ("scroll_wheel_effect", Value::Text("Off".into())),
+            ("scroll_wheel_color", Value::Color([0xFF, 0xFF, 0xFF])),
+            ("scroll_wheel_brightness", Value::Int(100)),
+            ("underglow_effect", Value::Text("Static".into())),
+            ("underglow_color", Value::Color([0x22, 0xEA, 0x22])),
+            ("underglow_brightness", Value::Int(100)),
+        ];
+        for (id, want) in lighting {
+            assert_eq!(m.get(id).unwrap(), want, "{id}");
+        }
     }
 
     #[test]

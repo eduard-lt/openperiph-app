@@ -8,6 +8,17 @@ import "../fonts/Inter-SemiBold.ttf";
 import "../fonts/Inter-Bold.ttf";
 
 export global Theme {
+    // Whether a control that just got focus shows its focus ring: on when
+    // it was reached with the keyboard (Tab), off when clicked, unchanged
+    // otherwise. Slint also refocuses a control when rows around it are
+    // inserted or removed (a lighting Colour row appearing); that must not
+    // turn the ring on (it showed as a stray dot).
+    pure public function keyboard-focus(reason: FocusReason, was: bool) -> bool {
+        if reason == FocusReason.tab-navigation { return true; }
+        if reason == FocusReason.pointer-click { return false; }
+        return was;
+    }
+
     in property <bool> dark;
     // Windows contrast theme: drop the palette, use the system colours.
     in property <bool> high-contrast;
