@@ -227,7 +227,7 @@ Checked on the dev machine on 2026-12-03:
 
 **Done when:** the QwertyKey75 keymap can be edited without the VIA web app.
 
-Checked on the dev machine 2026-12-04: definition loaded from file; lighting changes kept after replug; a key remapped (from the CLI and from the window), typed correctly after replug, then undone; a macro typed "hi" and was cleared; backups listed and the original restored. Budgets met with the window open (UI 11.7 MB private; service binary 7.8 MB of its 8 MB budget).
+Checked on the dev machine 2026-12-04: definition loaded from file; lighting changes kept after replug; a key remapped (from the CLI and from the window), typed correctly after replug, then undone; a macro typed "hi" and was cleared; backups listed and the original restored. Budgets met (`scripts/budget.ps1`, window on its first device page: UI 11.7 MB private; service binary 7.8 MB of its 8 MB budget).
 
 ### Phase 9 — Quality + vendor app coexistence
 
