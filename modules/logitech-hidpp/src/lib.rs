@@ -14,12 +14,13 @@
 //! feature index 0xFF (HID++ 2.0) or 0x8F (HID++ 1.0, e.g. no device in that
 //! slot). Messages with software id 0 are notifications the device pushes.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Result};
+use openperiph_core::lighting::{self, Effect, Part, Zone};
 use openperiph_core::{
-    Battery, Device, DeviceEvent, DeviceInfo, DeviceKind, HidCandidate, HidFilter, HidHost,
+    zone, Battery, Device, DeviceEvent, DeviceInfo, DeviceKind, HidCandidate, HidFilter, HidHost,
     HidTransport, Manifest, Module, SettingDescriptor, SettingKind, Value,
 };
 
@@ -41,6 +42,24 @@ const BATTERY_STATUS: u16 = 0x1000;
 const BATTERY_VOLTAGE: u16 = 0x1001;
 const UNIFIED_BATTERY: u16 = 0x1004;
 const ADJUSTABLE_DPI: u16 = 0x2201;
+const COLOR_LED_EFFECTS: u16 = 0x8070;
+
+// 0x8070 effect ids we offer (Solaar's table, checked on the G502 HERO):
+// 0x00 off, 0x01 static {colour @0}, 0x0A breathe {colour @0, period @3,
+// form @5, intensity @6}, 0x03 cycle {period @5, intensity @7}. Others
+// (wave, ripple, pulse…) aren't offered.
+const LED_EFFECTS: &[(Effect, u16)] = &[
+    (Effect::Off, 0x00),
+    (Effect::Static, 0x01),
+    (Effect::Breathing, 0x0A),
+    (Effect::Spectrum, 0x03),
+];
+const BREATHING_PERIOD_MS: u16 = 4000;
+const SPECTRUM_PERIOD_MS: u16 = 10_000;
+
+/// White-only keyboards: the colour is the white level, offered as
+/// brightness instead of a colour.
+const WHITE_ONLY: &[u16] = &[0xC333, 0xC338];
 
 pub struct HidppModule {
     manifest: Manifest,
@@ -52,7 +71,7 @@ impl Default for HidppModule {
             manifest: Manifest {
                 id: "logitech-hidpp",
                 name: "Logitech",
-                description: "Logitech HID++ 2.0 mice and keyboards: battery, DPI",
+                description: "Logitech HID++ 2.0 mice and keyboards: battery, DPI, lighting",
                 hid: vec![
                     HidFilter {
                         vendor_id: Some(VENDOR),
@@ -301,11 +320,112 @@ fn kind_from_type(t: u8) -> DeviceKind {
     }
 }
 
+/// Lighting through 0x8070 (colour LED effects).
+struct Lights {
+    index: u8,
+    zones: Vec<LightZone>,
+    /// The device reports its current effect (function 14). The G610
+    /// doesn't (error 0x07): its lighting is "last set".
+    readable: bool,
+    /// White-only: brightness instead of a colour.
+    white: bool,
+}
+
+struct LightZone {
+    zone: Zone,
+    number: u8,
+    /// Effect ids in the device's order; writes take the position.
+    ids: Vec<u16>,
+    offered: Vec<Effect>,
+}
+
+impl LightZone {
+    fn position(&self, effect: Effect) -> Option<u8> {
+        let id = LED_EFFECTS.iter().find(|e| e.0 == effect)?.1;
+        self.ids.iter().position(|&i| i == id).map(|p| p as u8)
+    }
+
+    /// The effect a current-effect reply names. Its byte holds whatever was
+    /// written last: an effect id when the device's own profile set it, the
+    /// position in the zone's list when the host did (seen on the G502).
+    fn effect_of(&self, v: u8) -> Option<Effect> {
+        let id = match self.ids.get(v as usize) {
+            Some(&id) => id,
+            None => v as u16,
+        };
+        LED_EFFECTS.iter().find(|e| e.1 == id).map(|e| e.0)
+    }
+}
+
+/// What was last set on a zone (all a write-only device can report), and
+/// the colour kept while the effect shows none.
+#[derive(Default, Clone, Copy)]
+struct ZoneState {
+    effect: Option<Effect>,
+    color: Option<[u8; 3]>,
+    brightness: Option<i64>,
+}
+
+/// Zones are named by their 0x8070 location (Solaar: 1 Primary, 2 Logo).
+fn light_zone(location: u16, kind: DeviceKind) -> Option<Zone> {
+    match (location, kind) {
+        (1, DeviceKind::Keyboard) => Some(zone!("backlight", "Backlight")),
+        (1, _) => Some(zone!("main", "Main lighting")),
+        (2, _) => Some(zone!("logo", "Logo lighting")),
+        _ => None,
+    }
+}
+
+/// Read the zones of 0x8070: getInfo (fn 0) gives the zone count,
+/// getZoneInfo (fn 1) each zone's location and effect count,
+/// getZoneEffectInfo (fn 2) each effect's id.
+fn open_lights(link: &mut Link, index: u8, kind: DeviceKind, pid: u16) -> Result<Lights> {
+    let count = link.call(index, 0, &[], CALL_TIMEOUT)?[0];
+    let mut zones = Vec::new();
+    for number in 0..count {
+        let z = link.call(index, 1, &[number, 0xFF, 0x00], CALL_TIMEOUT)?;
+        let location = u16::from_be_bytes([z[1], z[2]]);
+        let Some(zone) = light_zone(location, kind) else {
+            continue;
+        };
+        let mut ids = Vec::new();
+        for e in 0..z[3] {
+            let r = link.call(index, 2, &[number, e, 0x00], CALL_TIMEOUT)?;
+            ids.push(u16::from_be_bytes([r[2], r[3]]));
+        }
+        let offered: Vec<Effect> = LED_EFFECTS
+            .iter()
+            .filter(|e| ids.contains(&e.1))
+            .map(|e| e.0)
+            .collect();
+        if offered.len() > 1 {
+            zones.push(LightZone {
+                zone,
+                number,
+                ids,
+                offered,
+            });
+        }
+    }
+    let readable = match zones.first() {
+        Some(z) => link.call(index, 14, &[z.number], CALL_TIMEOUT).is_ok(),
+        None => false,
+    };
+    Ok(Lights {
+        index,
+        zones,
+        readable,
+        white: WHITE_ONLY.contains(&pid),
+    })
+}
+
 struct LogiDevice {
     info: DeviceInfo,
     link: Link,
     battery: Option<BatteryFeature>,
     dpi: Option<Dpi>,
+    lights: Option<Lights>,
+    lit: HashMap<u8, ZoneState>,
 }
 
 impl LogiDevice {
@@ -349,6 +469,11 @@ impl LogiDevice {
             None => None,
         };
 
+        let lights = match link.feature(COLOR_LED_EFFECTS)? {
+            Some(i) => Some(open_lights(&mut link, i, kind, c.product_id)?),
+            None => None,
+        };
+
         let index = link.index;
         Ok(Self {
             info: DeviceInfo {
@@ -370,12 +495,169 @@ impl LogiDevice {
             link,
             battery,
             dpi,
+            lights,
+            lit: HashMap::new(),
         })
     }
 
     fn dpi(&self) -> Result<Dpi> {
         self.dpi
             .ok_or_else(|| anyhow!("device has no adjustable DPI"))
+    }
+
+    /// The lighting zone (position in `lights.zones`) a setting belongs to.
+    fn light(&self, id: &str) -> Option<(usize, Part)> {
+        let lights = self.lights.as_ref()?;
+        lights
+            .zones
+            .iter()
+            .enumerate()
+            .find_map(|(i, z)| z.zone.part(id).map(|p| (i, p)))
+    }
+
+    /// A zone's effect and colour as the device reports them (function 14:
+    /// `zone, effect, 10 parameter bytes`); the colour is remembered.
+    fn read_light(&mut self, zi: usize) -> Result<(Effect, Option<[u8; 3]>)> {
+        let lights = self.lights.as_ref().expect("lights");
+        let (index, z) = (lights.index, &lights.zones[zi]);
+        let number = z.number;
+        let r = self.link.call(index, 14, &[number], CALL_TIMEOUT)?;
+        let Some(effect) = z.effect_of(r[1]) else {
+            bail!(
+                "the device shows an effect OpenPeriph doesn't know ({:#04x})",
+                r[1]
+            );
+        };
+        let color = effect.uses_color().then(|| [r[2], r[3], r[4]]);
+        let state = self.lit.entry(number).or_default();
+        state.effect = Some(effect);
+        if color.is_some() {
+            state.color = color;
+        }
+        Ok((effect, color))
+    }
+
+    /// Set a zone's effect (function 3: `zone, position, 10 parameter bytes,
+    /// persistence`; position in the zone's effect list, not the effect id).
+    fn write_light(&mut self, zi: usize, effect: Effect, [r, g, b]: [u8; 3]) -> Result<()> {
+        let lights = self.lights.as_ref().expect("lights");
+        let (index, z) = (lights.index, &lights.zones[zi]);
+        let Some(position) = z.position(effect) else {
+            bail!("this zone has no {} effect", effect.name());
+        };
+        let mut p = [0u8; 13];
+        p[0] = z.number;
+        p[1] = position;
+        let params = &mut p[2..12];
+        match effect {
+            Effect::Off => {}
+            Effect::Static => params[..3].copy_from_slice(&[r, g, b]),
+            Effect::Breathing => {
+                params[..3].copy_from_slice(&[r, g, b]);
+                params[3..5].copy_from_slice(&BREATHING_PERIOD_MS.to_be_bytes());
+                params[6] = 100;
+            }
+            Effect::Spectrum => {
+                params[5..7].copy_from_slice(&SPECTRUM_PERIOD_MS.to_be_bytes());
+                params[7] = 100;
+            }
+        }
+        p[12] = 0x01;
+        let number = z.number;
+        self.link.call(index, 3, &p, CALL_TIMEOUT)?;
+        let state = self.lit.entry(number).or_default();
+        state.effect = Some(effect);
+        Ok(())
+    }
+
+    /// The colour a zone's effect is drawn in: on a white-only device, the
+    /// white level of its brightness; otherwise the colour last seen or set,
+    /// else white.
+    fn color_of(&mut self, zi: usize) -> Result<[u8; 3]> {
+        let lights = self.lights.as_ref().expect("lights");
+        let (white, readable, number) = (lights.white, lights.readable, lights.zones[zi].number);
+        let state = self.lit.get(&number).copied().unwrap_or_default();
+        if white {
+            let level = lighting::percent_to_byte(state.brightness.unwrap_or(100));
+            return Ok([level; 3]);
+        }
+        if let Some(c) = state.color {
+            return Ok(c);
+        }
+        if readable {
+            if let (_, Some(c)) = self.read_light(zi)? {
+                return Ok(c);
+            }
+        }
+        Ok([0xFF; 3])
+    }
+
+    fn get_light(&mut self, zi: usize, part: Part) -> Result<Value> {
+        let lights = self.lights.as_ref().expect("lights");
+        let number = lights.zones[zi].number;
+        if lights.readable && part != Part::Brightness {
+            let (effect, color) = self.read_light(zi)?;
+            return Ok(match part {
+                Part::Effect => Value::Text(effect.name().into()),
+                _ => Value::Color(
+                    color
+                        .or(self.lit.get(&number).and_then(|s| s.color))
+                        .unwrap_or([0xFF; 3]),
+                ),
+            });
+        }
+        // Write-only: what was last set.
+        let state = self.lit.get(&number).copied().unwrap_or_default();
+        let value = match part {
+            Part::Effect => state.effect.map(|e| Value::Text(e.name().into())),
+            Part::Color => state.color.map(Value::Color),
+            Part::Brightness => state.brightness.map(Value::Int),
+        };
+        value.ok_or_else(|| anyhow!("the device does not report this; set it once"))
+    }
+
+    fn set_light(&mut self, zi: usize, part: Part, value: Value) -> Result<()> {
+        let lights = self.lights.as_ref().expect("lights");
+        let readable = lights.readable;
+        let offered = lights.zones[zi].offered.clone();
+        match (part, value) {
+            (Part::Effect, v) => {
+                let effect = Effect::parse(&v, &offered)?;
+                let color = self.color_of(zi)?;
+                self.write_light(zi, effect, color)
+            }
+            (Part::Color, Value::Color(c)) => self.redraw(zi, readable, |s| s.color = Some(c)),
+            (Part::Brightness, Value::Int(p)) => {
+                self.redraw(zi, readable, |s| s.brightness = Some(p.clamp(0, 100)))
+            }
+            (_, v) => bail!("can't set lighting to {v}"),
+        }
+    }
+
+    /// Store a new colour or brightness and show it at once if the current
+    /// effect uses it; otherwise it is kept for when one that does is
+    /// picked. The effect is read first: the read also notes the device's
+    /// colour, which the new one must replace.
+    fn redraw(
+        &mut self,
+        zi: usize,
+        readable: bool,
+        update: impl FnOnce(&mut ZoneState),
+    ) -> Result<()> {
+        let number = self.lights.as_ref().expect("lights").zones[zi].number;
+        let effect = if readable {
+            Some(self.read_light(zi)?.0)
+        } else {
+            self.lit.get(&number).and_then(|s| s.effect)
+        };
+        update(self.lit.entry(number).or_default());
+        match effect {
+            Some(e) if e.uses_color() => {
+                let color = self.color_of(zi)?;
+                self.write_light(zi, e, color)
+            }
+            _ => Ok(()),
+        }
     }
 }
 
@@ -420,6 +702,37 @@ impl Device for LogiDevice {
     }
 
     fn settings(&self) -> Vec<SettingDescriptor> {
+        let mut all = self.dpi_settings();
+        if let Some(l) = &self.lights {
+            for z in &l.zones {
+                // White-only: brightness (the white level), no colour.
+                // Colour devices: colour, and no brightness of their own.
+                let rows = lighting::settings(z.zone, &z.offered, l.white)
+                    .into_iter()
+                    .filter(|d| !(l.white && d.id == z.zone.color));
+                all.extend(rows.map(|d| if l.readable { d } else { d.write_only() }));
+            }
+        }
+        all
+    }
+
+    fn get(&mut self, id: &str) -> Result<Value> {
+        if let Some((zi, part)) = self.light(id) {
+            return self.get_light(zi, part);
+        }
+        self.get_dpi(id)
+    }
+
+    fn set(&mut self, id: &str, value: Value) -> Result<()> {
+        if let Some((zi, part)) = self.light(id) {
+            return self.set_light(zi, part, value);
+        }
+        self.set_dpi(id, value)
+    }
+}
+
+impl LogiDevice {
+    fn dpi_settings(&self) -> Vec<SettingDescriptor> {
         match self.dpi {
             Some(d) => vec![SettingDescriptor::new(
                 "dpi",
@@ -438,7 +751,7 @@ impl Device for LogiDevice {
         }
     }
 
-    fn get(&mut self, id: &str) -> Result<Value> {
+    fn get_dpi(&mut self, id: &str) -> Result<Value> {
         match id {
             "dpi" => {
                 let d = self.dpi()?;
@@ -449,7 +762,7 @@ impl Device for LogiDevice {
         }
     }
 
-    fn set(&mut self, id: &str, value: Value) -> Result<()> {
+    fn set_dpi(&mut self, id: &str, value: Value) -> Result<()> {
         match (id, value) {
             ("dpi", Value::Int(v)) => {
                 let d = self.dpi()?;
@@ -481,6 +794,7 @@ W 11 01 03 0a -> 11 01 03 0a 0f ..20
 W 11 01 03 1a 00 -> 11 01 03 1a 47 33 30 32 20 4c 49 47 48 54 53 50 45 45 44 00 ..20
 W 11 01 03 2a -> 11 01 03 2a 03 ..20
 W 11 01 0b 1a 00 -> 11 01 0b 1a 00 00 64 e0 32 64 00 ..20
+W 11 01 00 0a 80 70 -> 11 01 00 0a 00 ..20
 # slots 2..6 are empty
 W 11 02 00 1a 00 00 5a -> 10 02 8f 00 1a 09
 W 11 03 00 1a 00 00 5a -> 10 03 8f 00 1a 09
@@ -531,21 +845,109 @@ W 11 06 00 1a 00 00 5a -> 10 06 8f 00 1a 09
             k => panic!("{k:?}"),
         }
         assert_eq!(m.get("dpi").unwrap(), Value::Int(1600));
+        // Two lighting zones (location 1 main, 2 logo), read back. Zone 0
+        // was set by the mouse's own profile (effect id 0x0A), zone 1 by
+        // OpenPeriph (position 2 in its list): both are breathing.
+        let ids: Vec<_> = m.settings().iter().map(|s| (s.id, s.write_only)).collect();
+        assert_eq!(
+            ids,
+            [
+                ("dpi", false),
+                ("main_effect", false),
+                ("main_color", false),
+                ("logo_effect", false),
+                ("logo_color", false),
+            ]
+        );
+        let breathing = Value::Text("Breathing".into());
+        let cyan = Value::Color([0x00, 0xDC, 0xFF]);
+        assert_eq!(m.get("main_effect").unwrap(), breathing);
+        assert_eq!(m.get("main_color").unwrap(), cyan);
+        assert_eq!(m.get("logo_effect").unwrap(), breathing);
+        assert_eq!(m.get("logo_color").unwrap(), cyan);
+    }
+
+    fn g502(more: &str) -> Box<dyn Device> {
+        // The capture without its reads after discovery.
+        let fixture = include_str!("../fixtures/g502-hero-wired.txt");
+        let discovery: String = fixture
+            .lines()
+            .take_while(|l| !l.starts_with("W 11 ff 0a 2a"))
+            .map(|l| format!("{l}\n"))
+            .collect();
+        discover_real(&format!("{discovery}{more}"), 0xC08B, 0xFF00, 0x0002).remove(0)
+    }
+
+    #[test]
+    fn g502_colour_change_redraws_the_breathing_effect() {
+        // Breathing logo: a new colour is written at once, with the
+        // breathing period (4000 ms) and intensity 100.
+        let mut m = g502(
+            "\
+W 11 ff 02 ea 01 -> 11 ff 02 ea 01 02 00 dc ff 1f 40 ..20
+W 11 ff 02 3a 01 02 ff 00 00 0f a0 00 64 00 00 00 01 -> 11 ff 02 3a ..20
+W 11 ff 02 3a 01 03 00 00 00 00 00 27 10 64 00 00 01 -> 11 ff 02 3a ..20
+",
+        );
+        m.set("logo_color", Value::Color([0xFF, 0, 0])).unwrap();
+        // Spectrum is position 3 in the zone's list.
+        m.set("logo_effect", Value::Text("Spectrum".into()))
+            .unwrap();
     }
 
     #[test]
     fn real_capture_g610_keyboard_on_ff43() {
         // Recorded with `openperiph capture 046d:c333`: HID++ on page 0xFF43.
-        let devs = discover_real(
+        // The keyboard can't report its lighting (function 14 → error 7),
+        // and is white-only: brightness instead of colour.
+        let mut devs = discover_real(
             include_str!("../fixtures/g610-keyboard.txt"),
             0xC333,
             0xFF43,
             0x0602,
         );
         assert_eq!(devs.len(), 1);
-        assert_eq!(devs[0].info().name, "Logitech Gaming Keyboard G610");
-        assert_eq!(devs[0].info().kind, DeviceKind::Keyboard);
-        assert!(devs[0].settings().is_empty());
+        let k = &mut devs[0];
+        assert_eq!(k.info().name, "Logitech Gaming Keyboard G610");
+        assert_eq!(k.info().kind, DeviceKind::Keyboard);
+        let ids: Vec<_> = k.settings().iter().map(|s| (s.id, s.write_only)).collect();
+        assert_eq!(
+            ids,
+            [
+                ("backlight_effect", true),
+                ("backlight_brightness", true),
+                ("logo_effect", true),
+                ("logo_brightness", true),
+            ]
+        );
+        match &k.settings()[0].kind {
+            SettingKind::Choice(o) => assert_eq!(o, &["Off", "Static", "Breathing"]),
+            other => panic!("{other:?}"),
+        }
+        assert!(k.get("backlight_effect").is_err(), "unknown until set");
+    }
+
+    #[test]
+    fn g610_brightness_is_the_white_level() {
+        let fixture = format!(
+            "{}{}",
+            include_str!("../fixtures/g610-keyboard.txt"),
+            // 19 % = white level 0x30 (as tried on the dev machine)
+            "W 11 ff 0d 3a 00 01 30 30 30 00 00 00 00 00 00 00 01 -> 11 ff 0d 3a ..20\n\
+             W 11 ff 0d 3a 00 01 ff ff ff 00 00 00 00 00 00 00 01 -> 11 ff 0d 3a ..20\n",
+        );
+        let mut k = discover_real(&fixture, 0xC333, 0xFF43, 0x0602).remove(0);
+        // No effect known yet: brightness is kept, nothing written.
+        k.set("backlight_brightness", Value::Int(19)).unwrap();
+        k.set("backlight_effect", Value::Text("Static".into()))
+            .unwrap();
+        assert_eq!(k.get("backlight_brightness").unwrap(), Value::Int(19));
+        assert_eq!(
+            k.get("backlight_effect").unwrap(),
+            Value::Text("Static".into())
+        );
+        // Changing brightness under Static redraws it.
+        k.set("backlight_brightness", Value::Int(100)).unwrap();
     }
 
     #[test]

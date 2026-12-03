@@ -378,6 +378,8 @@ Lighting has no components of its own (PLAN.md Phase 5b): each lighting zone of 
 2. **Colour**: a ColorRow, description "Used by Static and Breathing". It stays enabled under Off and Spectrum: a colour picked then is kept and shown as soon as Static or Breathing is picked, so choosing the colour first and the effect second works too. It never switches the effect by itself.
 3. **Brightness**: a RangeRow 0–100 %.
 
+A white-only device (G610) gets Effect and Brightness, no Colour. A device that can't report its lighting (G610) shows the usual "last set" footnote under each zone. A device with no brightness control (G502 HERO) gets Effect and Colour only. Mockups: `app.html#device/g610`, `#device/g502`.
+
 Lighting rows are never quick settings, and the tray popup doesn't show them. Profiles remember them like any setting, so a zone switched off in the "Work" profile comes back off.
 
 ### Tray popup

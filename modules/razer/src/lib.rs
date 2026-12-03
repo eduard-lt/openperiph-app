@@ -318,8 +318,10 @@ impl Mouse {
             // Shown at once by Static and Breathing; otherwise kept until
             // one of them is picked.
             (Part::Color, Value::Color(c)) => {
-                self.colors.insert(led, c);
+                // Read first: the read notes the mouse's current colour,
+                // which the new one replaces.
                 let (effect, _) = self.read_effect(led)?;
+                self.colors.insert(led, c);
                 if effect.uses_color() {
                     self.write_effect(led, effect, c)?;
                 }

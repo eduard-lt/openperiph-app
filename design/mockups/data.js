@@ -47,13 +47,22 @@ const DEVICES = [
     settings: [
       { id: 'dpi', label: 'DPI', section: 'Sensor', kind: { Range: { min: 100, max: 25600, step: 50 } }, value: 2400,
         unit: 'DPI', description: 'Pointer speed of the sensor' },
+      // No brightness control on this mouse: effect and colour only.
+      ...lightingZone('main', 'Main lighting', 'Breathing', '#00DCFF', null).slice(0, 2),
+      ...lightingZone('logo', 'Logo lighting', 'Breathing', '#00DCFF', null).slice(0, 2),
     ],
   },
   {
     id: 'logitech-hidpp:046d:c333:ff', slug: 'g610', name: 'G610 Orion', maker: 'Logitech', kind: 'Keyboard',
     icon: 'keyboard', module: 'logitech-hidpp', usb: '046d:c333', battery: null, connection: 'Wired',
-    settings: [],
-    noSettingsNote: 'The Logitech module recognises this keyboard but has no settings for it yet. Backlight support is planned.',
+    // White-only and can't report its lighting: brightness instead of colour, "last set".
+    writeOnly: ['backlight_effect', 'backlight_brightness', 'logo_effect', 'logo_brightness'],
+    profiles: { active: 'Default', names: ['Default'] },
+    settings: [
+      ...[lightingZone('backlight', 'Backlight', 'Static', null, 60), lightingZone('logo', 'Logo lighting', 'Breathing', null, 100)]
+        .flatMap((z) => [z[0], z[2]])
+        .map((s) => s.kind.Choice ? { ...s, kind: { Choice: ['Off', 'Static', 'Breathing'] } } : s),
+    ],
   },
   {
     id: 'via:320f:5055', slug: 'qk75', name: 'QwertyKey75', maker: 'RDR', kind: 'Keyboard',
