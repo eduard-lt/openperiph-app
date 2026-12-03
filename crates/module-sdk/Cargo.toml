@@ -1,0 +1,12 @@
+[package]
+name = "openperiph-module-sdk"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Build an OpenPeriph module as a WebAssembly component (wasm32-wasip2)"
+
+# The glue only exists on wasm32; natively this crate is empty.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+anyhow.workspace = true
+openperiph-core.workspace = true
+wit-bindgen = { version = "0.64", default-features = false, features = ["macros", "realloc", "std"] }

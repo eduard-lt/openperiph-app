@@ -15,9 +15,10 @@
 //! slot). Messages with software id 0 are notifications the device pushes.
 
 use std::collections::{HashMap, VecDeque};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use anyhow::{anyhow, bail, Result};
+use openperiph_core::clock;
 use openperiph_core::lighting::{self, Effect, Part, Zone};
 use openperiph_core::{
     zone, Battery, Device, DeviceEvent, DeviceInfo, DeviceKind, HidCandidate, HidFilter, HidHost,
@@ -163,9 +164,9 @@ impl Link {
         msg[4..4 + params.len()].copy_from_slice(params);
         self.hid.write(&msg)?;
 
-        let deadline = Instant::now() + timeout;
+        let deadline = clock::now() + timeout;
         loop {
-            let left = deadline.saturating_duration_since(Instant::now());
+            let left = deadline.saturating_sub(clock::now());
             let mut r = [0u8; LEN];
             let n = self.hid.read_timeout(&mut r, left.as_millis() as i32)?;
             if n == 0 {
@@ -775,10 +776,24 @@ impl LogiDevice {
     }
 }
 
+#[cfg(target_arch = "wasm32")]
+openperiph_module_sdk::export_module!(HidppModule);
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use openperiph_core::testing::{candidate, ScriptedBackend, ScriptedHid};
+
+    /// The module under test: native, or its WASM build with `--features wasm-tests`.
+    fn module() -> Box<dyn Module> {
+        #[cfg(feature = "wasm-tests")]
+        return Box::new(openperiph_wasm_host::testing::module(
+            env!("CARGO_MANIFEST_DIR"),
+            env!("CARGO_PKG_NAME"),
+        ));
+        #[cfg(not(feature = "wasm-tests"))]
+        Box::new(HidppModule::default())
+    }
 
     /// A receiver with one mouse in slot 1: G-series style, unified battery,
     /// adjustable DPI 100..25600 in steps of 50.
@@ -811,7 +826,7 @@ W 11 06 00 1a 00 00 5a -> 10 06 8f 00 1a 09
                 // The short-report collection is not used.
                 candidate("short", VENDOR, 0xC539, 0xFF00, 0x0001),
             ]);
-        HidppModule::default().discover(&host).unwrap()
+        module().discover(&host).unwrap()
     }
 
     /// Replay a real capture on one candidate interface.
@@ -819,7 +834,7 @@ W 11 06 00 1a 00 00 5a -> 10 06 8f 00 1a 09
         let host = ScriptedBackend::new()
             .with_device("d", ScriptedHid::from_fixture(fixture).unwrap())
             .into_host(vec![candidate("d", VENDOR, pid, page, usage)]);
-        HidppModule::default().discover(&host).unwrap()
+        module().discover(&host).unwrap()
     }
 
     #[test]

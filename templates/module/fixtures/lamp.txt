@@ -1,0 +1,7 @@
+# Example fixture in `openperiph capture` format (crates/core/src/capture.rs).
+W 01 b0 00 00 00 00 00 00
+GF 01 -> 01 b0 50 01 00 00 00 00
+W 01 b1 28 00 00 00 00 00
+GF 01 -> 01 b1 28 00 00 00 00 00
+W 01 b2 00 00 00 00 00 00
+GF 01 -> 01 b2 28 00 00 00 00 00

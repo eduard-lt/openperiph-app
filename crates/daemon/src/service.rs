@@ -32,6 +32,12 @@ const ALERT_HYSTERESIS: u8 = 5;
 /// After the PC wakes, wait this long for USB devices and monitors to come
 /// back, then reopen everything and put saved settings back.
 pub const RESUME_SETTLE: Duration = Duration::from_secs(3);
+/// Screens can take longer than that to wake, and they never leave Windows'
+/// device list, so no hotplug says when they answer DDC/CI again. After a
+/// resume, monitors that were there before are looked for again this often...
+const MONITOR_RETRY: Duration = Duration::from_secs(5);
+/// ...this many times (about 30 s in all).
+const MONITOR_RETRIES: u8 = 6;
 /// Pause between writes when putting saved values back on a device.
 const APPLY_GAP_HID: Duration = Duration::from_millis(20);
 /// DDC/CI monitors need time between commands and dislike bursts.
@@ -253,6 +259,9 @@ pub struct Service {
     events: Sender<Event>,
     waker: Waker,
     rescan: Option<(Instant, Vec<DeviceClass>)>,
+    /// After a resume: the monitors that were there before, and how many
+    /// more times to look for the ones that haven't answered yet.
+    awaiting_monitors: Option<(Vec<String>, u8)>,
     next_worker: u64,
     /// Clients that subscribed to events, by connection.
     subscribers: HashMap<u64, Sender<ServiceLine>>,
@@ -282,6 +291,7 @@ impl Service {
             events,
             waker,
             rescan: None,
+            awaiting_monitors: None,
             next_worker: 0,
             subscribers: HashMap::new(),
             unknown: Vec::new(),
@@ -386,6 +396,10 @@ impl Service {
                 self.entries.iter().filter_map(|e| e.info.usb_id).collect();
             let installed: Vec<&str> = self.modules.iter().map(|m| m.manifest().id).collect();
             self.unknown = unknown_devices(self.hid.candidates(), &claimed, &installed);
+        }
+
+        if classes.contains(&DeviceClass::Monitor) {
+            self.retry_missing_monitors();
         }
 
         // Tell clients what really came and went (a rescan reopens devices
@@ -517,6 +531,20 @@ impl Service {
             }
             Event::Resumed => {
                 info!("resumed from sleep; reopening devices");
+                let monitors: Vec<String> = self
+                    .entries
+                    .iter()
+                    .filter(|e| e.class == DeviceClass::Monitor)
+                    .map(|e| e.info.id.clone())
+                    .collect();
+                if !monitors.is_empty() {
+                    // A second sleep before they woke keeps the first list.
+                    let (expected, _) = self
+                        .awaiting_monitors
+                        .take()
+                        .unwrap_or((monitors, MONITOR_RETRIES));
+                    self.awaiting_monitors = Some((expected, MONITOR_RETRIES));
+                }
                 self.schedule_rescan(RESUME_SETTLE, &[DeviceClass::Hid, DeviceClass::Monitor]);
                 false
             }
@@ -535,6 +563,31 @@ impl Service {
             }
             Event::Menu(_) => false,
         }
+    }
+
+    /// After a resume, look for monitors again while some that were there
+    /// before still don't answer.
+    fn retry_missing_monitors(&mut self) {
+        let Some((expected, left)) = self.awaiting_monitors.take() else {
+            return;
+        };
+        let missing = expected
+            .iter()
+            .filter(|id| !self.entries.iter().any(|e| &e.info.id == *id))
+            .count();
+        if missing == 0 {
+            return;
+        }
+        if left == 0 {
+            warn!(
+                missing,
+                "monitors still not answering after resume; giving up"
+            );
+            return;
+        }
+        info!(missing, "monitors not answering yet; looking again");
+        self.awaiting_monitors = Some((expected, left - 1));
+        self.schedule_rescan(MONITOR_RETRY, &[DeviceClass::Monitor]);
     }
 
     /// Rescan these classes after `settle`, merged with a rescan already
@@ -1846,5 +1899,49 @@ mod tests {
         // A hotplug meanwhile doesn't bring it forward.
         h.service.handle(Event::Hotplug(DeviceClass::Hid));
         assert_eq!(h.service.deadline(), Some(due));
+    }
+
+    #[test]
+    fn monitors_that_wake_late_are_found_after_resume() {
+        let mut h = harness(SLOW);
+        h.monitors.plug("d1", None);
+        h.service.scan_all();
+        h.service.handle(Event::Resumed);
+        // The screen is still dark when the resume rescan runs.
+        h.monitors.unplug("d1");
+        let due = h.service.deadline().unwrap();
+        let ran = Instant::now();
+        assert!(h.service.on_timer(due));
+        assert!(h.service.devices().is_empty());
+        let (retry, classes) = h.service.rescan.clone().expect("looks again");
+        assert_eq!(classes, [DeviceClass::Monitor]);
+        assert!(retry >= ran + MONITOR_RETRY);
+
+        h.monitors.plug("d1", None);
+        assert!(h.service.on_timer(retry));
+        assert_eq!(h.service.devices().len(), 1);
+        assert_eq!(h.service.deadline(), None, "found: no more retries");
+    }
+
+    #[test]
+    fn looking_for_monitors_after_resume_gives_up() {
+        let mut h = harness(SLOW);
+        h.monitors.plug("d1", None);
+        h.service.scan_all();
+        h.service.handle(Event::Resumed);
+        h.monitors.unplug("d1");
+        let mut rescans = 0;
+        while let Some(due) = h.service.deadline() {
+            h.service.on_timer(due);
+            rescans += 1;
+            assert!(rescans <= 1 + MONITOR_RETRIES as usize, "never stops");
+        }
+        assert_eq!(rescans, 1 + MONITOR_RETRIES as usize);
+        // Without a resume, a monitor going away is just unplugged.
+        h.monitors.plug("d1", None);
+        h.service.scan_all();
+        h.monitors.unplug("d1");
+        h.service.rescan(&[DeviceClass::Monitor]);
+        assert_eq!(h.service.deadline(), None);
     }
 }

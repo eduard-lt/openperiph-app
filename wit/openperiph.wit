@@ -1,0 +1,162 @@
+/// The OpenPeriph module interface (PLAN.md › Phase 6, ARCHITECTURE.md › Module tiers).
+///
+/// A module is a WebAssembly component. The host gives it the HID interfaces its
+/// `module.toml` allows, the module finds its devices among them and describes
+/// their settings with the same generic schema built-in modules use. The UI
+/// renders that schema; it never sees vendor code.
+///
+/// Rules the host enforces:
+/// - `hid.open` only opens a handle from the candidates passed to `discover`,
+///   and only while `discover` runs.
+/// - Each store (one per physical USB device) has a memory cap, and every call
+///   into the module has a CPU budget. Time blocked in host calls doesn't count.
+/// - `sleep` is capped at one second per call.
+package openperiph:module@0.1.0;
+
+interface types {
+    enum device-kind { mouse, keyboard, headset, monitor, receiver, other }
+
+    record rgb { r: u8, g: u8, b: u8 }
+
+    variant value {
+        int(s64),
+        boolean(bool),
+        text(string),
+        color(rgb),
+    }
+
+    record range { min: s64, max: s64, step: s64 }
+
+    variant setting-kind {
+        range(range),
+        toggle,
+        /// The options, in the order the UI lists them.
+        choice(list<string>),
+        /// Read-only information.
+        info,
+        /// An RGB colour.
+        color,
+    }
+
+    /// Show a setting only while another one has one of `values`.
+    record shown-when { setting: string, values: list<string> }
+
+    /// One setting of a device; see `SettingDescriptor` in openperiph-core.
+    record setting {
+        id: string,
+        label: string,
+        kind: setting-kind,
+        section: string,
+        order: s32,
+        unit: option<string>,
+        description: option<string>,
+        advanced: bool,
+        /// A Lucide icon name.
+        icon: option<string>,
+        quick: bool,
+        write-only: bool,
+        live: bool,
+        shown-when: option<shown-when>,
+    }
+
+    record battery { percent: u8, charging: bool }
+
+    variant device-event {
+        battery(battery),
+        offline,
+        /// The device changed a setting itself: id and new value.
+        setting(tuple<string, value>),
+    }
+
+    record device-info {
+        /// Stable id, unique across modules, e.g. `razer:1532:00ab:<serial>`.
+        id: string,
+        name: string,
+        manufacturer: option<string>,
+        kind: device-kind,
+        usb-id: option<tuple<u16, u16>>,
+    }
+
+    /// A HID interface the module may open.
+    record hid-candidate {
+        /// Pass to `hid.open`.
+        handle: u32,
+        vendor-id: u16,
+        product-id: u16,
+        usage-page: u16,
+        usage: u16,
+        interface-number: s32,
+        manufacturer: option<string>,
+        product: option<string>,
+        serial: option<string>,
+    }
+
+    record module-manifest { id: string, name: string, description: string }
+}
+
+/// HID access, provided by the host.
+interface hid {
+    resource device-handle {
+        /// Write an output report. Byte 0 is the report id (0 if unused).
+        write: func(data: list<u8>) -> result<u32, string>;
+        /// Read an input report of at most `max-len` bytes. Empty = timed out.
+        read-timeout: func(max-len: u32, timeout-ms: s32) -> result<list<u8>, string>;
+        /// Send a feature report. Byte 0 is the report id.
+        send-feature-report: func(data: list<u8>) -> result<_, string>;
+        /// Get a feature report: byte 0 of the request is `report-id`.
+        get-feature-report: func(report-id: u8, max-len: u32) -> result<list<u8>, string>;
+    }
+
+    /// Open a candidate passed to `discover`. Anything else is refused.
+    open: func(handle: u32) -> result<device-handle, string>;
+}
+
+/// Logging and time, provided by the host.
+interface host {
+    enum level { error, warn, info, debug }
+
+    log: func(level: level, message: string);
+    /// Monotonic milliseconds.
+    now: func() -> u64;
+    /// Sleep; capped at 1000 ms.
+    sleep: func(ms: u32);
+}
+
+/// Small key-value storage per module (64 KB, 256 keys), kept across restarts.
+interface storage {
+    get: func(key: string) -> option<list<u8>>;
+    set: func(key: string, value: list<u8>) -> result<_, string>;
+    remove: func(key: string);
+}
+
+/// What a module provides.
+interface module {
+    use types.{module-manifest, hid-candidate, device-info, battery, device-event, setting, value};
+
+    /// Must agree with `module.toml`'s id, or the host refuses the module.
+    manifest: func() -> module-manifest;
+
+    resource device {
+        info: func() -> device-info;
+        /// `none` = no battery.
+        battery: func() -> result<option<battery>, string>;
+        /// True if the device pushes reports to wait for with `wait-event`.
+        has-events: func() -> bool;
+        wait-event: func(timeout-ms: s32) -> result<option<device-event>, string>;
+        settings: func() -> list<setting>;
+        /// Settings the device changes itself without telling the host.
+        watched: func() -> list<string>;
+        get: func(id: string) -> result<value, string>;
+        set: func(id: string, value: value) -> result<_, string>;
+    }
+
+    /// Find and open this module's devices among `candidates`.
+    discover: func(candidates: list<hid-candidate>) -> result<list<device>, string>;
+}
+
+world periph-module {
+    import hid;
+    import host;
+    import storage;
+    export module;
+}

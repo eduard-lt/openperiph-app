@@ -1,0 +1,40 @@
+[package]
+name = "openperiph-module-example"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "Template for an OpenPeriph module (copy this folder to start one)"
+
+[lib]
+# cdylib is the module (.wasm); rlib lets the tests link it natively.
+crate-type = ["cdylib", "rlib"]
+
+# Its own workspace, so the folder can be copied out of the OpenPeriph repo as is.
+[workspace]
+
+[dependencies]
+anyhow = "1"
+# Outside the OpenPeriph repo, use the git versions instead:
+# openperiph-core = { git = "https://github.com/eduard-lt/openperiph-app", default-features = false }
+openperiph-core = { path = "../../crates/core", default-features = false }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+# openperiph-module-sdk = { git = "https://github.com/eduard-lt/openperiph-app" }
+openperiph-module-sdk = { path = "../../crates/module-sdk" }
+
+[features]
+# Run the tests against the WASM build in the sandbox host.
+wasm-tests = []
+
+[dev-dependencies]
+# openperiph-core = { git = "https://github.com/eduard-lt/openperiph-app" }
+# openperiph-wasm-host = { git = "https://github.com/eduard-lt/openperiph-app" }
+openperiph-wasm-host = { path = "../../crates/wasm-host" }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

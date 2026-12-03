@@ -31,6 +31,7 @@ pub trait HidTransport: Send {
     fn get_report_descriptor(&mut self, buf: &mut [u8]) -> Result<usize>;
 }
 
+#[cfg(feature = "hidapi")]
 impl HidTransport for hidapi::HidDevice {
     fn write(&mut self, data: &[u8]) -> Result<usize> {
         Ok(hidapi::HidDevice::write(self, data)?)
@@ -59,8 +60,10 @@ pub trait HidBackend {
     fn enumerate(&mut self) -> Result<Vec<HidCandidate>>;
 }
 
+#[cfg(feature = "hidapi")]
 struct HidApiBackend(hidapi::HidApi);
 
+#[cfg(feature = "hidapi")]
 impl HidBackend for HidApiBackend {
     fn open(&self, path: &CStr) -> Result<Box<dyn HidTransport>> {
         Ok(Box::new(self.0.open_path(path)?))
@@ -72,6 +75,7 @@ impl HidBackend for HidApiBackend {
     }
 }
 
+#[cfg(feature = "hidapi")]
 fn candidates_from(api: &hidapi::HidApi) -> Vec<HidCandidate> {
     api.device_list()
         .map(|d| HidCandidate {
@@ -114,6 +118,7 @@ pub struct HidHost {
 
 impl HidHost {
     /// Enumerate real HID devices through hidapi.
+    #[cfg(feature = "hidapi")]
     pub fn new() -> Result<Self> {
         let api = hidapi::HidApi::new()?;
         let candidates = candidates_from(&api);

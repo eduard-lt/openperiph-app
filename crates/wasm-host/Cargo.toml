@@ -1,0 +1,16 @@
+[package]
+name = "openperiph-wasm-host"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Runs OpenPeriph modules built as WebAssembly components, sandboxed"
+
+[dependencies]
+anyhow.workspace = true
+openperiph-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2 = { version = "0.10", default-features = false }
+toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
+tracing = "0.1"
+wasmtime = { version = "51", default-features = false, features = ["runtime", "cranelift", "component-model", "std", "anyhow"] }

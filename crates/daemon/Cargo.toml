@@ -12,7 +12,7 @@ path = "src/main.rs"
 [dependencies]
 anyhow.workspace = true
 serde.workspace = true
-openperiph-core.workspace = true
+openperiph-core = { workspace = true, features = ["hidapi"] }
 openperiph-builtin.workspace = true
 openperiph-ipc.workspace = true
 dirs = "6"

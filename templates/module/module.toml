@@ -1,0 +1,19 @@
+# Who the module is and which devices it may open. The host refuses to open
+# anything outside the [[hid]] filters, and refuses the module if its code's
+# manifest id differs from `id` here.
+id = "example"
+name = "Example"
+version = "0.1.0"
+authors = ["Your Name"]
+licence = "MIT OR Apache-2.0"
+min_host = "0.1.0"
+description = "Example lamp: battery and brightness"
+ddc = false
+
+# One table per interface family. vendor_id is required; product_id,
+# usage_page and usage narrow it down. Keep it as narrow as you can: users see
+# "This module can talk to: …" from these.
+[[hid]]
+vendor_id = 0x1209     # pid.codes test VID: replace with your vendor's
+product_id = 0x0001
+usage_page = 0xFF00

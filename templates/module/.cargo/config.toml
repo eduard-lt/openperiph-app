@@ -1,0 +1,4 @@
+[target.wasm32-wasip2]
+# A 64 KB stack instead of Rust's default 1 MB: every device's sandbox
+# commits the module's initial memory, stack included.
+rustflags = ["-C", "link-arg=-zstack-size=65536"]

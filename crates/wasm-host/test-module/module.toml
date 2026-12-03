@@ -1,0 +1,9 @@
+id = "test-module"
+name = "Sandbox test"
+version = "0.1.0"
+authors = ["OpenPeriph contributors"]
+licence = "MIT OR Apache-2.0"
+min_host = "0.1.0"
+
+[[hid]]
+vendor_id = 0x1234
