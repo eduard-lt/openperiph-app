@@ -4,7 +4,9 @@
 import { Theme } from "theme.slint";
 import { Icons } from "icons.slint";
 
-// Two-tone focus ring, shown only for keyboard focus.
+// Two-tone focus ring, shown only for keyboard focus. Use it as
+// `if …: FocusRing { width: 100%; height: 100%; }`: an element under `if`
+// doesn't fill its parent by itself, and at zero size only a stray dot shows.
 export component FocusRing {
     in property <length> radius: Theme.r-control;
     accessible-role: none;
@@ -74,7 +76,7 @@ export component Button {
 
     fs := FocusScope {
         enabled: root.enabled;
-        focus-gained(reason) => { root.kb-focus = reason != FocusReason.pointer-click; }
+        focus-gained(reason) => { root.kb-focus = Theme.keyboard-focus(reason, root.kb-focus); }
         key-pressed(e) => {
             if (e.text == " " || e.text == "\n") {
                 root.clicked();
@@ -117,7 +119,7 @@ export component Button {
             }
         }
     }
-    if fs.has-focus && root.kb-focus: FocusRing { }
+    if fs.has-focus && root.kb-focus: FocusRing { width: 100%; height: 100%; }
 }
 
 // Toggle → switch with an On/Off word, so the state never relies on colour.
@@ -146,7 +148,7 @@ export component Switch {
 
     fs := FocusScope {
         enabled: root.enabled;
-        focus-gained(reason) => { root.kb-focus = reason != FocusReason.pointer-click; }
+        focus-gained(reason) => { root.kb-focus = Theme.keyboard-focus(reason, root.kb-focus); }
         key-pressed(e) => {
             if (e.text == " " || e.text == "\n") {
                 root.flip();
@@ -180,7 +182,7 @@ export component Switch {
             }
         }
     }
-    if fs.has-focus && root.kb-focus: FocusRing { radius: 10px; }
+    if fs.has-focus && root.kb-focus: FocusRing { width: 100%; height: 100%; radius: 10px; }
 }
 
 // Range → slider. Arrows step, Page Up/Down ×10, Home/End min/max.
@@ -241,7 +243,7 @@ export component Slider {
 
     fs := FocusScope {
         enabled: root.enabled;
-        focus-gained(reason) => { root.kb-focus = reason != FocusReason.pointer-click; }
+        focus-gained(reason) => { root.kb-focus = Theme.keyboard-focus(reason, root.kb-focus); }
         key-pressed(e) => {
             if (e.text == Key.RightArrow || e.text == Key.UpArrow) { root.nudge(1); return accept; }
             if (e.text == Key.LeftArrow || e.text == Key.DownArrow) { root.nudge(-1); return accept; }
@@ -333,7 +335,7 @@ export component Slider {
             }
         }
     }
-    if fs.has-focus && root.kb-focus: FocusRing { radius: 6px; }
+    if fs.has-focus && root.kb-focus: FocusRing { width: 100%; height: 100%; radius: 6px; }
 }
 
 // The number field beside a slider. Up/Down step (Shift ×10); typing
@@ -526,7 +528,7 @@ export component Segmented {
 
     fs := FocusScope {
         enabled: root.enabled;
-        focus-gained(reason) => { root.kb-focus = reason != FocusReason.pointer-click; }
+        focus-gained(reason) => { root.kb-focus = Theme.keyboard-focus(reason, root.kb-focus); }
         key-pressed(e) => {
             let n = root.options.length;
             if (e.text == Key.RightArrow || e.text == Key.DownArrow) { root.pick(Math.mod(max(root.selected, -1) + 1, n)); return accept; }
@@ -580,7 +582,7 @@ export component Segmented {
             }
         }
     }
-    if fs.has-focus && root.kb-focus: FocusRing { }
+    if fs.has-focus && root.kb-focus: FocusRing { width: 100%; height: 100%; }
 }
 
 // Choice with many or long options → menu button (combobox). Up/Down
@@ -610,7 +612,7 @@ export component MenuButton {
 
     fs := FocusScope {
         enabled: root.enabled;
-        focus-gained(reason) => { root.kb-focus = reason != FocusReason.pointer-click; }
+        focus-gained(reason) => { root.kb-focus = Theme.keyboard-focus(reason, root.kb-focus); }
         key-pressed(e) => {
             if (e.text == Key.DownArrow && e.modifiers.alt) { popup.show(); return accept; }
             if (e.text == Key.DownArrow) { root.pick(min(root.selected + 1, root.options.length - 1)); return accept; }
@@ -657,7 +659,7 @@ export component MenuButton {
             }
         }
     }
-    if fs.has-focus && root.kb-focus: FocusRing { }
+    if fs.has-focus && root.kb-focus: FocusRing { width: 100%; height: 100%; }
 
     popup := PopupWindow {
         x: 0;

@@ -320,7 +320,7 @@ Each `SettingKind` maps to exactly **one** component. Modules choose the kind an
 | `Toggle` | **ToggleRow**: switch | Switch 40 × 20 on the right with an "On"/"Off" text beside it, so state never relies on fill colour alone | role switch, checked state, name = label |
 | `Choice(options)` | **ChoiceRow**: segmented *or* menu | Segmented control (equal-width segments) when ≤ 4 options, each ≤ 10 characters, **and** it fits the row at the current text size; otherwise a menu button (ComboBox). Same component, same value | Segmented: radio group, one tab stop, arrows move and select. Menu: combobox |
 | `Info` | **InfoRow**: read-only value | Value right-aligned in `text-2`, selectable. Identifiers (`mono`) in code type with a Copy button that confirms with a check for 1.5 s | Text with its label; Copy button named "Copy <label>" |
-| `Color` *(planned, Phase 4/5b)* | **ColorRow**: swatch button + popover | 24 px swatch + hex. Popover (264 px, level 2): saturation/value area, hue strip, hex field, 8 presets. Applies on release; Esc restores the previous colour | Button "Logo colour, current #00FF6A"; area and hue are sliders with value text; presets a radio group |
+| `Color` | **ColorRow**: swatch button + popover | 24 px swatch + hex. Popover (264 px, level 2): saturation/value area, hue strip, hex field, 8 presets. Applies on release; Esc restores the previous colour | Button "Logo colour, current #00FF6A"; area and hue are sliders with value text; presets a radio group |
 
 Planned schema fields (Phase 4) and how the UI uses them: `section` → groups rows under a heading, module order kept; `order` → order within a section; `unit` → number field suffix and value text; `description` → caption under the label; `advanced` → hidden under a "More settings" disclosure at the end of the section; `icon` → unused on rows for now (kept for the tray). Proposed addition: **`quick: bool`** — the shell shows quick settings in the tray popup (at most 4 across all devices).
 
@@ -369,6 +369,18 @@ Every device with a setting that can change has profiles (PLAN.md Phase 5): name
 While the device is busy or off the whole group is disabled like the rows (50 %).
 
 **Tray popup › Profiles**: one compact ChoiceRow per device with two or more profiles, labelled with the device name. Devices with only Default don't appear, so the group is absent until someone makes a second profile. Picking applies at once, like every popup control.
+
+### Lighting
+
+Lighting has no components of its own (PLAN.md Phase 5b): each lighting zone of a device is an ordinary section, named after the zone ("Logo lighting", "Scroll wheel lighting", "Underglow lighting", "Backlight"), after the device's other sections and before About. Mockup: `app.html#device/basilisk`. A zone has up to three rows, only those the device supports:
+
+1. **Effect**: a ChoiceRow, normally segmented: Off · Static · Breathing · Spectrum (a device may offer fewer).
+2. **Colour**: a ColorRow, shown only while the effect uses it (Static, Breathing); under Off and Spectrum the row is hidden, since a control that does nothing reads as broken. Hidden, the colour is kept (and saved in the profile) and comes back with Static or Breathing. The row appears and disappears in place, without moving focus off the Effect row. It never switches the effect by itself. In the schema this is `SettingDescriptor::shown_when` (crates/core): any setting can be shown only for some values of another.
+3. **Brightness**: a RangeRow 0–100 %.
+
+A white-only device (G610) gets Effect and Brightness, no Colour. A device that can't report its lighting (G610) shows the usual "last set" footnote under each zone. A device with no brightness control (G502 HERO) gets Effect and Colour only. Mockups: `app.html#device/g610`, `#device/g502`.
+
+Lighting rows are never quick settings, and the tray popup doesn't show them. Profiles remember them like any setting, so a zone switched off in the "Work" profile comes back off.
 
 ### Tray popup
 

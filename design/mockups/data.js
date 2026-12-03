@@ -4,6 +4,22 @@
 // profiles ({ active, names }; every device with settings has at least
 // "Default"). `writeOnly` lists settings the device can't report. Values are mock.
 
+// Phase 5b: a lighting zone is a normal section of three rows (DESIGN.md › Lighting).
+// The Colour row shows only while the effect uses it (Static, Breathing).
+function lightingZone(key, section, effect, color, brightness) {
+  return [
+    { id: `${key}_effect`, label: 'Effect', section, kind: { Choice: ['Off', 'Static', 'Breathing', 'Spectrum'] }, value: effect },
+    { id: `${key}_color`, label: 'Colour', section, kind: { Color: {} }, value: color, shownWhen: { setting: `${key}_effect`, values: ['Static', 'Breathing'] } },
+    { id: `${key}_brightness`, label: 'Brightness', section, kind: { Range: { min: 0, max: 100, step: 1 } }, value: brightness, unit: '%' },
+  ];
+}
+
+// Rows whose shownWhen condition holds (the UI's model::shown).
+function shownSettings(settings) {
+  return settings.filter((s) => !s.shownWhen
+    || s.shownWhen.values.includes(settings.find((o) => o.id === s.shownWhen.setting)?.value));
+}
+
 const DEVICES = [
   {
     id: 'steelseries:1038:22a1', slug: 'nova7', name: 'Arctis Nova 7', maker: 'SteelSeries', kind: 'Headset',
@@ -26,6 +42,9 @@ const DEVICES = [
         unit: 'DPI', description: 'Pointer speed of the sensor' },
       { id: 'polling_rate', label: 'Polling rate', section: 'Sensor', kind: { Choice: ['125 Hz', '500 Hz', '1000 Hz'] },
         value: '1000 Hz', description: 'Higher is smoother and uses more battery' },
+      ...lightingZone('logo', 'Logo lighting', 'Static', '#00FF6A', 80),
+      ...lightingZone('scroll_wheel', 'Scroll wheel lighting', 'Breathing', '#00FF6A', 80),
+      ...lightingZone('underglow', 'Underglow lighting', 'Spectrum', '#2D6BFF', 40),
     ],
   },
   {
@@ -35,13 +54,22 @@ const DEVICES = [
     settings: [
       { id: 'dpi', label: 'DPI', section: 'Sensor', kind: { Range: { min: 100, max: 25600, step: 50 } }, value: 2400,
         unit: 'DPI', description: 'Pointer speed of the sensor' },
+      // No brightness control on this mouse: effect and colour only.
+      ...lightingZone('main', 'Main lighting', 'Breathing', '#00DCFF', null).slice(0, 2),
+      ...lightingZone('logo', 'Logo lighting', 'Breathing', '#00DCFF', null).slice(0, 2),
     ],
   },
   {
     id: 'logitech-hidpp:046d:c333:ff', slug: 'g610', name: 'G610 Orion', maker: 'Logitech', kind: 'Keyboard',
     icon: 'keyboard', module: 'logitech-hidpp', usb: '046d:c333', battery: null, connection: 'Wired',
-    settings: [],
-    noSettingsNote: 'The Logitech module recognises this keyboard but has no settings for it yet. Backlight support is planned.',
+    // White-only and can't report its lighting: brightness instead of colour, "last set".
+    writeOnly: ['backlight_effect', 'backlight_brightness', 'logo_effect', 'logo_brightness'],
+    profiles: { active: 'Default', names: ['Default'] },
+    settings: [
+      ...[lightingZone('backlight', 'Backlight', 'Static', null, 60), lightingZone('logo', 'Logo lighting', 'Breathing', null, 100)]
+        .flatMap((z) => [z[0], z[2]])
+        .map((s) => s.kind.Choice ? { ...s, kind: { Choice: ['Off', 'Static', 'Breathing'] } } : s),
+    ],
   },
   {
     id: 'via:320f:5055', slug: 'qk75', name: 'QwertyKey75', maker: 'RDR', kind: 'Keyboard',

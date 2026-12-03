@@ -163,7 +163,7 @@ function pageDevice(r) {
     if (d.profiles) body += renderProfiles(d, mode, { disabled });
     const note = `This ${d.kind.toLowerCase()} can’t report this setting, so it shows the value OpenPeriph last set. It’s set again whenever the ${d.kind.toLowerCase()} connects.`;
     const foot = Object.fromEntries((d.writeOnly || []).map((id) => [d.settings.find((s) => s.id === id).section, note]));
-    body += renderSections(d.settings, { foot, disabled });
+    body += renderSections(shownSettings(d.settings), { foot, disabled });
   } else {
     body += `<div class="group"><div class="empty inline"><div class="mark">${icon('settings', 'icon-20')}</div>
       <h2>No settings yet</h2><p>${esc(d.noSettingsNote || 'This module doesn’t describe any settings for this device.')}</p></div></div>`;

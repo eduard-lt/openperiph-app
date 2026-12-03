@@ -183,6 +183,8 @@ impl Loop {
         let mut listening = self.device.has_events();
         let mut polling = true;
         let mut failures = 0u32;
+        // When the last battery read that failed was made.
+        let mut offline_read: Option<Instant> = None;
         let mut next_poll = Instant::now();
         let mut last_command: Option<Instant> = None;
         let watched = self.device.watched();
@@ -193,23 +195,35 @@ impl Loop {
             let watching = !watched.is_empty() && self.watch.enabled.load(Ordering::Relaxed);
             if watching && now >= next_watch {
                 // Only while someone is using the PC: no reads when idle.
-                if (self.watch.active)(self.watch.every)
-                    && !self.check_watched(watched)
-                    && polling
-                    && self.last.is_some()
-                {
-                    // Switched off or asleep: check now rather than at the
-                    // next long poll, so it shows and its profile is put
-                    // back when it returns.
-                    next_poll = now;
+                if (self.watch.active)(self.watch.every) {
+                    let answered = self.check_watched(watched);
+                    // Switched off or asleep, or answering again after
+                    // that: check the battery now rather than at the next
+                    // poll, so the change shows (and the profile is put
+                    // back) at once.
+                    if polling && answered != self.last.is_some() {
+                        next_poll = now;
+                    }
                 }
                 next_watch = now + self.watch.every;
+            }
+            // Off or asleep and nobody using the PC: look only every
+            // OFFLINE_POLL, but notice within OFFLINE_POLL_ACTIVE when someone
+            // starts (waking the mouse is someone starting).
+            if polling
+                && now >= next_poll
+                && failures > 0
+                && offline_read.is_some_and(|t| now < t + self.poll.min(OFFLINE_POLL))
+                && !(self.watch.active)(OFFLINE_POLL_ACTIVE)
+            {
+                next_poll = now + self.poll.min(OFFLINE_POLL_ACTIVE);
             }
             if polling && now >= next_poll {
                 next_poll = now + self.poll;
                 match self.device.battery() {
                     Ok(Some(b)) => {
                         failures = 0;
+                        offline_read = None;
                         self.report(b);
                     }
                     Ok(None) => polling = false,
@@ -223,12 +237,8 @@ impl Loop {
                             debug!(device = %name, failures, "battery unavailable: {e:#}");
                         }
                         self.forget();
-                        let again = if (self.watch.active)(OFFLINE_POLL) {
-                            OFFLINE_POLL_ACTIVE
-                        } else {
-                            OFFLINE_POLL
-                        };
-                        next_poll = now + self.poll.min(again);
+                        offline_read = Some(now);
+                        next_poll = now + self.poll.min(OFFLINE_POLL_ACTIVE);
                     }
                 }
             }
@@ -482,7 +492,7 @@ impl Loop {
             .settings()
             .iter()
             .find(|d| d.id == setting)
-            .map(openperiph_ipc::Setting::from);
+            .map(|d| Box::new(openperiph_ipc::Setting::from(d)));
         let _ = self.events.send(Event::SettingChanged {
             worker: self.id,
             setting,

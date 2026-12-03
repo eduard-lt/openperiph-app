@@ -15,10 +15,13 @@
 use std::thread::sleep;
 use std::time::Duration;
 
+use std::collections::HashMap;
+
 use anyhow::{bail, Result};
+use openperiph_core::lighting::{self, Effect, Part, Zone};
 use openperiph_core::{
-    Battery, Device, DeviceInfo, DeviceKind, HidFilter, HidHost, HidTransport, Manifest, Module,
-    SettingDescriptor, SettingKind, Value,
+    zone, Battery, Device, DeviceInfo, DeviceKind, HidFilter, HidHost, HidTransport, Manifest,
+    Module, SettingDescriptor, SettingKind, Value,
 };
 
 const VENDOR: u16 = 0x1532;
@@ -39,6 +42,7 @@ struct Model {
     name: &'static str,
     transaction_id: u8,
     dpi_max: i64,
+    lights: &'static [Light],
 }
 
 const MODELS: &[Model] = &[
@@ -47,14 +51,54 @@ const MODELS: &[Model] = &[
         name: "Basilisk V3 Pro (wired)",
         transaction_id: 0x1F,
         dpi_max: 30_000,
+        lights: BASILISK_V3_PRO_LIGHTS,
     },
     Model {
         product_id: 0x00AB,
         name: "Basilisk V3 Pro",
         transaction_id: 0x1F,
         dpi_max: 30_000,
+        lights: BASILISK_V3_PRO_LIGHTS,
     },
 ];
+
+/// A lighting zone and the LED id the extended matrix commands (class 0x0F)
+/// address it by.
+struct Light {
+    zone: Zone,
+    led: u8,
+}
+
+/// Checked on the Basilisk V3 Pro (00ab): these three LED ids answer the
+/// brightness and effect reads; 0x00 (the whole mouse, which openrazer
+/// uses) and the other ids fail.
+const BASILISK_V3_PRO_LIGHTS: &[Light] = &[
+    Light {
+        zone: zone!("logo", "Logo lighting"),
+        led: 0x04,
+    },
+    Light {
+        zone: zone!("scroll_wheel", "Scroll wheel lighting"),
+        led: 0x01,
+    },
+    Light {
+        zone: zone!("underglow", "Underglow lighting"),
+        led: 0x0A,
+    },
+];
+
+/// Extended matrix effect codes (0x0F/0x02 sets, 0x0F/0x82 reads back the
+/// same layout): `<store> <led> <effect> <a> <b> <colours> <r> <g> <b>`.
+/// Breathing works on the Basilisk V3 Pro, though openrazer doesn't offer it.
+const EFFECTS: &[(Effect, u8)] = &[
+    (Effect::Off, 0x00),
+    (Effect::Static, 0x01),
+    (Effect::Breathing, 0x02),
+    (Effect::Spectrum, 0x03),
+];
+
+/// Colour shown for a zone whose effect has none, until one is known.
+const DEFAULT_COLOR: [u8; 3] = [0xFF, 0xFF, 0xFF];
 
 /// Polling rate codes for command 0x00/0x85.
 const POLLING: &[(u8, &str)] = &[(0x08, "125 Hz"), (0x02, "500 Hz"), (0x01, "1000 Hz")];
@@ -71,7 +115,7 @@ impl Default for RazerModule {
             manifest: Manifest {
                 id: "razer",
                 name: "Razer",
-                description: "Razer mice: battery, charging, DPI, polling rate",
+                description: "Razer mice: battery, charging, DPI, polling rate, lighting",
                 hid: vec![HidFilter {
                     vendor_id: Some(VENDOR),
                     usage_page: Some(0x0001),
@@ -121,6 +165,7 @@ impl Module for RazerModule {
                 hid,
                 model,
                 delay: self.delay,
+                colors: HashMap::new(),
             }));
         }
         Ok(out)
@@ -133,6 +178,10 @@ struct Mouse {
     model: &'static Model,
     /// Time the device needs before its answer is ready (0 in tests).
     delay: Duration,
+    /// Last colour of each zone, by LED id. The mouse reports no colour
+    /// while the effect shows none (off, spectrum); the colour is kept for
+    /// when Static or Breathing comes back.
+    colors: HashMap<u8, [u8; 3]>,
 }
 
 /// Build a request; `buf[0]` is the (unused) report id.
@@ -187,6 +236,105 @@ impl Mouse {
         let a = self.command(0x04, 0x85, 0x07, &[VARSTORE])?;
         Ok(u16::from_be_bytes([a[1], a[2]]))
     }
+
+    /// The lighting zone a setting belongs to.
+    fn light(&self, id: &str) -> Option<(u8, Part)> {
+        self.model
+            .lights
+            .iter()
+            .find_map(|l| l.zone.part(id).map(|p| (l.led, p)))
+    }
+
+    /// A zone's effect, and its colour if the effect shows one (which is
+    /// then remembered).
+    fn read_effect(&mut self, led: u8) -> Result<(Effect, Option<[u8; 3]>)> {
+        let a = self.command(0x0F, 0x82, 0x0C, &[VARSTORE, led])?;
+        let Some(&(effect, _)) = EFFECTS.iter().find(|e| e.1 == a[2]) else {
+            bail!(
+                "the mouse shows an effect OpenPeriph doesn't know ({:#04x})",
+                a[2]
+            );
+        };
+        let color = effect.uses_color().then(|| [a[6], a[7], a[8]]);
+        if let Some(c) = color {
+            self.colors.insert(led, c);
+        }
+        Ok((effect, color))
+    }
+
+    fn write_effect(&mut self, led: u8, effect: Effect, [r, g, b]: [u8; 3]) -> Result<()> {
+        let code = EFFECTS.iter().find(|e| e.0 == effect).map_or(0, |e| e.1);
+        match effect {
+            Effect::Static => self.command(
+                0x0F,
+                0x02,
+                0x09,
+                &[VARSTORE, led, code, 0x00, 0x00, 0x01, r, g, b],
+            )?,
+            Effect::Breathing => self.command(
+                0x0F,
+                0x02,
+                0x09,
+                &[VARSTORE, led, code, 0x01, 0x00, 0x01, r, g, b],
+            )?,
+            Effect::Off | Effect::Spectrum => {
+                self.command(0x0F, 0x02, 0x06, &[VARSTORE, led, code, 0, 0, 0])?
+            }
+        };
+        Ok(())
+    }
+
+    /// The colour a zone uses next: the one last seen or set, else the
+    /// mouse's own if its effect shows one, else white.
+    fn color_of(&mut self, led: u8) -> Result<[u8; 3]> {
+        if let Some(c) = self.colors.get(&led) {
+            return Ok(*c);
+        }
+        Ok(self.read_effect(led)?.1.unwrap_or(DEFAULT_COLOR))
+    }
+
+    fn get_light(&mut self, led: u8, part: Part) -> Result<Value> {
+        Ok(match part {
+            Part::Effect => Value::Text(self.read_effect(led)?.0.name().into()),
+            Part::Color => Value::Color(match self.read_effect(led)?.1 {
+                Some(c) => c,
+                None => self.colors.get(&led).copied().unwrap_or(DEFAULT_COLOR),
+            }),
+            Part::Brightness => {
+                let a = self.command(0x0F, 0x84, 0x03, &[VARSTORE, led])?;
+                Value::Int(lighting::byte_to_percent(a[2]))
+            }
+        })
+    }
+
+    fn set_light(&mut self, led: u8, part: Part, value: Value) -> Result<()> {
+        match (part, value) {
+            (Part::Effect, v) => {
+                let offered: Vec<Effect> = EFFECTS.iter().map(|e| e.0).collect();
+                let effect = Effect::parse(&v, &offered)?;
+                let color = self.color_of(led)?;
+                self.write_effect(led, effect, color)
+            }
+            // Shown at once by Static and Breathing; otherwise kept until
+            // one of them is picked.
+            (Part::Color, Value::Color(c)) => {
+                // Read first: the read notes the mouse's current colour,
+                // which the new one replaces.
+                let (effect, _) = self.read_effect(led)?;
+                self.colors.insert(led, c);
+                if effect.uses_color() {
+                    self.write_effect(led, effect, c)?;
+                }
+                Ok(())
+            }
+            (Part::Brightness, Value::Int(p)) => {
+                let b = lighting::percent_to_byte(p);
+                self.command(0x0F, 0x04, 0x03, &[VARSTORE, led, b])?;
+                Ok(())
+            }
+            (_, v) => bail!("can't set lighting to {v}"),
+        }
+    }
 }
 
 impl Device for Mouse {
@@ -212,7 +360,13 @@ impl Device for Mouse {
     }
 
     fn settings(&self) -> Vec<SettingDescriptor> {
-        vec![
+        let offered: Vec<Effect> = EFFECTS.iter().map(|e| e.0).collect();
+        let lights = self
+            .model
+            .lights
+            .iter()
+            .flat_map(|l| lighting::settings(l.zone, &offered, true));
+        let mut all = vec![
             SettingDescriptor::new(
                 "dpi",
                 "DPI",
@@ -234,10 +388,15 @@ impl Device for Mouse {
             .section("Sensor")
             .describe("Higher is smoother and uses more battery")
             .icon("activity"),
-        ]
+        ];
+        all.extend(lights);
+        all
     }
 
     fn get(&mut self, id: &str) -> Result<Value> {
+        if let Some((led, part)) = self.light(id) {
+            return self.get_light(led, part);
+        }
         match id {
             "dpi" => Ok(Value::Int(self.dpi()? as i64)),
             "polling_rate" => {
@@ -252,6 +411,9 @@ impl Device for Mouse {
     }
 
     fn set(&mut self, id: &str, value: Value) -> Result<()> {
+        if let Some((led, part)) = self.light(id) {
+            return self.set_light(led, part, value);
+        }
         match (id, value) {
             ("dpi", Value::Int(v)) => {
                 let [hi, lo] = (v.clamp(100, self.model.dpi_max) as u16).to_be_bytes();
@@ -308,20 +470,34 @@ mod tests {
 
     #[test]
     fn real_capture() {
-        // Recorded with `openperiph capture 1532:00ab` on the dev machine.
+        // Recorded with `openperiph capture 1532:00ab` on the dev machine
+        // (2026-12-03, with lighting).
         let mut m = mouse(include_str!("../fixtures/basilisk-v3-pro.txt"));
         assert_eq!(
             m.battery().unwrap(),
             Some(Battery {
-                percent: 77,
+                percent: 29,
                 charging: false
             })
         );
-        assert_eq!(m.get("dpi").unwrap(), Value::Int(1600));
-        assert_eq!(
-            m.get("polling_rate").unwrap(),
-            Value::Text("1000 Hz".into())
-        );
+        assert_eq!(m.get("dpi").unwrap(), Value::Int(3200));
+        assert_eq!(m.get("polling_rate").unwrap(), Value::Text("500 Hz".into()));
+        // Lighting as set from the UI: logo static blue at 85 %, scroll
+        // wheel off (its colour is the kept default), underglow static green.
+        let lighting = [
+            ("logo_effect", Value::Text("Static".into())),
+            ("logo_color", Value::Color([0x00, 0x00, 0xFF])),
+            ("logo_brightness", Value::Int(85)),
+            ("scroll_wheel_effect", Value::Text("Off".into())),
+            ("scroll_wheel_color", Value::Color([0xFF, 0xFF, 0xFF])),
+            ("scroll_wheel_brightness", Value::Int(100)),
+            ("underglow_effect", Value::Text("Static".into())),
+            ("underglow_color", Value::Color([0x22, 0xEA, 0x22])),
+            ("underglow_brightness", Value::Int(100)),
+        ];
+        for (id, want) in lighting {
+            assert_eq!(m.get(id).unwrap(), want, "{id}");
+        }
     }
 
     #[test]
@@ -394,6 +570,118 @@ mod tests {
         assert!(m
             .set("polling_rate", Value::Text("8000 Hz".into()))
             .is_err());
+    }
+
+    /// The effect read's answer, as the Basilisk V3 Pro gives it.
+    fn effect_reply(led: u8, effect: u8, rgb: [u8; 3]) -> String {
+        let colours = if matches!(effect, 1 | 2) { 1 } else { 0 };
+        let a = u8::from(effect == 2);
+        let mut answer = vec![0x00, led, effect, a, 0x00, colours];
+        if colours == 1 {
+            answer.extend_from_slice(&rgb);
+        }
+        exchange(0x0F, 0x82, 0x0C, &[VARSTORE, led], STATUS_OK, &answer)
+    }
+
+    #[test]
+    fn three_lighting_zones_with_effect_colour_and_brightness() {
+        let m = mouse("");
+        let ids: Vec<_> = m.settings().iter().map(|s| s.id).collect();
+        assert_eq!(
+            ids,
+            [
+                "dpi",
+                "polling_rate",
+                "logo_effect",
+                "logo_color",
+                "logo_brightness",
+                "scroll_wheel_effect",
+                "scroll_wheel_color",
+                "scroll_wheel_brightness",
+                "underglow_effect",
+                "underglow_color",
+                "underglow_brightness",
+            ]
+        );
+        assert!(m.settings().iter().all(|s| !s.write_only));
+    }
+
+    #[test]
+    fn lighting_reads_and_writes() {
+        // Layouts as checked on the dev machine's Basilisk V3 Pro.
+        let mut m = mouse(&format!(
+            "{}{}{}{}{}{}{}{}{}",
+            // logo: static #FF1020
+            effect_reply(0x04, 0x01, [0xFF, 0x10, 0x20]),
+            effect_reply(0x04, 0x01, [0xFF, 0x10, 0x20]),
+            // new colour while static: shown at once
+            effect_reply(0x04, 0x01, [0xFF, 0x10, 0x20]),
+            exchange(
+                0x0F,
+                0x02,
+                0x09,
+                &[VARSTORE, 0x04, 0x01, 0x00, 0x00, 0x01, 0x00, 0xFF, 0x00],
+                STATUS_OK,
+                &[]
+            ),
+            // scroll wheel: spectrum, so no colour known yet
+            effect_reply(0x01, 0x03, [0; 3]),
+            // breathing picked: white until a colour is set
+            effect_reply(0x01, 0x03, [0; 3]),
+            exchange(
+                0x0F,
+                0x02,
+                0x09,
+                &[VARSTORE, 0x01, 0x02, 0x01, 0x00, 0x01, 0xFF, 0xFF, 0xFF],
+                STATUS_OK,
+                &[]
+            ),
+            exchange(
+                0x0F,
+                0x84,
+                0x03,
+                &[VARSTORE, 0x0A],
+                STATUS_OK,
+                &[0x01, 0x0A, 0x4C]
+            ),
+            exchange(0x0F, 0x04, 0x03, &[VARSTORE, 0x0A, 0x80], STATUS_OK, &[]),
+        ));
+        assert_eq!(m.get("logo_effect").unwrap(), Value::Text("Static".into()));
+        assert_eq!(
+            m.get("logo_color").unwrap(),
+            Value::Color([0xFF, 0x10, 0x20])
+        );
+        m.set("logo_color", Value::Color([0x00, 0xFF, 0x00]))
+            .unwrap();
+        assert_eq!(
+            m.get("scroll_wheel_color").unwrap(),
+            Value::Color([0xFF, 0xFF, 0xFF])
+        );
+        m.set("scroll_wheel_effect", Value::Text("breathing".into()))
+            .unwrap();
+        assert_eq!(m.get("underglow_brightness").unwrap(), Value::Int(30));
+        m.set("underglow_brightness", Value::Int(50)).unwrap();
+    }
+
+    #[test]
+    fn a_colour_set_while_the_effect_shows_none_waits_for_static() {
+        let mut m = mouse(&format!(
+            "{}{}",
+            // colour while off: nothing written
+            effect_reply(0x04, 0x00, [0; 3]),
+            // static picked later uses it
+            exchange(
+                0x0F,
+                0x02,
+                0x09,
+                &[VARSTORE, 0x04, 0x01, 0x00, 0x00, 0x01, 0x12, 0x34, 0x56],
+                STATUS_OK,
+                &[]
+            ),
+        ));
+        m.set("logo_color", Value::Color([0x12, 0x34, 0x56]))
+            .unwrap();
+        m.set("logo_effect", Value::Text("Static".into())).unwrap();
     }
 
     #[test]

@@ -317,6 +317,26 @@ pub struct Setting {
     pub write_only: bool,
     #[serde(default)]
     pub live: bool,
+    #[serde(default)]
+    pub shown_when: Option<ShownWhen>,
+}
+
+/// Owned copy of [`openperiph_core::ShownWhen`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ShownWhen {
+    pub setting: String,
+    pub values: Vec<String>,
+}
+
+impl ShownWhen {
+    /// Whether a setting with this condition shows, given the other
+    /// setting's value (`None`: unknown, so shown).
+    pub fn shows(&self, value: Option<&Value>) -> bool {
+        match value {
+            Some(Value::Text(v)) => self.values.iter().any(|x| x == v),
+            _ => true,
+        }
+    }
 }
 
 fn default_section() -> String {
@@ -351,6 +371,10 @@ impl From<&openperiph_core::SettingDescriptor> for Setting {
             quick: d.quick,
             write_only: d.write_only,
             live: d.live,
+            shown_when: d.shown_when.as_ref().map(|w| ShownWhen {
+                setting: w.setting.to_owned(),
+                values: w.values.iter().map(|v| (*v).to_owned()).collect(),
+            }),
         }
     }
 }

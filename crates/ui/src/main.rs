@@ -509,6 +509,66 @@ fn refresh_row(device: &str, id: &str) {
             }
         }
     }
+    if device != APP {
+        show_dependent_rows(device, id, &sections);
+    }
+}
+
+/// Show or hide the rows that depend on setting `id` (`shown_when`), such
+/// as a lighting colour after the effect changed. Rows are inserted and
+/// removed in place, so focus stays on the row that changed.
+fn show_dependent_rows(device: &str, id: &str, current: &ModelRc<SectionData>) {
+    let fresh = STATE.with(|s| {
+        let s = s.borrow();
+        let d = s.devices.iter().find(|d| d.id == device)?;
+        let (_, Some(Ok(states))) = s.settings.as_ref()? else {
+            return None;
+        };
+        let depends = states.iter().any(|x| {
+            x.setting
+                .shown_when
+                .as_ref()
+                .is_some_and(|w| w.setting == id)
+        });
+        depends.then(|| model::sections(d, states, !d.offline, &s.rows))
+    });
+    let Some(fresh) = fresh else { return };
+    for sec in current.iter() {
+        let Some(new) = fresh.iter().find(|n| n.title == sec.title) else {
+            continue;
+        };
+        sync_rows(&sec.rows, &new.rows);
+        sync_rows(&sec.more, &new.more);
+    }
+}
+
+/// Make the row list `m` match `new` by inserting and removing rows (the
+/// order of shared rows never changes).
+fn sync_rows(m: &ModelRc<SettingData>, new: &ModelRc<SettingData>) {
+    let Some(vec) = m.as_any().downcast_ref::<VecModel<SettingData>>() else {
+        return;
+    };
+    let new: Vec<SettingData> = new.iter().collect();
+    let mut i = 0;
+    while i < new.len() || i < vec.row_count() {
+        let old = vec.row_data(i);
+        match (old, new.get(i)) {
+            (Some(o), Some(n)) if o.id == n.id => i += 1,
+            // The old row is gone from the new list: hidden.
+            (Some(o), _) if !new.iter().any(|n| n.id == o.id) => {
+                vec.remove(i);
+            }
+            // A new row: shown.
+            (_, Some(n)) => {
+                vec.insert(i, n.clone());
+                i += 1;
+            }
+            (Some(_), None) => {
+                vec.remove(i);
+            }
+            (None, None) => break,
+        }
+    }
 }
 
 fn render_app() {

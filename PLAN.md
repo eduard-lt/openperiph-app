@@ -3,7 +3,7 @@
 One small, open app for mice, keyboards, headsets and monitors of any brand.
 Background service + on-demand UI + installable modules. See [ARCHITECTURE.md](ARCHITECTURE.md) for the design.
 
-Status: **Phases 0–1 done.** **Phase 2 in review**: SteelSeries, Razer and Logitech (wired G502 HERO, G610) work on the dev machine. **Phase 3 (design) done**: [DESIGN.md](DESIGN.md) and mockups in `design/mockups/`, approved 2026-12-01. **Phase 4 in review** (UI, IPC, tray popup, overlay; checked on the dev machine 2026-12-02). **Phase 5 in review** (profiles: saved per device, put back on reconnect and resume, named profiles in the window and tray; checked on the dev machine 2026-12-03).
+Status: **Phases 0–1 done.** **Phase 2 in review**: SteelSeries, Razer and Logitech (wired G502 HERO, G610) work on the dev machine. **Phase 3 (design) done**: [DESIGN.md](DESIGN.md) and mockups in `design/mockups/`, approved 2026-12-01. **Phase 4 in review** (UI, IPC, tray popup, overlay; checked on the dev machine 2026-12-02). **Phase 5 in review** (profiles: saved per device, put back on reconnect and resume, named profiles in the window and tray; checked on the dev machine 2026-12-03). **Phase 5b in review** (lighting on the Basilisk V3 Pro, G502 HERO and G610; checked on the dev machine 2026-12-03).
 
 ---
 
@@ -174,15 +174,23 @@ Known trade-off: a monitor whose brightness was changed with its own buttons get
 
 Per-device lighting through the normal settings schema: brightness, a few effects, one colour per zone. Profiles (Phase 5) remember it, and the generic device page shows it with no lighting-specific UI.
 
-- [ ] Schema: a "Lighting" section per zone (logo, scroll wheel, underglow, backlight…) with `effect` (Choice: off, static, breathing, spectrum…), `color` (Color) and `brightness` (Range). Modules expose only what the device supports
-- [ ] `razer`: Basilisk V3 Pro zones (logo, scroll wheel, underglow), static / breathing / spectrum / off, brightness. Protocol facts from openrazer
-- [ ] `logitech-hidpp`: G502 HERO via the colour LED effects features (`0x8070` / `0x8071`); G610 white backlight brightness and effects. Check against real captures from the dev machine
+- [x] Schema: a "Lighting" section per zone (logo, scroll wheel, underglow, backlight…) with `effect` (Choice: off, static, breathing, spectrum…), `color` (Color) and `brightness` (Range). Modules expose only what the device supports. Helpers in `crates/core/src/lighting.rs`. A setting can be `shown_when` another Choice has certain values: Colour shows only for Static and Breathing, and a hidden colour is kept
+- [x] `razer`: Basilisk V3 Pro zones (logo, scroll wheel, underglow), static / breathing / spectrum / off, brightness. Protocol facts from openrazer. All read back from the mouse
+- [x] `logitech-hidpp`: G502 HERO via the colour LED effects features (`0x8070` / `0x8071`); G610 white backlight brightness and effects. Check against real captures from the dev machine. `0x8070` is enough for both: set-effect takes the effect's position in the zone's list, not its id. The G502 has no brightness control; the G610 can't report its lighting, so it shows the last value set
 - [ ] VIA: QwertyKey75 lighting needs the keyboard definition file and comes with Phase 8
-- [ ] `openperiph set` works for every lighting setting; fixture tests from `openperiph capture`
+- [x] `openperiph set` works for every lighting setting; fixture tests from `openperiph capture` (Basilisk, G502 and G610 fixtures re-recorded with lighting)
 - [ ] Later, if there is demand: an MSI Mystic Light module (motherboard RGB, `1462:7d77`)
 - Out of scope: per-key colour painting, effects synced across brands, audio- or screen-reactive lighting, an "RGB studio". They need a constantly running effects engine, which goes against the idle budget
 
 **Done when:** the Razer and Logitech mice on the dev machine can change effect, colour and brightness from the CLI and the UI, and the setting survives replug (Phase 5 profiles).
+
+Checked on the dev machine on 2026-12-03:
+
+- Effect, colour and brightness changed from the CLI and the UI on the Basilisk V3 Pro, G502 HERO and G610; the Colour row hides under Off and Spectrum and comes back for Static and Breathing.
+- After a replug, each device first shows its own power-on lighting (the G610's wave, the G502's light blue) and about a second later the profile puts the user's lighting back. Every host app has this gap; the device boots before the host sees it.
+- With Razer Synapse running, the Basilisk's colours changed back on their own: Synapse repaints the lighting. Closed, the lighting stays as set. Phase 9 detects vendor apps.
+- Found while testing: a mouse waking from sleep took up to 15 s to show as awake. It now shows within about 2 s while the PC is in use (the watched-setting read notices it), and the offline poll is 2 s while the PC is in use, 15 s when idle.
+- Found while testing: a stray dot on controls after a click was the keyboard focus ring, drawn at zero size and turned on when Slint refocused a control after rows changed. Rings now fill their control and only Tab turns them on.
 
 ### Phase 6 — WASM module runtime
 
