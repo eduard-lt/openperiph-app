@@ -16,10 +16,8 @@
 //! ```
 
 use anyhow::{bail, Context, Result};
-use openperiph_core::{HidFilter, Manifest};
-use serde::Deserialize;
-
-use crate::intern;
+use openperiph_core::HidFilter;
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -42,13 +40,41 @@ pub struct ModuleToml {
     pub hid: Vec<HidToml>,
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HidToml {
     pub vendor_id: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub product_id: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usage_page: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usage: Option<u16>,
+}
+
+impl HidToml {
+    pub fn filter(&self) -> HidFilter {
+        HidFilter {
+            vendor_id: self.vendor_id,
+            product_id: self.product_id,
+            usage_page: self.usage_page,
+            usage: self.usage,
+        }
+    }
+
+    /// In words, for permission prompts: "1532, usage page 0001/0002".
+    pub fn describe(&self) -> String {
+        let mut s = format!("{:04x}", self.vendor_id.unwrap_or(0));
+        if let Some(p) = self.product_id {
+            s += &format!(":{p:04x}");
+        }
+        match (self.usage_page, self.usage) {
+            (Some(p), Some(u)) => s += &format!(" {p:04x}/{u:04x}"),
+            (Some(p), None) => s += &format!(" {p:04x}"),
+            _ => {}
+        }
+        s
+    }
 }
 
 /// The host's own version, compared with `min_host`.
@@ -62,13 +88,7 @@ impl ModuleToml {
     }
 
     fn check(&self) -> Result<()> {
-        let id_ok = !self.id.is_empty()
-            && self.id.len() <= 64
-            && self
-                .id
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
-        if !id_ok {
+        if !valid_id(&self.id) {
             bail!("module id '{}' must be 1–64 of a-z, 0-9 and '-'", self.id);
         }
         if self.name.trim().is_empty() || self.name.len() > 64 {
@@ -98,30 +118,21 @@ impl ModuleToml {
 
     /// The permission filters, as the HID host checks them.
     pub fn filters(&self) -> Vec<HidFilter> {
-        self.hid
-            .iter()
-            .map(|h| HidFilter {
-                vendor_id: h.vendor_id,
-                product_id: h.product_id,
-                usage_page: h.usage_page,
-                usage: h.usage,
-            })
-            .collect()
-    }
-
-    pub fn manifest(&self) -> Manifest {
-        Manifest {
-            id: intern::host(&self.id),
-            name: intern::host(&self.name),
-            description: intern::host(&self.description),
-            hid: self.filters(),
-            ddc: self.ddc,
-        }
+        self.hid.iter().map(HidToml::filter).collect()
     }
 }
 
+/// Whether `id` is a valid module id: 1–64 of a-z, 0-9 and '-'.
+pub fn valid_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
 /// `major.minor.patch` (a pre-release suffix is ignored).
-fn version(v: &str) -> Result<(u64, u64, u64)> {
+pub fn version(v: &str) -> Result<(u64, u64, u64)> {
     let core = v.split(['-', '+']).next().unwrap_or("");
     let parts: Vec<_> = core.split('.').map(str::parse::<u64>).collect();
     match parts.as_slice() {
@@ -156,7 +167,7 @@ usage_page = 0x0001
             (f.vendor_id, f.usage_page, f.product_id),
             (Some(0x1532), Some(1), None)
         );
-        assert_eq!(m.manifest().id, "razer");
+        assert_eq!(m.hid[0].describe(), "1532 0001");
     }
 
     #[test]

@@ -103,9 +103,19 @@ pub enum Request {
         value: Value,
     },
     ListModules,
-    /// Install a module from a local `.wasm` file (Phase 6–7).
+    /// Read and check a module package without installing it: a folder
+    /// with `module.toml`, `module.wasm` and (from the registry)
+    /// `module.minisig`, or a `.wasm` file with `module.toml` next to it.
+    InspectModule {
+        path: String,
+    },
+    /// Install (or update) a module from a package as in `InspectModule`.
+    /// One the registry didn't sign needs `approve`: the user saw its
+    /// permissions and said yes.
     InstallModule {
         path: String,
+        #[serde(default)]
+        approve: bool,
     },
     RemoveModule {
         id: String,
@@ -116,6 +126,9 @@ pub enum Request {
     },
     /// Rescan every device class now ("Scan again" in the UI).
     Rescan,
+    /// Every HID interface on this PC (onboarding matches registry modules
+    /// against them).
+    ListInterfaces,
     /// Make a saved profile the device's active one and apply its values.
     UseProfile {
         device: String,
@@ -175,6 +188,13 @@ pub enum Reply {
     },
     Modules {
         modules: Vec<ModuleInfo>,
+    },
+    /// A checked module package (`InspectModule`).
+    Package {
+        package: PackageInfo,
+    },
+    Interfaces {
+        interfaces: Vec<HidInterface>,
     },
     Config {
         config: Config,
@@ -390,6 +410,38 @@ pub struct ModuleInfo {
     pub permissions: Vec<String>,
     /// How many connected devices it drives.
     pub devices: usize,
+    #[serde(default)]
+    pub version: String,
+    /// "built-in", "bundled", "verified", "community" or "file".
+    #[serde(default)]
+    pub origin: String,
+}
+
+/// A module package, read and checked but not installed.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PackageInfo {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub description: String,
+    /// "verified" or "community" (signed by the registry), or "file".
+    pub origin: String,
+    pub permissions: Vec<String>,
+    /// The version installed now, if any.
+    #[serde(default)]
+    pub installed: Option<String>,
+}
+
+/// One HID interface on this PC.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HidInterface {
+    pub vendor_id: u16,
+    pub product_id: u16,
+    pub usage_page: u16,
+    pub usage: u16,
+    /// The product name the device reports, if any.
+    #[serde(default)]
+    pub product: String,
 }
 
 // ---------------------------------------------------------------------------

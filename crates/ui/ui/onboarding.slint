@@ -1,0 +1,533 @@
+// First-run setup (DESIGN.md › Onboarding; design/mockups/onboarding.html):
+// Scan · Devices · Modules · Permissions · Done, in a 760 × 600 window.
+
+import { Theme } from "theme.slint";
+import { Icons } from "icons.slint";
+import { Button, Caption, Chip, Banner, Icon, AppMark, Spinner, Switch, FocusRing } from "controls.slint";
+
+export struct OnbDevice {
+    name: string,
+    // "Built in" / "Razer module" / "No module yet"
+    detail: string,
+    // "mouse" | "keyboard" | "headset" | "monitor" | "other"
+    kind: string,
+}
+
+export struct OnbModule {
+    id: string,
+    name: string,
+    // "Verified" | "Community"
+    tier: string,
+    // "For Basilisk V3 Pro, G502 HERO"
+    for-devices: string,
+    permissions: string,
+    on: bool,
+    // "" | "installing" | "done" | "error"
+    status: string,
+    error: string,
+}
+
+export global OnbActions {
+    callback next();
+    callback back();
+    callback toggle(int);
+    callback retry();
+    callback set-login(bool);
+    callback set-alerts(bool);
+}
+
+component StepDot {
+    in property <string> text;
+    in property <bool> current;
+    in property <bool> done;
+    HorizontalLayout {
+        spacing: 6px;
+        Rectangle {
+            width: 8px;
+            height: 8px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 4px;
+            background: root.current || root.done ? Theme.accent : Theme.ring-track;
+            opacity: root.done && !root.current ? 0.5 : 1;
+        }
+        Text {
+            text: root.text;
+            font-size: Theme.fs-caption;
+            color: root.current ? Theme.text-1 : Theme.text-3;
+            font-weight: root.current ? 500 : 400;
+            vertical-alignment: center;
+        }
+    }
+}
+
+component KindIcon {
+    in property <string> kind;
+    Rectangle {
+        width: 32px;
+        height: 32px;
+        border-radius: 8px;
+        background: Theme.mica;
+        border-width: 1px;
+        border-color: Theme.stroke-layer;
+        Icon {
+            size: 18px;
+            tint: Theme.text-2;
+            source: root.kind == "mouse" ? Icons.mouse : root.kind == "keyboard" ? Icons.keyboard
+                : root.kind == "headset" ? Icons.headphones : root.kind == "monitor" ? Icons.monitor
+                : root.kind == "package" ? Icons.package : Icons.cpu;
+        }
+    }
+}
+
+component Group inherits Rectangle {
+    border-radius: Theme.r-group;
+    background: Theme.group;
+    border-width: 1px;
+    border-color: Theme.stroke-layer;
+}
+
+component GroupTitle inherits Text {
+    font-size: Theme.fs-body;
+    font-weight: 600;
+    color: Theme.text-1;
+}
+
+component DeviceLine {
+    in property <OnbDevice> device;
+    in property <bool> divider;
+    VerticalLayout {
+        if root.divider: Rectangle { height: 1px; background: Theme.stroke-divider; }
+        HorizontalLayout {
+            padding: 12px;
+            padding-left: 16px;
+            spacing: 12px;
+            KindIcon { kind: root.device.kind; }
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+                Text {
+                    text: root.device.name;
+                    color: Theme.text-1;
+                    font-size: Theme.fs-body;
+                    font-weight: 500;
+                }
+            }
+            Caption {
+                text: root.device.detail;
+                vertical-alignment: center;
+            }
+        }
+    }
+}
+
+export component OnboardingWindow inherits Window {
+    title: "OpenPeriph setup";
+    icon: @image-url("../icons/app-mark.svg");
+    preferred-width: 760px;
+    preferred-height: 600px;
+    min-width: 640px;
+    min-height: 520px;
+    background: Theme.mica;
+    default-font-family: Theme.font;
+    default-font-size: Theme.fs-body;
+
+    // 0 Scan · 1 Devices · 2 Modules · 3 Permissions · 4 Done
+    in property <int> step;
+    // Scan: "Found 7 so far…"
+    in property <string> scan-note;
+    in property <[OnbDevice]> ready;
+    in property <[OnbModule]> needs;
+    in property <[OnbDevice]> unsupported;
+    // The registry couldn't be read (devices still listed)
+    in property <string> registry-error;
+    // "" | "connecting" | "down"
+    in property <string> service;
+    in property <bool> installing;
+    in property <bool> start-at-login;
+    in property <bool> alerts: true;
+    in property <int> chosen;
+
+    property <[string]> steps: ["Scan", "Devices", "Modules", "Permissions", "Done"];
+
+    VerticalLayout {
+        Rectangle {
+            background: Theme.layer;
+            border-width: 1px;
+            border-color: Theme.stroke-layer;
+            vertical-stretch: 1;
+            VerticalLayout {
+                // Stepper
+                HorizontalLayout {
+                    padding-top: 18px;
+                    alignment: center;
+                    spacing: 10px;
+                    for s[i] in root.steps: HorizontalLayout {
+                        spacing: 10px;
+                        if i > 0: Rectangle {
+                            width: 20px;
+                            height: 1px;
+                            y: (parent.height - self.height) / 2;
+                            background: Theme.stroke-layer;
+                        }
+                        StepDot {
+                            text: s;
+                            current: i == root.step;
+                            done: i < root.step;
+                        }
+                    }
+                }
+                Flickable {
+                    vertical-stretch: 1;
+                    content-height: max(self.height, content.preferred-height);
+                    content := VerticalLayout {
+                        padding-top: 24px;
+                        padding-bottom: 24px;
+                        padding-left: 64px;
+                        padding-right: 64px;
+                        spacing: 20px;
+                        alignment: start;
+
+                        if root.step == 0: VerticalLayout {
+                            spacing: 20px;
+                            HorizontalLayout {
+                                alignment: center;
+                                padding-top: 24px;
+                                AppMark { size: 56px; }
+                            }
+                            Text {
+                                text: "Looking for your devices";
+                                font-size: Theme.fs-display;
+                                font-weight: 700;
+                                color: Theme.text-1;
+                                horizontal-alignment: center;
+                            }
+                            Text {
+                                text: "OpenPeriph checks the USB devices and monitors on this PC and gets the list of modules from GitHub. Nothing about your devices leaves this PC.";
+                                font-size: Theme.fs-subtitle;
+                                color: Theme.text-2;
+                                wrap: word-wrap;
+                                horizontal-alignment: center;
+                            }
+                            HorizontalLayout {
+                                alignment: center;
+                                spacing: 8px;
+                                if root.service != "down": Spinner { size: 16px; }
+                                Caption { text: root.scan-note; }
+                            }
+                            if root.service == "down": Banner {
+                                kind: "crit";
+                                icon: Icons.circle-alert;
+                                title: "The OpenPeriph service isn't running";
+                                text: "It finds your devices and keeps their settings. Start OpenPeriph again, then try again.";
+                                Button {
+                                    text: "Try again";
+                                    clicked => { OnbActions.retry(); }
+                                }
+                            }
+                        }
+
+                        if root.step == 1: VerticalLayout {
+                            spacing: 20px;
+                            Text {
+                                text: root.ready.length + root.needs.length + root.unsupported.length == 1 ? "We found 1 device"
+                                    : "We found " + (root.ready.length + root.needs.length + root.unsupported.length) + " devices";
+                                font-size: Theme.fs-display;
+                                font-weight: 700;
+                                color: Theme.text-1;
+                            }
+                            Text {
+                                text: root.needs.length == 0 ? "Everything here works already. You can add support for other devices later in Modules."
+                                    : root.ready.length + " work right away. " + (root.needs.length == 1 ? "One needs a module." : root.needs.length + " need a module.");
+                                font-size: Theme.fs-subtitle;
+                                color: Theme.text-2;
+                                wrap: word-wrap;
+                            }
+                            if root.registry-error != "": Banner {
+                                kind: "warn";
+                                icon: Icons.circle-alert;
+                                title: "Couldn't reach the module registry";
+                                text: root.registry-error + " Devices that need a module won't show until you install one from Modules.";
+                                Button {
+                                    text: "Try again";
+                                    clicked => { OnbActions.retry(); }
+                                }
+                            }
+                            if root.ready.length > 0: VerticalLayout {
+                                spacing: 8px;
+                                GroupTitle { text: "Ready to use"; }
+                                Group {
+                                    VerticalLayout {
+                                        for d[i] in root.ready: DeviceLine { device: d; divider: i > 0; }
+                                    }
+                                }
+                            }
+                            if root.needs.length > 0: VerticalLayout {
+                                spacing: 8px;
+                                GroupTitle { text: "Needs a module"; }
+                                Group {
+                                    VerticalLayout {
+                                        for m[i] in root.needs: DeviceLine {
+                                            divider: i > 0;
+                                            device: { name: m.for-devices, detail: m.name + " module · " + m.tier, kind: "package" };
+                                        }
+                                    }
+                                }
+                            }
+                            if root.unsupported.length > 0: VerticalLayout {
+                                spacing: 8px;
+                                GroupTitle { text: "No module yet"; }
+                                Group {
+                                    VerticalLayout {
+                                        for d[i] in root.unsupported: DeviceLine { device: d; divider: i > 0; }
+                                    }
+                                }
+                            }
+                        }
+
+                        if root.step == 2: VerticalLayout {
+                            spacing: 20px;
+                            Text {
+                                text: "Choose modules";
+                                font-size: Theme.fs-display;
+                                font-weight: 700;
+                                color: Theme.text-1;
+                            }
+                            Text {
+                                text: "Each module adds support for one brand. You can add or remove them later in Modules.";
+                                font-size: Theme.fs-subtitle;
+                                color: Theme.text-2;
+                                wrap: word-wrap;
+                            }
+                            Group {
+                                VerticalLayout {
+                                    for m[i] in root.needs: VerticalLayout {
+                                        if i > 0: Rectangle { height: 1px; background: Theme.stroke-divider; }
+                                        row := Rectangle {
+                                            accessible-role: checkbox;
+                                            accessible-checked: m.on;
+                                            accessible-label: m.name + " module, " + m.tier;
+                                            accessible-action-default => { OnbActions.toggle(i); }
+                                            background: ta.has-hover ? Theme.hover : transparent;
+                                            HorizontalLayout {
+                                                padding: 12px;
+                                                padding-left: 16px;
+                                                spacing: 12px;
+                                                Rectangle {
+                                                    width: 20px;
+                                                    height: 20px;
+                                                    y: (parent.height - self.height) / 2;
+                                                    border-radius: 4px;
+                                                    border-width: 1px;
+                                                    border-color: m.on ? Theme.accent : Theme.stroke-control;
+                                                    background: m.on ? Theme.accent : Theme.group;
+                                                    if m.on: Icon {
+                                                        source: Icons.check;
+                                                        size: 14px;
+                                                        tint: Theme.on-accent;
+                                                    }
+                                                }
+                                                VerticalLayout {
+                                                    alignment: center;
+                                                    horizontal-stretch: 1;
+                                                    spacing: 2px;
+                                                    HorizontalLayout {
+                                                        spacing: 8px;
+                                                        alignment: start;
+                                                        Text {
+                                                            text: m.name;
+                                                            font-weight: 600;
+                                                            color: Theme.text-1;
+                                                            vertical-alignment: center;
+                                                        }
+                                                        Chip {
+                                                            text: m.tier;
+                                                            kind: m.tier == "Verified" ? "accent" : "warn";
+                                                            has-icon: true;
+                                                            icon: m.tier == "Verified" ? Icons.shield-check : Icons.users;
+                                                        }
+                                                    }
+                                                    Caption { text: "For " + m.for-devices; }
+                                                }
+                                            }
+                                            ta := TouchArea {
+                                                clicked => { OnbActions.toggle(i); }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            Banner {
+                                kind: "info";
+                                icon: Icons.info;
+                                title: "Community modules aren't reviewed by the maintainers, so they start unticked.";
+                            }
+                        }
+
+                        if root.step == 3: VerticalLayout {
+                            spacing: 20px;
+                            Text {
+                                text: "Allow device access";
+                                font-size: Theme.fs-display;
+                                font-weight: 700;
+                                color: Theme.text-1;
+                            }
+                            Text {
+                                text: "Modules run in a sandbox. Each one can only talk to the devices listed here.";
+                                font-size: Theme.fs-subtitle;
+                                color: Theme.text-2;
+                                wrap: word-wrap;
+                            }
+                            Group {
+                                VerticalLayout {
+                                    for m[i] in root.needs: VerticalLayout {
+                                        if m.on: VerticalLayout {
+                                            HorizontalLayout {
+                                                padding: 12px;
+                                                padding-left: 16px;
+                                                spacing: 12px;
+                                                Icon {
+                                                    source: m.tier == "Verified" ? Icons.shield-check : Icons.users;
+                                                    size: 20px;
+                                                    tint: Theme.text-2;
+                                                    y: (parent.height - self.height) / 2;
+                                                }
+                                                VerticalLayout {
+                                                    horizontal-stretch: 1;
+                                                    alignment: center;
+                                                    spacing: 2px;
+                                                    Text {
+                                                        text: m.name;
+                                                        font-weight: 600;
+                                                        color: Theme.text-1;
+                                                    }
+                                                    Caption { text: "Can talk to: " + m.permissions; }
+                                                    if m.error != "": Text {
+                                                        text: m.error;
+                                                        color: Theme.crit-text;
+                                                        font-size: Theme.fs-caption;
+                                                        wrap: word-wrap;
+                                                    }
+                                                }
+                                                if m.status == "installing": Spinner { size: 16px; y: (parent.height - self.height) / 2; }
+                                                if m.status == "done": Icon {
+                                                    source: Icons.check;
+                                                    size: 18px;
+                                                    tint: Theme.ok-text;
+                                                    y: (parent.height - self.height) / 2;
+                                                }
+                                                if m.status == "error": Icon {
+                                                    source: Icons.circle-alert;
+                                                    size: 18px;
+                                                    tint: Theme.crit-text;
+                                                    y: (parent.height - self.height) / 2;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            Banner {
+                                kind: "neutral";
+                                icon: Icons.shield-check;
+                                title: "What modules can't do";
+                                text: "They can't read your files, use the network, or open any other device, including your keyboard, unless it's listed above.";
+                            }
+                        }
+
+                        if root.step == 4: VerticalLayout {
+                            spacing: 20px;
+                            HorizontalLayout {
+                                alignment: center;
+                                padding-top: 16px;
+                                AppMark { size: 72px; }
+                            }
+                            Text {
+                                text: "You're set";
+                                font-size: Theme.fs-display;
+                                font-weight: 700;
+                                color: Theme.text-1;
+                                horizontal-alignment: center;
+                            }
+                            Text {
+                                text: "OpenPeriph keeps running in the tray. Click its icon to see battery levels and quick settings.";
+                                font-size: Theme.fs-subtitle;
+                                color: Theme.text-2;
+                                wrap: word-wrap;
+                                horizontal-alignment: center;
+                            }
+                            Group {
+                                VerticalLayout {
+                                    HorizontalLayout {
+                                        padding: 14px;
+                                        padding-left: 16px;
+                                        spacing: 12px;
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            spacing: 2px;
+                                            Text { text: "Start with Windows"; color: Theme.text-1; }
+                                            Caption { text: "You can change this in Settings"; }
+                                        }
+                                        Switch {
+                                            checked: root.start-at-login;
+                                            label: "Start with Windows";
+                                            toggled(v) => { OnbActions.set-login(v); }
+                                        }
+                                    }
+                                    Rectangle { height: 1px; background: Theme.stroke-divider; }
+                                    HorizontalLayout {
+                                        padding: 14px;
+                                        padding-left: 16px;
+                                        spacing: 12px;
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            spacing: 2px;
+                                            Text { text: "Low-battery alerts"; color: Theme.text-1; }
+                                            Caption { text: "At 15 %, once per discharge"; }
+                                        }
+                                        Switch {
+                                            checked: root.alerts;
+                                            label: "Low-battery alerts";
+                                            toggled(v) => { OnbActions.set-alerts(v); }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // Footer
+        Rectangle {
+            background: Theme.mica;
+            HorizontalLayout {
+                padding-left: 24px;
+                padding-right: 24px;
+                padding-top: 14px;
+                padding-bottom: 14px;
+                spacing: 8px;
+                Caption {
+                    horizontal-stretch: 1;
+                    vertical-alignment: center;
+                    text: root.step == 0 ? "You can skip this and scan later"
+                        : root.step == 3 && root.chosen > 0 ? (root.chosen == 1 ? "Downloads 1 signed module from GitHub" : "Downloads " + root.chosen + " signed modules from GitHub")
+                        : "";
+                }
+                if root.step > 0 && root.step < 4 && !root.installing: Button {
+                    has-icon: true;
+                    icon: Icons.chevron-left;
+                    text: "Back";
+                    clicked => { OnbActions.back(); }
+                }
+                Button {
+                    kind: root.step == 0 ? "standard" : "primary";
+                    enabled: !root.installing;
+                    text: root.step == 0 ? "Skip scan"
+                        : root.step == 3 ? (root.chosen == 0 ? "Continue" : root.chosen == 1 ? "Install 1 module" : "Install " + root.chosen + " modules")
+                        : root.step == 4 ? "Open OpenPeriph" : "Continue";
+                    clicked => { OnbActions.next(); }
+                }
+            }
+        }
+    }
+}

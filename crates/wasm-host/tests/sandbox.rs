@@ -166,3 +166,19 @@ fn each_physical_device_gets_its_own_store() {
     assert!(devs[0].get("spin").is_err());
     assert_eq!(text(&mut devs[1], "seen"), "1");
 }
+
+#[test]
+fn a_module_changed_after_it_was_checked_is_not_run() {
+    let (host, opened) = host();
+    let changed = rogue().pinned("00".repeat(32));
+    let found = changed.discover(&host).map(|d| d.len()).unwrap_or(0);
+    assert_eq!(found, 0);
+    assert!(opened.lock().unwrap().is_empty(), "nothing was opened");
+
+    let wasm = testing::build(
+        std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/test-module")),
+        "openperiph-test-module",
+    );
+    let hash = openperiph_registry::verify::sha256_hex(&std::fs::read(wasm).unwrap());
+    assert_eq!(rogue().pinned(hash).discover(&host).unwrap().len(), 1);
+}

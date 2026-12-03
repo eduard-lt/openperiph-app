@@ -136,9 +136,14 @@ fn every_message_round_trips() {
             value: Value::Text("High".into()),
         },
         Request::ListModules,
-        Request::InstallModule {
+        Request::InspectModule {
             path: "m.wasm".into(),
         },
+        Request::InstallModule {
+            path: "m.wasm".into(),
+            approve: true,
+        },
+        Request::ListInterfaces,
         Request::RemoveModule { id: "razer".into() },
         Request::GetConfig,
         Request::SetConfig {
@@ -228,6 +233,28 @@ fn every_message_round_trips() {
                 builtin: true,
                 permissions: vec!["HID page ff60".into()],
                 devices: 1,
+                version: "0.1.0".into(),
+                origin: "built-in".into(),
+            }],
+        },
+        Reply::Package {
+            package: crate::PackageInfo {
+                id: "razer".into(),
+                name: "Razer".into(),
+                version: "0.1.0".into(),
+                description: String::new(),
+                origin: "verified".into(),
+                permissions: vec!["HID: vendor 1532".into()],
+                installed: None,
+            },
+        },
+        Reply::Interfaces {
+            interfaces: vec![crate::HidInterface {
+                vendor_id: 0x1532,
+                product_id: 0x00ab,
+                usage_page: 1,
+                usage: 2,
+                product: "Basilisk".into(),
             }],
         },
         Reply::Config {

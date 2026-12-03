@@ -11,6 +11,7 @@ mod control;
 mod instance;
 mod ipc;
 mod logging;
+mod modules;
 mod osd;
 mod platform;
 mod profiles;
@@ -87,7 +88,7 @@ pub(crate) fn build_service(
     waker: Waker,
 ) -> Result<Service> {
     Ok(Service::new(
-        openperiph_builtin::modules(),
+        openperiph_builtin::builtin_modules(),
         HidHost::new().context("opening HID")?,
         Settings {
             low_battery_percent: config.low_battery_percent,
@@ -106,5 +107,6 @@ pub(crate) fn build_service(
         notifier,
         events,
         waker,
-    ))
+    )
+    .with_store(Box::new(modules::Modules::detect())))
 }

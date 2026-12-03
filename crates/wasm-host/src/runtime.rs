@@ -23,8 +23,8 @@ use wasmtime::{Store, StoreLimits, StoreLimitsBuilder, UpdateDeadline};
 
 use crate::engine::{self, Paused, Running};
 use crate::intern;
-use crate::manifest::ModuleToml;
 use crate::storage::Storage;
+use openperiph_registry::ModuleToml;
 
 wasmtime::component::bindgen!({
     path: "../../wit",
@@ -35,6 +35,17 @@ wasmtime::component::bindgen!({
 });
 
 use exports::openperiph::module::module as exp;
+
+/// The core's view of a module.toml (strings interned for the process).
+fn manifest_of(toml: &ModuleToml) -> Manifest {
+    Manifest {
+        id: intern::host(&toml.id),
+        name: intern::host(&toml.name),
+        description: intern::host(&toml.description),
+        hid: toml.filters(),
+        ddc: toml.ddc,
+    }
+}
 use openperiph::module::types as wit;
 
 /// Guest time one call may use before it is stopped.
@@ -228,6 +239,9 @@ pub struct WasmModule {
     toml: ModuleToml,
     manifest: Arc<Manifest>,
     wasm: PathBuf,
+    /// sha256 (hex) the `.wasm` must have when it is loaded: the one whose
+    /// signature or approval was checked.
+    pinned: Option<String>,
     cache_dir: Option<PathBuf>,
     storage: Arc<Storage>,
     loaded: Mutex<Weak<Loaded>>,
@@ -263,13 +277,22 @@ impl WasmModule {
                 .map(|d| d.join(format!("{}.json", toml.id))),
         );
         Self {
-            manifest: Arc::new(toml.manifest()),
+            manifest: Arc::new(manifest_of(&toml)),
             toml,
             wasm,
+            pinned: None,
             cache_dir: data.cache.clone(),
             storage: Arc::new(storage),
             loaded: Mutex::new(Weak::new()),
         }
+    }
+
+    /// Load the `.wasm` only if its sha256 (hex) is still `sha256`, the hash
+    /// that was checked when the module was opened; a file changed since is
+    /// refused rather than run.
+    pub fn pinned(mut self, sha256: String) -> Self {
+        self.pinned = Some(sha256);
+        self
     }
 
     pub fn toml(&self) -> &ModuleToml {
@@ -292,6 +315,14 @@ impl WasmModule {
         let t = Instant::now();
         let bytes = std::fs::read(&self.wasm)
             .with_context(|| format!("reading {}", self.wasm.display()))?;
+        if let Some(want) = &self.pinned {
+            if &openperiph_registry::verify::sha256_hex(&bytes) != want {
+                bail!(
+                    "module '{}' changed since it was checked; it won't be run until it is installed again",
+                    self.toml.id
+                );
+            }
+        }
         let component = engine::component(&bytes, self.cache_dir.as_deref())
             .with_context(|| format!("compiling module '{}'", self.toml.id))?;
         let mut linker: Linker<Ctx> = Linker::new(engine::engine());
