@@ -2215,4 +2215,148 @@ mod tests {
             [(0x1532, 0x00ab, 0xff00)]
         );
     }
+
+    /// PLAN.md Phase 7 "Done when": a fresh install with nothing installed
+    /// finds the device, matches it to the registry, downloads, checks and
+    /// installs the module, and the device works. (The same steps the
+    /// onboarding window takes; here with a local registry signed by a
+    /// test key, and the sandbox test module as the "vendor" module.)
+    #[test]
+    fn a_fresh_install_finds_devices_and_installs_their_modules() {
+        use openperiph_builtin::store::Store;
+        use openperiph_builtin::ModuleDirs;
+        use openperiph_core::testing::{candidate, ScriptedHid};
+        use openperiph_registry::fetch::Source;
+        use openperiph_registry::index::{Entry, File, Index, Tier, FORMAT};
+        use openperiph_registry::verify::{module_comment, sha256_hex, Key, INDEX_COMMENT};
+        use openperiph_registry::{Interface, ModuleToml};
+        use std::io::Cursor;
+
+        let root = std::env::temp_dir().join(format!("openperiph-e2e-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let pair = minisign::KeyPair::generate_unencrypted_keypair().unwrap();
+        let sign = |data: &[u8], comment: &str| {
+            minisign::sign(
+                Some(&pair.pk),
+                &pair.sk,
+                Cursor::new(data),
+                Some(comment),
+                None,
+            )
+            .unwrap()
+            .into_string()
+        };
+        let key = Key::from_base64(&pair.pk.to_base64()).unwrap();
+
+        // The registry: the sandbox test module, signed.
+        let crate_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../wasm-host/test-module");
+        let wasm = std::fs::read(openperiph_wasm_host::testing::build(
+            &crate_dir,
+            "openperiph-test-module",
+        ))
+        .unwrap();
+        let toml = std::fs::read(crate_dir.join("module.toml")).unwrap();
+        let m = ModuleToml::parse(std::str::from_utf8(&toml).unwrap()).unwrap();
+        let reg = root.join("registry");
+        std::fs::create_dir_all(&reg).unwrap();
+        let file = |name: &str, data: &[u8]| {
+            std::fs::write(reg.join(name), data).unwrap();
+            File {
+                url: format!("https://example.invalid/r1/{name}"),
+                sha256: sha256_hex(data),
+                size: data.len() as u64,
+            }
+        };
+        let entry = Entry {
+            id: m.id.clone(),
+            name: m.name.clone(),
+            version: m.version.clone(),
+            description: String::new(),
+            authors: vec![],
+            licence: m.licence.clone(),
+            tier: Tier::Verified,
+            min_host: m.min_host.clone(),
+            hid: m.hid.clone(),
+            toml: file("m.toml", &toml),
+            wasm: file("m.wasm", &wasm),
+            signature: "https://example.invalid/r1/m.minisig".into(),
+        };
+        let comment = module_comment(&m.id, &m.version, Tier::Verified, &toml);
+        std::fs::write(reg.join("m.minisig"), sign(&wasm, &comment)).unwrap();
+        let index = serde_json::to_vec(&Index {
+            format: FORMAT,
+            modules: vec![entry],
+        })
+        .unwrap();
+        std::fs::write(reg.join("index.json"), &index).unwrap();
+        std::fs::write(reg.join("index.json.minisig"), sign(&index, INDEX_COMMENT)).unwrap();
+
+        // A fresh PC: nothing installed, one device of that vendor.
+        let mut h = harness(SLOW);
+        let store = Store {
+            dirs: ModuleDirs {
+                bundled: vec![],
+                installed: Some(root.join("home/modules")),
+                cache: None,
+                storage: None,
+            },
+            keys: vec![key.clone()],
+        };
+        h.service = std::mem::replace(&mut h.service, harness(SLOW).service)
+            .with_store(Box::new(crate::modules::Modules(store)));
+        h.service.hid = ScriptedBackend::new()
+            .with_device("ours", ScriptedHid::default())
+            .into_host(vec![candidate("ours", 0x1234, 0x0001, 0xff00, 0x01)]);
+        h.service.scan_all();
+        assert!(h.service.summaries().is_empty(), "nothing drives it yet");
+
+        // Onboarding: match, download, install.
+        let Ok(Reply::Interfaces { interfaces }) = ask(&mut h, Request::ListInterfaces) else {
+            panic!()
+        };
+        let here: Vec<Interface> = interfaces
+            .iter()
+            .map(|i| Interface {
+                vendor_id: i.vendor_id,
+                product_id: i.product_id,
+                usage_page: i.usage_page,
+                usage: i.usage,
+            })
+            .collect();
+        let source = Source::Dir(reg.clone());
+        let index = source.index(std::slice::from_ref(&key)).unwrap();
+        let needed: Vec<&Entry> = index
+            .usable()
+            .filter(|e| !e.fits(&here).is_empty())
+            .collect();
+        assert_eq!(needed.len(), 1);
+        let pkg = root.join("download");
+        source
+            .download(needed[0], std::slice::from_ref(&key), &pkg)
+            .unwrap();
+        assert_eq!(
+            ask(
+                &mut h,
+                Request::InstallModule {
+                    path: pkg.to_string_lossy().into_owned(),
+                    approve: false
+                }
+            ),
+            Ok(Reply::Done)
+        );
+
+        let devices = h.service.summaries();
+        assert_eq!(devices.len(), 1);
+        assert_eq!(devices[0].module, "test-module");
+        let Ok(Reply::Modules { modules }) = ask(&mut h, Request::ListModules) else {
+            panic!()
+        };
+        let installed = modules.iter().find(|m| m.id == "test-module").unwrap();
+        assert_eq!(
+            (installed.origin.as_str(), installed.devices),
+            ("verified", 1)
+        );
+        drop(h);
+        let _ = std::fs::remove_dir_all(root);
+    }
 }

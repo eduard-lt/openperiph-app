@@ -22,9 +22,11 @@ Vendor apps (G HUB, Synapse, GG, monitor utilities) use hundreds of MB to show a
 
 Requires a Rust toolchain (stable) with the WASM target, which the vendor modules are built for. On Linux, install `libudev-dev` first.
 
+Vendor modules aren't part of the app: on first run OpenPeriph scans your devices and offers the ones that fit from the signed [module registry](https://github.com/eduard-lt/openperiph-modules) (Settings › Modules later). To work on the modules themselves, build them next to the binaries instead:
+
 ```sh
 rustup target add wasm32-wasip2
-pwsh scripts/build-modules.ps1 -Bin target/debug   # vendor modules, next to the binaries
+pwsh scripts/build-modules.ps1 -Bin target/debug   # dev only: vendor modules, next to the binaries
 cargo run -p openperiph-cli --            # list supported devices and settings
 cargo run -p openperiph-cli -- scan       # every HID device + which module would support it
 cargo run -p openperiph-cli -- get 0 layers
@@ -36,6 +38,8 @@ cargo run -p openperiph-daemon            # the background service (tray icon on
 
 `<dev>` is the index shown by `list` or the full device id.
 
+`OPENPERIPH_REGISTRY` points the app at another registry: an `https://` URL of an `index.json`, or a folder holding one (offline or for testing).
+
 The service keeps its settings in `%APPDATA%\OpenPeriph\config.toml` and its logs in `%LOCALAPPDATA%\OpenPeriph\logs`. Set `OPENPERIPH_LOG=info` for more detail.
 
 ## How it's built
@@ -44,6 +48,7 @@ The service keeps its settings in `%APPDATA%\OpenPeriph\config.toml` and its log
 - `crates/daemon`: `openperiphd`, the background service: tray, battery, hotplug
 - `crates/cli`: the `openperiph` command
 - `crates/builtin`: the modules both of them run: built-in ones and installed WASM modules
+- `crates/registry`: `module.toml`, the registry index, signatures, the downloader (UI only) and the `openperiph-registry` tool the registry's CI builds and signs with
 - `crates/wasm-host`: runs WASM modules in a sandbox (wasmtime); `wit/openperiph.wit` is the module interface
 - `crates/module-sdk`: the glue that turns a Rust module into a WASM component
 - `modules/via`, `modules/ddc`, `modules/hid-battery`: built-in modules for any brand

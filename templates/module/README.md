@@ -42,15 +42,15 @@ cargo build --release --target wasm32-wasip2
 ```
 
 The module is `target/wasm32-wasip2/release/openperiph_module_example.wasm`.
-To try it, put it and `module.toml` in a folder named after the module id:
+To try it, copy `module.toml` next to it, then in OpenPeriph choose
+Settings › Modules › **Install from file** and pick the `.wasm`. The app
+shows what the module may talk to and installs it once you approve; it's
+loaded only while one of its devices is plugged in. Rebuilt it? Install it
+again: a changed file isn't run until you approve it.
 
-```
-%APPDATA%\OpenPeriph\modules\example\module.toml
-%APPDATA%\OpenPeriph\modules\example\module.wasm
-```
-
-Then restart the service, or choose "Scan again" in the window. It is loaded
-only while one of its devices is plugged in.
+To publish it, open a pull request on the
+[module registry](https://github.com/eduard-lt/openperiph-modules) (see its
+README); its CI builds and signs it.
 
 ## Rules of the sandbox
 

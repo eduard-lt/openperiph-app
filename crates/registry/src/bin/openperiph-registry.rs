@@ -107,7 +107,7 @@ fn registry(modules: &Path) -> Result<BTreeMap<String, RegistryToml>> {
         let id = dir.file_name().unwrap().to_string_lossy().into_owned();
         let r: RegistryToml = toml::from_str(&fs::read_to_string(&file)?)
             .with_context(|| format!("reading {}", file.display()))?;
-        Tier::parse(&r.tier).with_context(|| format!("{id}"))?;
+        Tier::parse(&r.tier).with_context(|| id.to_string())?;
         ensure!(
             r.source.rev.len() == 40 && r.source.rev.bytes().all(|b| b.is_ascii_hexdigit()),
             "{id}: source.rev must be a full commit hash"

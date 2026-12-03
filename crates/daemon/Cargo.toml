@@ -43,3 +43,9 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_Threading",
     "Win32_UI_WindowsAndMessaging",
 ] }
+
+[dev-dependencies]
+minisign = "0.10"
+openperiph-registry = { workspace = true, features = ["fetch"] }
+openperiph-wasm-host = { path = "../wasm-host" }
+serde_json.workspace = true
