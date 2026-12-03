@@ -7,7 +7,10 @@ import { Button, Caption, Chip, Icon, Ring, AppMark, FocusRing } from "controls.
 import { SettingRow, Group } from "rows.slint";
 import { DevicePage, UnknownPage, ModulesPage, SettingsPage, CenterState, PageActions } from "pages.slint";
 import { OnboardingWindow, OnbActions, OnbDevice, OnbModule } from "onboarding.slint";
+import { KeymapPage, MacrosPage, KeymapActions } from "keymap.slint";
+import { KeymapData, MacrosData, MacroSlot, KeyData, PickData, BackupData } from "types.slint";
 
+export { KeymapActions, KeymapData, MacrosData, MacroSlot, KeyData, PickData, BackupData }
 export { OnboardingWindow, OnbActions, OnbDevice, OnbModule, Theme, Actions, PageActions, SettingData, SectionData, DeviceData, ModuleData, UnknownData, PageState, ProfileData }
 
 // One sidebar entry: a battery ring (devices) or an icon (pages).
@@ -154,6 +157,14 @@ export component MainWindow inherits Window {
     in property <[SectionData]> about;
     in property <PageState> page-state;
     in property <ProfileData> profile;
+    // Device page: the keyboard-definition banner
+    in property <bool> definition-busy;
+    in property <bool> definition-missing;
+    in property <string> definition-note;
+    // Keymap and Macros pages (index = the device)
+    in property <KeymapData> keymap;
+    in property <MacrosData> macros;
+    in property <[MacroSlot]> macro-slots;
     // Unknown device page: identification rows.
     in property <[SectionData]> unknown-sections;
     in property <[UnknownData]> unknown-others;
@@ -181,7 +192,8 @@ export component MainWindow inherits Window {
     property <int> nav-count: root.devices.length + (root.unknown.length > 0 ? 1 : 0) + 2;
     property <int> nav-focus: 0;
     property <bool> nav-kb;
-    property <int> nav-current: root.page == "device" ? root.current
+    property <bool> device-page: root.page == "device" || root.page == "keymap" || root.page == "macros";
+    property <int> nav-current: root.device-page ? root.current
         : root.page == "unknown" ? root.devices.length
         : root.page == "modules" ? root.nav-count - 2 : root.nav-count - 1;
 
@@ -290,7 +302,7 @@ export component MainWindow inherits Window {
                         rail: root.narrow;
                         name: d.name;
                         meta: d.has-battery && !d.offline ? d.percent + " %" : "";
-                        current: root.page == "device" && root.current == i;
+                        current: root.device-page && root.current == i;
                         focused: sidebar.has-focus && root.nav-kb && root.nav-focus == i;
                         crit-at: root.crit-at;
                         clicked => {
@@ -400,6 +412,16 @@ export component MainWindow inherits Window {
                                         about: root.about;
                                         profile: root.profile;
                                         crit-at: root.crit-at;
+                                        definition-busy: root.definition-busy;
+                                        definition-missing: root.definition-missing;
+                                        definition-note: root.definition-note;
+                                    }
+                                    if root.service == "ok" && root.page == "keymap": KeymapPage {
+                                        data: root.keymap;
+                                    }
+                                    if root.service == "ok" && root.page == "macros": MacrosPage {
+                                        data: root.macros;
+                                        slots: root.macro-slots;
                                     }
                                     if root.service == "ok" && root.page == "unknown" && root.current < root.unknown.length: UnknownPage {
                                         device: root.unknown[root.current];

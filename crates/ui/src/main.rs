@@ -16,6 +16,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod demo;
+mod keymap;
 mod model;
 mod modules;
 mod onboarding;
@@ -125,6 +126,28 @@ struct State {
     registry: modules::Registry,
     forced_state: Option<String>,
     overrides: Options,
+    definition: DefinitionUi,
+}
+
+/// The device page's keyboard-definition banner.
+#[derive(Default)]
+struct DefinitionUi {
+    /// A load or download is on its way.
+    busy: bool,
+    /// The VIA library doesn't have this keyboard.
+    missing: bool,
+    /// Why the last try failed.
+    note: String,
+}
+
+fn render_definition() {
+    let Some(ui) = window() else { return };
+    STATE.with(|s| {
+        let d = &s.borrow().definition;
+        ui.set_definition_busy(d.busy);
+        ui.set_definition_missing(d.missing);
+        ui.set_definition_note(ss(&d.note));
+    });
 }
 
 /// A device's settings, or why they couldn't be read.
@@ -145,6 +168,10 @@ pub fn ss(s: impl AsRef<str>) -> SharedString {
 
 fn model<T: Clone + 'static>(v: Vec<T>) -> ModelRc<T> {
     ModelRc::new(VecModel::from(v))
+}
+
+pub fn model_of<T: Clone + 'static>(v: Vec<T>) -> ModelRc<T> {
+    model(v)
 }
 
 fn main() {
@@ -309,9 +336,10 @@ fn reload_devices(first: bool) {
         if let Some(ui) = window() {
             ui.set_service(ss("ok"));
             let page = ui.get_page().to_string();
-            let idx = match (page.as_str(), target) {
-                ("device", Some(i)) => i,
-                ("device", None) => {
+            let device_page = matches!(page.as_str(), "device" | "keymap" | "macros");
+            let idx = match (device_page, target) {
+                (true, Some(i)) => i,
+                (true, None) => {
                     // The device went away: back to the first one.
                     let cur = ui.get_current() as usize;
                     if first || cur >= STATE.with(|s| s.borrow().devices.len()) {
@@ -324,11 +352,17 @@ fn reload_devices(first: bool) {
             };
             let same = STATE.with(|s| {
                 let s = s.borrow();
-                page == "device"
+                device_page
                     && s.settings.as_ref().map(|x| x.0.as_str())
                         == s.devices.get(idx).map(|d| d.id.as_str())
             });
             if first || !same {
+                // An editor whose device changed or went: its device page.
+                let page = if !first && (page == "keymap" || page == "macros") {
+                    "device".to_owned()
+                } else {
+                    page
+                };
                 ui.invoke_go(ss(page), idx as i32);
             } else {
                 render_header();
@@ -793,6 +827,22 @@ fn wire(ui: &MainWindow) {
         Err(_) => false,
     });
     a.on_copy(|t| system::copy_text(&t));
+    a.on_open_editor(|device, page| {
+        let Some(ui) = window() else { return };
+        let i = STATE.with(|s| {
+            s.borrow()
+                .devices
+                .iter()
+                .position(|d| d.id == device.as_str())
+        });
+        if let Some(i) = i {
+            ui.invoke_go(page, i as i32);
+        }
+    });
+    a.on_definition_file(|d| keymap::definition_file(d.to_string()));
+    a.on_definition_download(|d| keymap::definition_download(d.to_string()));
+    a.on_definition_remove(|d| keymap::definition_remove(d.to_string()));
+    keymap::wire(ui);
     a.on_open_url(|u| system::open(&u));
 }
 
@@ -823,6 +873,7 @@ fn navigate(page: SharedString, index: i32) {
     });
     match page.as_str() {
         "device" => load_device(index),
+        "keymap" | "macros" => keymap::open(index, &page),
         "unknown" => render_unknown(index),
         "modules" => modules::reload(),
         "settings" => render_app(),
@@ -837,11 +888,13 @@ fn load_device(index: usize) {
         s.settings = Some((id.clone(), None));
         s.rows = RowState::default();
         s.profile = ProfileUi::default();
+        s.definition = DefinitionUi::default();
         Some(id)
     }) else {
         return;
     };
     render_device_page();
+    render_definition();
     let Some(b) = backend() else { return };
     let forced_loading = STATE.with(|s| s.borrow().forced_state.as_deref() == Some("loading"));
     if forced_loading {

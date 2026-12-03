@@ -7,7 +7,8 @@ export struct SettingData {
     id: string,
     label: string,
     description: string,
-    // "range" | "toggle" | "choice" | "info" | "color"
+    // "range" | "toggle" | "choice" | "info" | "color" | "keymap" | "macro"
+    // | "definition" (About: the keyboard definition, Change… / Remove)
     kind: string,
     // Range
     min: int,
@@ -70,6 +71,14 @@ export struct DeviceData {
     offline: bool,
     // Text for devices without a battery ("Wired", "DisplayPort")
     connection: string,
+    // Keyboards driven by a VIA definition (DESIGN.md › Keymaps and macros)
+    uses-definition: bool,
+    // Name of the loaded definition ("" = none yet)
+    definition: string,
+    // "from file qk75.json, 2026-12-03"
+    definition-source: string,
+    // Why a stored definition couldn't be used
+    definition-error: string,
 }
 
 export struct ModuleData {
@@ -136,8 +145,108 @@ export struct PageState {
     expected: int,
 }
 
+// One key of the keymap editor's keyboard, in key units of the layout.
+export struct KeyData {
+    x: float,
+    y: float,
+    w: float,
+    h: float,
+    // What the cap shows ("Esc", "MO 1", "▽" for transparent)
+    label: string,
+    // Accessible name: "Layer 1, Caps Lock key, assigned Control"
+    name: string,
+    transparent: bool,
+    // Changed since the editor opened
+    changed: bool,
+}
+
+// A keycode button in the picker.
+export struct PickData {
+    label: string,
+    // QMK name, for the tooltip and screen readers
+    name: string,
+    // Index into the Rust side's list of the current category
+    index: int,
+}
+
+export struct BackupData {
+    name: string,
+    title: string,
+    when: string,
+}
+
+// The Keymap page.
+export struct KeymapData {
+    device: string,
+    device-name: string,
+    // "loading" | "ready" | "error"
+    state: string,
+    message: string,
+    layers: [string],
+    layer: int,
+    keys: [KeyData],
+    // Layout size in key units
+    width: float,
+    height: float,
+    selected: int,
+    // "Caps on layer 0 is Ctrl"
+    summary: string,
+    // "" | "saved" | "error" | "busy"
+    status: string,
+    status-text: string,
+    categories: [string],
+    category: int,
+    // "keys" | "layers" | "any"
+    picker: string,
+    picks: [PickData],
+    search: string,
+    // Layers tab: the families (MO, TG…), the chosen one, and its description
+    layer-kinds: [string],
+    layer-kind: int,
+    layer-kind-text: string,
+    target-layer: int,
+    // Any tab: what the typed code means, or why it isn't one
+    any-text: string,
+    any-error: string,
+    can-undo: bool,
+    // Backups panel
+    backups-shown: bool,
+    backups: [BackupData],
+    // Backup name waiting for confirmation ("" = none)
+    confirm: string,
+    confirm-title: string,
+    confirm-text: string,
+    backups-error: string,
+}
+
+// The Macros page.
+export struct MacroSlot {
+    name: string,
+    text: string,
+    error: string,
+    pending: bool,
+}
+
+export struct MacrosData {
+    device: string,
+    device-name: string,
+    state: string,
+    message: string,
+    slots: [MacroSlot],
+    used: int,
+    size: int,
+    used-text: string,
+}
+
 // Everything the UI asks the Rust side to do.
 export global Actions {
+    // Keymap / Macro rows: open their page.
+    callback open-editor(string /* device */, string /* "keymap" | "macros" */);
+    // VIA keyboards: load the definition from a file, download it from the
+    // VIA library, or forget it.
+    callback definition-file(string /* device */);
+    callback definition-download(string /* device */);
+    callback definition-remove(string /* device */);
     callback set-int(string /* device */, string /* setting */, int);
     // While a slider is dragged (only settings marked live).
     callback preview-int(string, string, int);

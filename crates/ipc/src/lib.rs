@@ -44,6 +44,8 @@ use serde::{Deserialize, Serialize};
 pub use client::Client;
 pub use config::{AccentChoice, AlertStyle, Config, ThemeChoice};
 pub use openperiph_core::macros::MacroStep;
+/// QMK keycode tables and VIA macro text, for the keymap and macro editors.
+pub use openperiph_core::{keycodes, macros};
 pub use openperiph_core::{
     parse_color, BackupInfo, Battery, CustomKey, DefinitionStatus, DeviceKind, KeyAction, KeySpec,
     KeycodeSet, KeymapSpec, MacroSpec, SettingKind, Value,

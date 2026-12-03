@@ -16,6 +16,13 @@ const MAX_TOML: u64 = 64 * 1024;
 const MAX_WASM: u64 = 16 * 1024 * 1024;
 const MAX_SIGNATURE: u64 = 4 * 1024;
 
+/// Download one file over HTTPS, at most `max` bytes (keyboard
+/// definitions from the VIA library). Only when the user asks.
+pub fn fetch_https(url: &str, max: u64) -> Result<Vec<u8>> {
+    ensure!(url.starts_with("https://"), "only HTTPS downloads: {url}");
+    Source::Http(String::new()).get(url, max)
+}
+
 /// Where the registry is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Source {

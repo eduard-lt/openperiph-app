@@ -447,6 +447,9 @@ export component TextField {
     in property <bool> invalid;
     callback accepted(string);
     callback cancelled();
+    // Focus moved away (Tab, a click elsewhere) with this text.
+    callback focus-lost(string);
+    in property <bool> mono;
 
     height: Theme.h-control;
     min-width: 160px;
@@ -480,7 +483,13 @@ export component TextField {
                 single-line: true;
                 enabled: root.enabled;
                 accessible-label: root.label;
+                font-family: root.mono ? Theme.mono : Theme.font;
                 accepted => { root.accepted(self.text); }
+                changed has-focus => {
+                    if !self.has-focus {
+                        root.focus-lost(self.text);
+                    }
+                }
                 key-pressed(e) => {
                     if (e.text == Key.Escape) {
                         root.cancelled();

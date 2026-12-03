@@ -1,0 +1,652 @@
+// The Keymap and Macros pages of a VIA keyboard (DESIGN.md › Keymaps and
+// macros). Like everything else in the UI they know no vendor: the keys
+// come from the keyboard's definition, the keycodes from crates/core.
+
+import { Theme } from "theme.slint";
+import { Icons } from "icons.slint";
+import { KeymapData, MacrosData, MacroSlot, KeyData, PickData, BackupData } from "types.slint";
+import { Button, Caption, Banner, Icon, FocusRing, Segmented, TextField } from "controls.slint";
+
+export global KeymapActions {
+    // Back to the device page
+    callback back();
+    callback layer(int);
+    callback select(int);
+    // Arrow keys on the keyboard: move the selection by position
+    callback move(int /* dx */, int /* dy */);
+    callback category(int);
+    callback search(string);
+    callback pick(int /* PickData.index */);
+    callback layer-kind(int);
+    callback target-layer(int);
+    callback assign-layer();
+    callback any-changed(string);
+    callback assign-any(string);
+    callback undo();
+    callback show-backups(bool);
+    callback backup-now();
+    // confirmed = false: ask in the row first
+    callback restore(string /* name */, bool /* confirmed */);
+    callback restore-cancel();
+    // Macros page: save slot i (Enter, focus lost), check it as it's typed
+    callback macro-save(int, string);
+    callback macro-check(int, string);
+}
+
+// "QwertyKey75 ›" over the page title; the crumb goes back.
+component EditorHeader {
+    in property <string> device-name;
+    in property <string> title;
+    in property <string> sub;
+    HorizontalLayout {
+        spacing: 8px;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 2px;
+            alignment: center;
+            HorizontalLayout {
+                alignment: start;
+                crumb := Text {
+                    text: root.device-name + "  ›";
+                    color: crumb-ta.has-hover ? Theme.text-1 : Theme.text-2;
+                    font-size: Theme.fs-body;
+                    accessible-role: button;
+                    accessible-label: "Back to " + root.device-name;
+                    accessible-action-default => { KeymapActions.back(); }
+                    crumb-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { KeymapActions.back(); }
+                    }
+                }
+            }
+            Text {
+                text: root.title;
+                font-size: Theme.fs-title;
+                font-weight: 600;
+                color: Theme.text-1;
+                accessible-role: text;
+            }
+            if root.sub != "": Text {
+                text: root.sub;
+                color: Theme.text-2;
+                font-size: Theme.fs-body;
+                wrap: word-wrap;
+            }
+        }
+        @children
+    }
+}
+
+component Surface inherits Rectangle {
+    border-radius: Theme.r-group;
+    background: Theme.group;
+    border-width: 1px;
+    border-color: Theme.stroke-layer;
+}
+
+// One key cap.
+component Key inherits Rectangle {
+    in property <KeyData> key;
+    in property <bool> selected;
+    callback clicked;
+    border-radius: 4px;
+    background: root.selected ? Theme.accent-subtle : ta.has-hover ? Theme.hover : Theme.mica;
+    border-width: root.selected ? 2px : 1px;
+    border-color: root.selected ? Theme.accent : Theme.stroke-layer;
+    accessible-role: button;
+    accessible-label: root.key.name;
+    accessible-action-default => { root.clicked(); }
+    Text {
+        x: 3px;
+        width: parent.width - 6px;
+        text: root.key.label;
+        color: root.key.transparent ? Theme.text-3 : Theme.text-1;
+        // Long labels shrink to fit small keys, down to 8 px.
+        font-size: max(8px, min(Theme.fs-caption, parent.height * 0.3,
+            (parent.width - 6px) * 1.45 / max(1, root.key.label.character-count)));
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+        accessible-role: none;
+    }
+    if root.key.changed: Rectangle {
+        x: parent.width - 9px;
+        y: 4px;
+        width: 5px;
+        height: 5px;
+        border-radius: 2.5px;
+        background: Theme.accent;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// A tab of the picker's category row.
+component PickerTab {
+    in property <string> text;
+    in property <bool> selected;
+    callback clicked;
+    min-width: label.preferred-width + 24px;
+    height: 36px;
+    accessible-role: tab;
+    accessible-label: root.text;
+    accessible-item-selected: root.selected;
+    accessible-action-default => { root.clicked(); }
+    label := Text {
+        text: root.text;
+        color: root.selected || ta.has-hover ? Theme.text-1 : Theme.text-2;
+        font-size: Theme.fs-body;
+        font-weight: 500;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    if root.selected: Rectangle {
+        x: 12px;
+        y: parent.height - 3px;
+        width: parent.width - 24px;
+        height: 3px;
+        border-radius: 1.5px;
+        background: Theme.accent;
+    }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+export component KeymapPage {
+    in property <KeymapData> data;
+    property <length> pick-w: 64px * Theme.text-scale;
+    property <length> pick-h: 36px * Theme.text-scale;
+    property <int> columns: max(1, floor((root.width - 24px + 4px) / (root.pick-w + 4px)));
+
+    VerticalLayout {
+        spacing: 16px;
+        EditorHeader {
+            device-name: root.data.device-name;
+            title: "Keymap";
+            VerticalLayout {
+                alignment: center;
+                Button {
+                    kind: "subtle";
+                    has-icon: true;
+                    icon: Icons.undo-2;
+                    text: "Undo";
+                    label: "Undo the last change (Ctrl+Z)";
+                    enabled: root.data.can-undo && root.data.status != "busy";
+                    clicked => { KeymapActions.undo(); }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                Button {
+                    has-icon: true;
+                    icon: Icons.history;
+                    text: "Backups…";
+                    enabled: root.data.state == "ready";
+                    clicked => { KeymapActions.show-backups(!root.data.backups-shown); }
+                }
+            }
+        }
+
+        if root.data.state == "loading": Banner {
+            spinner: true;
+            title: "Reading the keymap…";
+            text: root.data.message;
+        }
+        if root.data.state == "error": Banner {
+            kind: "crit";
+            icon: Icons.circle-alert;
+            title: "Couldn't read the keymap";
+            text: root.data.message;
+        }
+
+        // Backups (DESIGN.md › Keymaps and macros › Backups)
+        if root.data.backups-shown: VerticalLayout {
+            spacing: 8px;
+            HorizontalLayout {
+                padding-left: 4px;
+                spacing: 8px;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    Text {
+                        text: "Backups";
+                        font-size: Theme.fs-body;
+                        font-weight: 600;
+                        color: Theme.text-1;
+                    }
+                }
+                Button {
+                    kind: "subtle";
+                    has-icon: true;
+                    icon: Icons.plus;
+                    text: "Back up now";
+                    clicked => { KeymapActions.backup-now(); }
+                }
+                Button {
+                    kind: "subtle";
+                    text: "Close";
+                    clicked => { KeymapActions.show-backups(false); }
+                }
+            }
+            Surface {
+                VerticalLayout {
+                    for b[i] in root.data.backups: VerticalLayout {
+                        if i > 0: Rectangle {
+                            height: 1px;
+                            background: Theme.stroke-divider;
+                        }
+                        if root.data.confirm != b.name: HorizontalLayout {
+                            padding-left: 16px;
+                            padding-right: 16px;
+                            padding-top: 8px;
+                            padding-bottom: 8px;
+                            spacing: 16px;
+                            min-height: Theme.h-row;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                alignment: center;
+                                Text {
+                                    text: b.title;
+                                    color: Theme.text-1;
+                                    font-size: Theme.fs-body;
+                                }
+                                Caption { text: b.when; }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                Button {
+                                    kind: "subtle";
+                                    text: "Restore…";
+                                    label: "Restore " + b.title + ", " + b.when;
+                                    clicked => { KeymapActions.restore(b.name, false); }
+                                }
+                            }
+                        }
+                        if root.data.confirm == b.name: HorizontalLayout {
+                            padding: 12px;
+                            padding-left: 16px;
+                            spacing: 8px;
+                            accessible-role: groupbox;
+                            accessible-label: root.data.confirm-title;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                alignment: center;
+                                spacing: 2px;
+                                Text {
+                                    text: root.data.confirm-title;
+                                    color: Theme.text-1;
+                                    font-weight: 600;
+                                    font-size: Theme.fs-body;
+                                    wrap: word-wrap;
+                                }
+                                Caption { text: root.data.confirm-text; }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                Button {
+                                    text: "Cancel";
+                                    clicked => { KeymapActions.restore-cancel(); }
+                                }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                Button {
+                                    kind: "primary";
+                                    text: "Restore";
+                                    clicked => { KeymapActions.restore(b.name, true); }
+                                }
+                            }
+                        }
+                    }
+                    if root.data.backups.length == 0: HorizontalLayout {
+                        padding: 16px;
+                        Caption { text: "No backups yet. OpenPeriph makes one before the first change."; }
+                    }
+                }
+            }
+            if root.data.backups-error != "": HorizontalLayout {
+                padding-left: 4px;
+                spacing: 6px;
+                Icon {
+                    source: Icons.circle-alert;
+                    size: 14px;
+                    tint: Theme.crit-text;
+                }
+                Text {
+                    text: root.data.backups-error;
+                    color: Theme.crit-text;
+                    font-size: Theme.fs-caption;
+                    wrap: word-wrap;
+                    horizontal-stretch: 1;
+                }
+            }
+            Caption {
+                text: "OpenPeriph keeps the keymap it first found, a copy before each editing session (the last 10) and the ones you make. Restoring writes back only what differs, and backs up the current keymap first.";
+            }
+        }
+
+        if root.data.state == "ready": HorizontalLayout {
+            alignment: start;
+            Segmented {
+                options: root.data.layers;
+                selected: root.data.layer;
+                label: "Layer";
+                segment-width: 72px;
+                picked(i) => { KeymapActions.layer(i); }
+            }
+        }
+
+        // The keyboard, scaled to the page.
+        if root.data.state == "ready": Surface {
+            VerticalLayout {
+            kb-box := Rectangle {
+                property <length> unit: (self.width - 24px) / max(1, root.data.width);
+                height: self.unit * root.data.height + 24px;
+                kb-focus := FocusScope {
+                    property <bool> kb;
+                    x: 12px;
+                    y: 12px;
+                    width: parent.width - 24px;
+                    height: parent.height - 24px;
+                    accessible-role: list;
+                    accessible-label: root.data.summary;
+                    focus-gained(reason) => { self.kb = Theme.keyboard-focus(reason, self.kb); }
+                    key-pressed(e) => {
+                        if (e.text == Key.LeftArrow) { KeymapActions.move(-1, 0); return accept; }
+                        if (e.text == Key.RightArrow) { KeymapActions.move(1, 0); return accept; }
+                        if (e.text == Key.UpArrow) { KeymapActions.move(0, -1); return accept; }
+                        if (e.text == Key.DownArrow) { KeymapActions.move(0, 1); return accept; }
+                        if (e.modifiers.control && (e.text == "z" || e.text == "Z")) { KeymapActions.undo(); return accept; }
+                        reject
+                    }
+                    for k[i] in root.data.keys: Key {
+                        key: k;
+                        selected: i == root.data.selected;
+                        x: k.x * kb-box.unit + 1.5px;
+                        y: k.y * kb-box.unit + 1.5px;
+                        width: k.w * kb-box.unit - 3px;
+                        height: k.h * kb-box.unit - 3px;
+                        clicked => {
+                            KeymapActions.select(i);
+                            kb-focus.focus();
+                        }
+                    }
+                }
+                if kb-focus.has-focus && kb-focus.kb: FocusRing {
+                    width: 100%;
+                    height: 100%;
+                }
+            }
+            }
+        }
+
+        if root.data.state == "ready": HorizontalLayout {
+            padding-left: 4px;
+            padding-right: 4px;
+            spacing: 16px;
+            Text {
+                text: root.data.summary;
+                color: Theme.text-1;
+                font-size: Theme.fs-body;
+                horizontal-stretch: 1;
+                wrap: word-wrap;
+                vertical-alignment: center;
+            }
+            if root.data.status != "": HorizontalLayout {
+                spacing: 6px;
+                accessible-role: text;
+                accessible-label: root.data.status-text;
+                VerticalLayout {
+                    alignment: center;
+                    Icon {
+                        source: root.data.status == "error" ? Icons.circle-alert : Icons.check;
+                        size: 14px;
+                        tint: root.data.status == "error" ? Theme.crit-text : root.data.status == "saved" ? Theme.ok-text : Theme.text-2;
+                    }
+                }
+                Text {
+                    text: root.data.status-text;
+                    color: root.data.status == "error" ? Theme.crit-text : root.data.status == "saved" ? Theme.ok-text : Theme.text-2;
+                    font-size: Theme.fs-caption;
+                    vertical-alignment: center;
+                    wrap: word-wrap;
+                    max-width: 420px;
+                }
+            }
+        }
+
+        // The keycode picker
+        if root.data.state == "ready": VerticalLayout {
+            spacing: 8px;
+            search := TextField {
+                placeholder: "Search keycodes";
+                label: "Search keycodes";
+                changed text => { KeymapActions.search(self.text); }
+            }
+            Flickable {
+                height: 37px;
+                content-width: max(self.width, tabs.preferred-width);
+                tabs := HorizontalLayout {
+                    for c[i] in root.data.categories: PickerTab {
+                        text: c;
+                        selected: i == root.data.category;
+                        clicked => { KeymapActions.category(i); }
+                    }
+                }
+            }
+            Rectangle {
+                height: 1px;
+                background: Theme.stroke-layer;
+            }
+            Surface {
+                VerticalLayout {
+                if root.data.picker == "keys": Rectangle {
+                    height: root.data.picks.length == 0 ? 48px
+                        : ceil(root.data.picks.length / root.columns) * (root.pick-h + 4px) - 4px + 24px;
+                    if root.data.picks.length == 0: Caption {
+                        text: "No keycodes match.";
+                        x: 12px;
+                    }
+                    for p[i] in root.data.picks: Rectangle {
+                        x: 12px + Math.mod(i, root.columns) * (root.pick-w + 4px);
+                        y: 12px + floor(i / root.columns) * (root.pick-h + 4px);
+                        width: root.pick-w;
+                        height: root.pick-h;
+                        border-radius: 4px;
+                        background: pick-ta.has-hover ? Theme.hover : Theme.mica;
+                        border-width: 1px;
+                        border-color: Theme.stroke-layer;
+                        accessible-role: button;
+                        accessible-label: p.label + " (" + p.name + ")";
+                        accessible-action-default => { KeymapActions.pick(p.index); }
+                        Text {
+                            x: 3px;
+                            width: parent.width - 6px;
+                            text: p.label;
+                            color: Theme.text-1;
+                            font-size: Theme.fs-caption;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        pick-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { KeymapActions.pick(p.index); }
+                        }
+                    }
+                }
+                if root.data.picker == "layers": VerticalLayout {
+                    padding: 12px;
+                    spacing: 10px;
+                    HorizontalLayout {
+                        alignment: start;
+                        Segmented {
+                            options: root.data.layer-kinds;
+                            selected: root.data.layer-kind;
+                            label: "Layer key";
+                            segment-width: 56px;
+                            picked(i) => { KeymapActions.layer-kind(i); }
+                        }
+                    }
+                    Caption { text: root.data.layer-kind-text; }
+                    HorizontalLayout {
+                        spacing: 12px;
+                        alignment: start;
+                        Segmented {
+                            options: root.data.layers;
+                            selected: root.data.target-layer;
+                            label: "Which layer";
+                            segment-width: 72px;
+                            picked(i) => { KeymapActions.target-layer(i); }
+                        }
+                        Button {
+                            kind: "primary";
+                            text: "Assign";
+                            clicked => { KeymapActions.assign-layer(); }
+                        }
+                    }
+                }
+                if root.data.picker == "any": VerticalLayout {
+                    padding: 12px;
+                    spacing: 8px;
+                    HorizontalLayout {
+                        spacing: 12px;
+                        any := TextField {
+                            horizontal-stretch: 1;
+                            placeholder: "LT(1,KC_SPC)";
+                            label: "Keycode";
+                            mono: true;
+                            invalid: root.data.any-error != "";
+                            changed text => { KeymapActions.any-changed(self.text); }
+                            accepted(t) => { KeymapActions.assign-any(t); }
+                        }
+                        Button {
+                            kind: "primary";
+                            text: "Assign";
+                            enabled: root.data.any-error == "" && any.text != "";
+                            clicked => { KeymapActions.assign-any(any.text); }
+                        }
+                    }
+                    Text {
+                        text: root.data.any-error != "" ? root.data.any-error : root.data.any-text;
+                        color: root.data.any-error != "" ? Theme.crit-text : Theme.text-2;
+                        font-size: Theme.fs-caption;
+                        wrap: word-wrap;
+                    }
+                    Caption {
+                        text: "QMK names (KC_A, LCTL(KC_C), MT(LSFT,KC_A)) or a hex code like 0x7E00. Keys that restart the keyboard into its bootloader or clear its memory can't be assigned.";
+                    }
+                }
+                }
+            }
+        }
+    }
+}
+
+export component MacrosPage {
+    in property <MacrosData> data;
+    in property <[MacroSlot]> slots;
+
+    VerticalLayout {
+        spacing: 16px;
+        EditorHeader {
+            device-name: root.data.device-name;
+            title: "Macros";
+            sub: "A macro types text or presses keys when you press its key (assign M0–M" + (root.slots.length - 1) + " in the keymap).";
+        }
+        if root.data.state == "loading": Banner {
+            spinner: true;
+            title: "Reading the macros…";
+            text: root.data.message;
+        }
+        if root.data.state == "error": Banner {
+            kind: "crit";
+            icon: Icons.circle-alert;
+            title: "Couldn't read the macros";
+            text: root.data.message;
+        }
+        if root.data.state == "ready": HorizontalLayout {
+            padding-left: 4px;
+            padding-right: 4px;
+            spacing: 12px;
+            Caption { text: root.data.used-text; }
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+                Rectangle {
+                    height: 4px;
+                    border-radius: 2px;
+                    background: Theme.track;
+                    accessible-role: progress-indicator;
+                    accessible-label: "Macro memory used";
+                    accessible-value: root.data.used-text;
+                    Rectangle {
+                        x: 0;
+                        width: parent.width * min(1, root.data.used / max(1, root.data.size));
+                        border-radius: 2px;
+                        background: root.data.used > root.data.size ? Theme.crit : Theme.accent;
+                    }
+                }
+            }
+        }
+        if root.data.state == "ready": Surface {
+            VerticalLayout {
+                for m[i] in root.slots: VerticalLayout {
+                    if i > 0: Rectangle {
+                        height: 1px;
+                        background: Theme.stroke-divider;
+                    }
+                    VerticalLayout {
+                        padding-left: 16px;
+                        padding-right: 16px;
+                        padding-top: 8px;
+                        padding-bottom: 8px;
+                        spacing: 4px;
+                        HorizontalLayout {
+                            spacing: 12px;
+                            Text {
+                                text: m.name;
+                                min-width: 36px;
+                                color: Theme.text-2;
+                                font-size: Theme.fs-body;
+                                vertical-alignment: center;
+                            }
+                            TextField {
+                                horizontal-stretch: 1;
+                                text: m.text;
+                                placeholder: "Empty";
+                                label: "Macro " + m.name;
+                                mono: true;
+                                invalid: m.error != "";
+                                enabled: !m.pending;
+                                changed text => { KeymapActions.macro-check(i, self.text); }
+                                accepted(t) => { KeymapActions.macro-save(i, t); }
+                                focus-lost(t) => { KeymapActions.macro-save(i, t); }
+                            }
+                        }
+                        if m.error != "": HorizontalLayout {
+                            padding-left: 48px;
+                            spacing: 6px;
+                            Icon {
+                                source: Icons.circle-alert;
+                                size: 14px;
+                                tint: Theme.crit-text;
+                            }
+                            Text {
+                                text: m.error;
+                                color: Theme.crit-text;
+                                font-size: Theme.fs-caption;
+                                wrap: word-wrap;
+                                horizontal-stretch: 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if root.data.state == "ready": Caption {
+            text: "Text types as is. {KC_F5} taps a key, {KC_LCTL,KC_C} presses keys together, {+KC_LSFT} and {-KC_LSFT} hold and release, {100} waits 100 ms. Each macro is saved when you press Enter or leave the field.";
+        }
+    }
+}

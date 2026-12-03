@@ -539,6 +539,66 @@ export component ColorRow {
     }
 }
 
+// Keymap and Macro → a summary and a button that opens the editor page.
+export component EditorRow {
+    in property <SettingData> data;
+    min-height: Theme.h-row;
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        padding-top: 10px;
+        padding-bottom: 10px;
+        spacing: 16px;
+        Label { data: root.data; }
+        VerticalLayout {
+            alignment: center;
+            Button {
+                text: root.data.kind == "keymap" ? "Edit keymap" : "Edit macros";
+                has-icon: true;
+                icon: Icons.chevron-right;
+                enabled: root.data.enabled;
+                clicked => { Actions.open-editor(root.data.device, root.data.kind == "keymap" ? "keymap" : "macros"); }
+            }
+        }
+    }
+}
+
+// About › Keyboard definition: which one is loaded, Change… and Remove.
+export component DefinitionRow {
+    in property <SettingData> data;
+    min-height: Theme.h-row;
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        padding-top: 10px;
+        padding-bottom: 10px;
+        spacing: 8px;
+        Label { data: root.data; }
+        VerticalLayout {
+            alignment: center;
+            Button {
+                kind: "subtle";
+                text: "Change…";
+                has-icon: true;
+                icon: Icons.file;
+                label: "Load another keyboard definition from a file";
+                enabled: root.data.enabled;
+                clicked => { Actions.definition-file(root.data.device); }
+            }
+        }
+        if root.data.has-value: VerticalLayout {
+            alignment: center;
+            Button {
+                kind: "subtle";
+                text: "Remove";
+                label: "Remove the keyboard definition";
+                enabled: root.data.enabled;
+                clicked => { Actions.definition-remove(root.data.device); }
+            }
+        }
+    }
+}
+
 // Picks the row component for a setting.
 export component SettingRow {
     in property <SettingData> data;
@@ -560,6 +620,8 @@ export component SettingRow {
     }
     if root.data.kind == "info": InfoRow { data: root.data; }
     if root.data.kind == "color": ColorRow { data: root.data; }
+    if root.data.kind == "keymap" || root.data.kind == "macro": EditorRow { data: root.data; }
+    if root.data.kind == "definition": DefinitionRow { data: root.data; }
     }
 }
 
