@@ -6,8 +6,9 @@ import { SettingData, SectionData, DeviceData, ModuleData, UnknownData, PageStat
 import { Button, Caption, Chip, Icon, Ring, AppMark, FocusRing } from "controls.slint";
 import { SettingRow, Group } from "rows.slint";
 import { DevicePage, UnknownPage, ModulesPage, SettingsPage, CenterState, PageActions } from "pages.slint";
+import { OnboardingWindow, OnbActions, OnbDevice, OnbModule } from "onboarding.slint";
 
-export { Theme, Actions, PageActions, SettingData, SectionData, DeviceData, ModuleData, UnknownData, PageState, ProfileData }
+export { OnboardingWindow, OnbActions, OnbDevice, OnbModule, Theme, Actions, PageActions, SettingData, SectionData, DeviceData, ModuleData, UnknownData, PageState, ProfileData }
 
 // One sidebar entry: a battery ring (devices) or an icon (pages).
 component NavItem {
@@ -140,6 +141,14 @@ export component MainWindow inherits Window {
     in property <[DeviceData]> devices;
     in property <[UnknownData]> unknown;
     in property <[ModuleData]> modules;
+    // Modules page: the registry's modules not installed, and its state
+    in property <[ModuleData]> available;
+    in property <string> registry;
+    in property <string> registry-message;
+    in property <bool> file-shown;
+    in property <ModuleData> file;
+    in property <string> file-error;
+    in-out property <int> modules-tab;
     // The current device's settings, and its About section.
     in property <[SectionData]> sections;
     in property <[SectionData]> about;
@@ -399,6 +408,13 @@ export component MainWindow inherits Window {
                                     }
                                     if root.service == "ok" && root.page == "modules": ModulesPage {
                                         modules: root.modules;
+                                        available: root.available;
+                                        registry: root.registry;
+                                        registry-message: root.registry-message;
+                                        file-shown: root.file-shown;
+                                        file: root.file;
+                                        file-error: root.file-error;
+                                        tab <=> root.modules-tab;
                                     }
                                     if root.service == "ok" && root.page == "settings": SettingsPage {
                                         sections: root.app-sections;

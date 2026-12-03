@@ -88,6 +88,9 @@ mod other {
     }
     pub fn bring_to_front(_: &slint::Window) {}
     pub fn allow_foreground() {}
+    pub fn pick_module_file() -> Option<std::path::PathBuf> {
+        None
+    }
 }
 
 #[cfg(windows)]
@@ -279,6 +282,34 @@ mod win {
     pub fn allow_foreground() {
         // SAFETY: no pointers.
         unsafe { AllowSetForegroundWindow(ASFW_ANY) };
+    }
+
+    /// The Open dialog for a module's `.wasm` file (blocks this thread).
+    pub fn pick_module_file() -> Option<std::path::PathBuf> {
+        use std::os::windows::ffi::OsStringExt;
+        use windows_sys::Win32::UI::Controls::Dialogs::{
+            GetOpenFileNameW, OFN_EXPLORER, OFN_FILEMUSTEXIST, OFN_PATHMUSTEXIST, OPENFILENAMEW,
+        };
+        let filter: Vec<u16> = "OpenPeriph module (*.wasm) *.wasm  "
+            .encode_utf16()
+            .collect();
+        let title = wide("Install a module from a file");
+        let mut buf = vec![0u16; 4096];
+        // SAFETY: an all-zero OPENFILENAMEW is valid; the fields set point at
+        // buffers that outlive the call.
+        let mut ofn: OPENFILENAMEW = unsafe { std::mem::zeroed() };
+        ofn.lStructSize = std::mem::size_of::<OPENFILENAMEW>() as u32;
+        ofn.lpstrFilter = filter.as_ptr();
+        ofn.lpstrFile = buf.as_mut_ptr();
+        ofn.nMaxFile = buf.len() as u32;
+        ofn.lpstrTitle = title.as_ptr();
+        ofn.Flags = OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
+        // SAFETY: see above.
+        if unsafe { GetOpenFileNameW(&mut ofn) } == 0 {
+            return None;
+        }
+        let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+        Some(std::ffi::OsString::from_wide(&buf[..len]).into())
     }
 
     /// Open a URL or folder with the user's default handler.

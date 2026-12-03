@@ -25,6 +25,9 @@ pub struct Config {
     /// Compare versions with GitHub once a day. Off by default (PLAN.md D9);
     /// nothing checks yet (Phase 10).
     pub check_updates: bool,
+    /// First-run setup (onboarding) was shown. Until it is, the service
+    /// opens it when it starts.
+    pub onboarded: bool,
 }
 
 impl Default for Config {
@@ -40,6 +43,7 @@ impl Default for Config {
             alert_style: AlertStyle::OnScreen,
             show_device_changes: true,
             check_updates: false,
+            onboarded: false,
         }
     }
 }

@@ -344,13 +344,18 @@ impl Demo {
                     ("hid-battery", "Standard HID battery", "HID: any vendor", 0),
                 ]
                 .into_iter()
-                .map(|(id, name, perm, devices)| ModuleInfo {
-                    id: id.into(),
-                    name: name.into(),
-                    description: String::new(),
-                    builtin: true,
-                    permissions: vec![perm.into()],
-                    devices,
+                .map(|(id, name, perm, devices)| {
+                    let builtin = ["via", "ddc", "hid-battery"].contains(&id);
+                    ModuleInfo {
+                        id: id.into(),
+                        name: name.into(),
+                        description: String::new(),
+                        builtin,
+                        permissions: vec![perm.into()],
+                        devices,
+                        version: "0.1.0".into(),
+                        origin: if builtin { "built-in" } else { "verified" }.into(),
+                    }
                 })
                 .collect(),
             }),

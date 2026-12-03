@@ -242,6 +242,9 @@ pub fn run(paths: &Paths, mut config: Config) -> Result<()> {
     service.scan_all();
     redraw(&mut tray, &service, &config);
     info!("running");
+    if !config.onboarded {
+        open_onboarding();
+    }
 
     let result = message_loop(
         &wake,
@@ -398,6 +401,16 @@ fn open_ui_at(device: &str) {
             .args(["--device", device])
             .spawn()
         {
+            warn!("could not start {}: {e}", exe.display());
+        }
+    }
+}
+
+/// First-run setup: find the devices, install their modules. The UI marks
+/// the config `onboarded` when it closes.
+fn open_onboarding() {
+    if let Some(exe) = ui_exe() {
+        if let Err(e) = std::process::Command::new(&exe).arg("--onboarding").spawn() {
             warn!("could not start {}: {e}", exe.display());
         }
     }

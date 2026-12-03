@@ -11,7 +11,7 @@ via = ["dep:openperiph-module-via"]
 ddc = ["dep:openperiph-module-ddc"]
 hid-battery = ["dep:openperiph-module-hid-battery"]
 # Vendor modules installed as WebAssembly components (PLAN.md Phase 6).
-wasm = ["dep:openperiph-wasm-host", "dep:dirs", "dep:tracing"]
+wasm = ["dep:openperiph-wasm-host", "dep:openperiph-registry", "dep:anyhow", "dep:dirs", "dep:tracing"]
 
 [dependencies]
 openperiph-core.workspace = true
@@ -19,5 +19,11 @@ openperiph-module-via = { path = "../../modules/via", optional = true }
 openperiph-module-ddc = { path = "../../modules/ddc", optional = true }
 openperiph-module-hid-battery = { path = "../../modules/hid-battery", optional = true }
 openperiph-wasm-host = { path = "../wasm-host", optional = true }
+openperiph-registry = { workspace = true, optional = true }
+anyhow = { workspace = true, optional = true }
 dirs = { version = "6", optional = true }
 tracing = { version = "0.1", optional = true }
+
+[dev-dependencies]
+minisign = "0.10"
+openperiph-wasm-host = { path = "../wasm-host" }

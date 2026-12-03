@@ -3,20 +3,30 @@
 //!
 //! - built-in Rust modules (VIA, DDC/CI, generic HID battery), chosen by
 //!   cargo features;
-//! - vendor modules installed as WebAssembly components (`wasm` feature),
-//!   each a folder with `module.toml` and `module.wasm` in
-//!   `<exe dir>\modules\` (bundled) or `<config dir>\modules\` (installed;
-//!   wins over a bundled module with the same id).
+//! - vendor modules as WebAssembly components (`wasm` feature), each a
+//!   folder with `module.toml` and `module.wasm`:
+//!   - **installed** in `<config dir>\modules\<id>\`, from the registry
+//!     (with the registry's signature, `module.minisig`) or from a file
+//!     (with the hashes the user approved, `module.approved`). Both are
+//!     checked every time the module is loaded; anything else is refused.
+//!   - **bundled** in `<exe dir>\modules\<id>\`, shipped with the app
+//!     itself (development builds; trusted like the app's own files). An
+//!     installed module wins over a bundled one with the same id.
 
 use std::path::PathBuf;
 
 use openperiph_core::Module;
 
+#[cfg(feature = "wasm")]
+pub mod store;
+
 /// Where WASM modules and their data live.
 #[derive(Debug, Clone, Default)]
 pub struct ModuleDirs {
-    /// Folders searched for `<id>/module.toml`, later ones winning.
-    pub search: Vec<PathBuf>,
+    /// Folders of modules shipped with the app (trusted).
+    pub bundled: Vec<PathBuf>,
+    /// The folder modules are installed into (checked on every load).
+    pub installed: Option<PathBuf>,
     /// Compiled-module cache.
     pub cache: Option<PathBuf>,
     /// Module key-value storage.
@@ -27,14 +37,11 @@ impl ModuleDirs {
     /// The standard places (see the crate docs). `OPENPERIPH_HOME` moves the
     /// config and data dirs, like it does for the rest of OpenPeriph.
     pub fn detect() -> Self {
-        let mut search = Vec::new();
-        if let Some(exe_dir) = std::env::current_exe()
+        let bundled = std::env::current_exe()
             .ok()
-            .and_then(|e| e.parent().map(Into::into))
-        {
-            let exe_dir: PathBuf = exe_dir;
-            search.push(exe_dir.join("modules"));
-        }
+            .and_then(|e| e.parent().map(|d| d.join("modules")))
+            .into_iter()
+            .collect();
         let (config, local) = match std::env::var_os("OPENPERIPH_HOME") {
             Some(home) => (Some(PathBuf::from(&home)), Some(PathBuf::from(home))),
             #[cfg(feature = "wasm")]
@@ -45,29 +52,78 @@ impl ModuleDirs {
             #[cfg(not(feature = "wasm"))]
             None => (None, None),
         };
-        if let Some(c) = &config {
-            search.push(c.join("modules"));
-        }
         Self {
-            search,
+            bundled,
+            installed: config.as_ref().map(|c| c.join("modules")),
             cache: local.map(|l| l.join("cache").join("modules")),
             storage: config.map(|c| c.join("module-data")),
         }
     }
 }
 
-/// Every module, in discovery order: vendor (WASM) modules first so a device
-/// with its own module is listed before the generic battery reader.
-pub fn modules() -> Vec<Box<dyn Module>> {
-    modules_in(&ModuleDirs::detect())
+/// Where a module comes from, and so how far it is trusted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Origin {
+    /// Compiled into OpenPeriph.
+    BuiltIn,
+    /// Shipped next to the app (`<exe dir>\modules`).
+    Bundled,
+    /// From the registry, reviewed by the maintainers.
+    Verified,
+    /// From the registry, not reviewed.
+    Community,
+    /// Installed by the user from a file, unsigned.
+    File,
 }
 
-// Entries depend on cargo features, so the vec can't be built with `vec![]`.
-#[allow(unused_mut, unused_variables, clippy::vec_init_then_push)]
-pub fn modules_in(dirs: &ModuleDirs) -> Vec<Box<dyn Module>> {
+impl Origin {
+    /// For clients: "built-in", "bundled", "verified", "community", "file".
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Origin::BuiltIn => "built-in",
+            Origin::Bundled => "bundled",
+            Origin::Verified => "verified",
+            Origin::Community => "community",
+            Origin::File => "file",
+        }
+    }
+
+    /// Whether the user can remove it (only what they installed).
+    pub fn removable(self) -> bool {
+        matches!(self, Origin::Verified | Origin::Community | Origin::File)
+    }
+}
+
+/// A module and what is known about where it came from.
+pub struct Found {
+    pub module: Box<dyn Module>,
+    pub version: String,
+    pub origin: Origin,
+}
+
+/// Ids of the built-in modules; no WASM module may take one.
+pub const BUILT_IN: &[&str] = &["via", "ddc", "hid-battery"];
+
+/// Every module, in discovery order (the CLI's view).
+pub fn modules() -> Vec<Box<dyn Module>> {
     let mut v: Vec<Box<dyn Module>> = Vec::new();
     #[cfg(feature = "wasm")]
-    v.extend(wasm_modules(dirs));
+    v.extend(
+        store::wasm_modules(&ModuleDirs::detect())
+            .into_iter()
+            .map(|f| f.module),
+    );
+    v.extend(builtin_modules());
+    v
+}
+
+/// The modules compiled into OpenPeriph. They come after the WASM modules
+/// in discovery, so a device with its own module is listed before the
+/// generic battery reader.
+// Entries depend on cargo features, so the vec can't be built with `vec![]`.
+#[allow(unused_mut, clippy::vec_init_then_push)]
+pub fn builtin_modules() -> Vec<Box<dyn Module>> {
+    let mut v: Vec<Box<dyn Module>> = Vec::new();
     #[cfg(feature = "via")]
     v.push(Box::new(openperiph_module_via::ViaModule::default()));
     #[cfg(feature = "ddc")]
@@ -77,45 +133,4 @@ pub fn modules_in(dirs: &ModuleDirs) -> Vec<Box<dyn Module>> {
         openperiph_module_hid_battery::HidBatteryModule::default(),
     ));
     v
-}
-
-/// The WASM modules found in `dirs.search`. Only `module.toml` is read here;
-/// a module's code is loaded when one of its devices shows up.
-#[cfg(feature = "wasm")]
-pub fn wasm_modules(dirs: &ModuleDirs) -> Vec<Box<dyn Module>> {
-    use std::collections::BTreeMap;
-
-    use openperiph_wasm_host::{DataDirs, WasmModule};
-
-    let data = DataDirs {
-        cache: dirs.cache.clone(),
-        storage: dirs.storage.clone(),
-    };
-    let mut by_id: BTreeMap<String, WasmModule> = BTreeMap::new();
-    for dir in &dirs.search {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            continue;
-        };
-        let mut found: Vec<PathBuf> = entries
-            .flatten()
-            .map(|e| e.path())
-            .filter(|p| p.join("module.toml").is_file())
-            .collect();
-        found.sort();
-        for path in found {
-            match WasmModule::open(&path, &data) {
-                Ok(m) => {
-                    by_id.insert(m.toml().id.clone(), m);
-                }
-                Err(e) => tracing::warn!("skipping module {}: {e:#}", path.display()),
-            }
-        }
-    }
-    // Built-in ids can't be taken over by a WASM module.
-    const BUILT_IN: &[&str] = &["via", "ddc", "hid-battery"];
-    by_id
-        .into_values()
-        .filter(|m| !BUILT_IN.contains(&m.toml().id.as_str()))
-        .map(|m| Box::new(m) as Box<dyn Module>)
-        .collect()
 }

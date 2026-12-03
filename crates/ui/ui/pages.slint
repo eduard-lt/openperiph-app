@@ -17,6 +17,16 @@ export global PageActions {
     // Create or rename (whichever the row shows) with this name.
     callback profile-submit(string /* device */, string /* name */);
     callback profile-delete(string /* device */);
+    // Modules page
+    callback module-install(string /* id */);
+    // confirmed = false: ask in the row first
+    callback module-remove(string /* id */, bool /* confirmed */);
+    callback module-remove-cancel(string /* id */);
+    // Load the registry's list (Available tab, Check for updates)
+    callback modules-check();
+    // Install from file…, then the answer to its permission prompt
+    callback module-file();
+    callback module-file-answer(bool /* install */);
 }
 
 component Title inherits Text {
@@ -651,6 +661,8 @@ export component UnknownPage {
 
 component ModuleRow {
     in property <ModuleData> module;
+    // The Available tab: an Install button instead of Update / Remove
+    in property <bool> available;
     min-height: 64px * Theme.text-scale;
     HorizontalLayout {
         padding-left: 16px;
@@ -668,7 +680,8 @@ component ModuleRow {
                 border-width: 1px;
                 border-color: Theme.stroke-layer;
                 Icon {
-                    source: root.module.tier == "Verified" ? Icons.shield-check : root.module.tier == "Community" ? Icons.users : Icons.package;
+                    source: root.module.tier == "Verified" ? Icons.shield-check : root.module.tier == "Community" ? Icons.users
+                        : root.module.tier == "Unsigned" ? Icons.triangle-alert : Icons.package;
                     size: 20px;
                     tint: Theme.text-2;
                 }
@@ -696,8 +709,12 @@ component ModuleRow {
                 }
                 Chip {
                     text: root.module.tier;
-                    kind: root.module.tier == "Verified" ? "accent" : root.module.tier == "Community" ? "warn" : "neutral";
+                    kind: root.module.tier == "Verified" ? "accent" : root.module.tier == "Community" || root.module.tier == "Unsigned" ? "warn" : "neutral";
                 }
+            }
+            if root.module.description != "": Caption {
+                text: root.module.description;
+                horizontal-stretch: 1;
             }
             HorizontalLayout {
                 spacing: 6px;
@@ -713,6 +730,67 @@ component ModuleRow {
                 }
             }
             Caption { text: root.module.used; }
+            if root.module.error != "": Text {
+                text: root.module.error;
+                color: Theme.crit-text;
+                font-size: Theme.fs-caption;
+                wrap: word-wrap;
+            }
+            if root.module.confirm: HorizontalLayout {
+                padding-top: 8px;
+                spacing: 8px;
+                alignment: start;
+                Text {
+                    text: "Remove " + root.module.name + "? " + (root.module.used == "No devices connected" ? "" : "Its devices stop showing settings and battery. ") + "Saved profiles are kept.";
+                    color: Theme.text-1;
+                    font-size: Theme.fs-body;
+                    wrap: word-wrap;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                Button {
+                    text: "Cancel";
+                    clicked => { PageActions.module-remove-cancel(root.module.id); }
+                }
+                Button {
+                    text: "Remove";
+                    kind: "danger";
+                    clicked => { PageActions.module-remove(root.module.id, true); }
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            if root.module.busy != "": HorizontalLayout {
+                spacing: 8px;
+                Spinner { size: 16px; y: (parent.height - self.height) / 2; }
+                Caption { text: root.module.busy; vertical-alignment: center; }
+            }
+            if root.module.busy == "" && !root.module.confirm: HorizontalLayout {
+                spacing: 8px;
+                if root.available: Button {
+                    kind: root.module.fits ? "primary" : "standard";
+                    has-icon: true;
+                    icon: Icons.download;
+                    text: "Install";
+                    label: "Install " + root.module.name;
+                    clicked => { PageActions.module-install(root.module.id); }
+                }
+                if !root.available && root.module.update != "": Button {
+                    kind: "primary";
+                    text: "Update to " + root.module.update;
+                    label: "Update " + root.module.name + " to " + root.module.update;
+                    clicked => { PageActions.module-install(root.module.id); }
+                }
+                if !root.available && root.module.can-remove: Button {
+                    kind: "subtle";
+                    icon-only: true;
+                    has-icon: true;
+                    icon: Icons.trash-2;
+                    label: "Remove " + root.module.name;
+                    clicked => { PageActions.module-remove(root.module.id, false); }
+                }
+            }
         }
     }
 }
@@ -760,8 +838,22 @@ component Tab {
 
 export component ModulesPage {
     in property <[ModuleData]> modules;
+    in property <[ModuleData]> available;
+    // The registry's list: "" (not asked yet) | "loading" | "ready" | "error"
+    in property <string> registry;
+    // Why it failed, or "All modules are up to date."
+    in property <string> registry-message;
+    // Install from file: the package waiting for the user's yes
+    in property <bool> file-shown;
+    in property <ModuleData> file;
+    in property <string> file-error;
     in-out property <int> tab: 0;
     property <bool> kb-focus;
+    changed tab => {
+        if (root.tab == 1 && root.registry == "") {
+            PageActions.modules-check();
+        }
+    }
     VerticalLayout {
         spacing: 16px;
         VerticalLayout {
@@ -800,7 +892,7 @@ export component ModulesPage {
                         }
                         Tab {
                             text: "Available";
-                            count: 0;
+                            count: root.available.length;
                             active: root.tab == 1;
                             clicked => { root.tab = 1; }
                         }
@@ -813,13 +905,65 @@ export component ModulesPage {
                     has-icon: true;
                     icon: Icons.file;
                     text: "Install from file…";
-                    enabled: false;
+                    clicked => { PageActions.module-file(); }
+                }
+                Button {
+                    kind: "subtle";
+                    has-icon: true;
+                    icon: Icons.refresh-cw;
+                    text: "Check for updates";
+                    enabled: root.registry != "loading";
+                    clicked => { PageActions.modules-check(); }
                 }
             }
             Rectangle {
                 height: 1px;
                 background: Theme.stroke-layer;
             }
+        }
+        if root.file-error != "": Banner {
+            kind: "crit";
+            icon: Icons.circle-alert;
+            title: "That file can't be installed";
+            text: root.file-error;
+            Button {
+                text: "OK";
+                clicked => { PageActions.module-file-answer(false); }
+            }
+        }
+        if root.file-shown: Banner {
+            kind: "warn";
+            icon: Icons.triangle-alert;
+            title: "Install " + root.file.name + " " + root.file.version + " from a file?";
+            text: "It isn't signed by the OpenPeriph registry, so nobody has checked it. Install it only if you trust where it came from. It can talk to: " + root.file.permissions + ".";
+            Button {
+                text: "Cancel";
+                clicked => { PageActions.module-file-answer(false); }
+            }
+            Button {
+                kind: "primary";
+                text: "Install";
+                clicked => { PageActions.module-file-answer(true); }
+            }
+        }
+        if root.registry == "loading": Banner {
+            spinner: true;
+            title: "Checking the module registry…";
+        }
+        if root.registry == "error": Banner {
+            kind: "crit";
+            icon: Icons.circle-alert;
+            title: "Couldn't reach the module registry";
+            text: root.registry-message + " Installed modules keep working without it.";
+            Button {
+                text: "Try again";
+                clicked => { PageActions.modules-check(); }
+            }
+        }
+        if root.tab == 0 && root.registry == "ready" && root.registry-message != "": Banner {
+            kind: "info";
+            icon: Icons.check;
+            title: root.registry-message;
         }
         if root.tab == 0: Rectangle {
             border-radius: Theme.r-group;
@@ -840,11 +984,34 @@ export component ModulesPage {
         if root.tab == 1: VerticalLayout {
             spacing: 12px;
             accessible-role: tab-panel;
-            Banner {
+            if root.registry == "ready" && root.available.length == 0: Banner {
                 kind: "info";
                 icon: Icons.package;
-                title: "Every module is built in for now";
-                text: "Downloading modules, and installing them from a file, come with the module registry. The modules above already cover the devices OpenPeriph supports today.";
+                title: "Every module in the registry is installed";
+            }
+            if root.available.length > 0: Banner {
+                kind: "warn";
+                icon: Icons.users;
+                title: "Community modules aren't reviewed";
+                text: "Verified modules are checked by the OpenPeriph maintainers. Community modules are built and signed by the registry but nobody has reviewed their code. Every module runs in a sandbox and can only talk to the devices it lists.";
+            }
+            if root.available.length > 0: Rectangle {
+                border-radius: Theme.r-group;
+                background: Theme.group;
+                border-width: 1px;
+                border-color: Theme.stroke-layer;
+                VerticalLayout {
+                    for m[i] in root.available: VerticalLayout {
+                        if i > 0: Rectangle {
+                            height: 1px;
+                            background: Theme.stroke-divider;
+                        }
+                        ModuleRow {
+                            module: m;
+                            available: true;
+                        }
+                    }
+                }
             }
         }
     }

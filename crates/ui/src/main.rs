@@ -7,6 +7,7 @@
 //!   openperiph-ui --device <id>      … opened at a device
 //!   openperiph-ui --page settings    … at a page (modules, settings, unknown)
 //!   openperiph-ui --popup            the tray popup
+//!   openperiph-ui --onboarding       first-run setup (opened by the service)
 //!   openperiph-ui --demo [--state S] the mockups' sample data, no service
 //!                                    (S = loading | busy | error | off)
 //!   --theme light|dark  --text-scale 1.5  --width 700   overrides for checks
@@ -16,6 +17,8 @@
 
 mod demo;
 mod model;
+mod modules;
+mod onboarding;
 mod popup;
 mod system;
 
@@ -72,6 +75,7 @@ pub struct Options {
     pub device: Option<String>,
     pub page: Option<String>,
     pub popup: bool,
+    pub onboarding: bool,
     pub theme: Option<String>,
     pub text_scale: Option<f32>,
     pub width: Option<f32>,
@@ -87,6 +91,7 @@ fn parse_args() -> Options {
             "--device" => o.device = args.next(),
             "--page" => o.page = args.next(),
             "--popup" => o.popup = true,
+            "--onboarding" => o.onboarding = true,
             "--theme" => o.theme = args.next(),
             "--text-scale" => o.text_scale = args.next().and_then(|s| s.parse().ok()),
             "--width" => o.width = args.next().and_then(|s| s.parse().ok()),
@@ -117,6 +122,7 @@ struct State {
     /// arrived meanwhile (slider drags send only the latest).
     inflight: HashMap<(String, String), Option<Value>>,
     appearance: Appearance,
+    registry: modules::Registry,
     forced_state: Option<String>,
     overrides: Options,
 }
@@ -145,6 +151,9 @@ fn main() {
     let opts = parse_args();
     if opts.popup {
         return popup::run(opts);
+    }
+    if opts.onboarding {
+        return onboarding::run(opts);
     }
     // One window: a second launch (tray "Open", a popup row) hands over its
     // target to the running one and exits.
@@ -598,20 +607,6 @@ fn render_unknown(index: usize) {
     });
 }
 
-fn render_modules() {
-    let Some(ui) = window() else { return };
-    STATE.with(|s| {
-        let s = s.borrow();
-        let v = s.version.clone();
-        ui.set_modules(model(
-            s.modules
-                .iter()
-                .map(|m| model::module_data(m, &v))
-                .collect(),
-        ));
-    });
-}
-
 fn apply_appearance() {
     let Some(ui) = window() else { return };
     let a = system::appearance();
@@ -746,6 +741,12 @@ fn wire(ui: &MainWindow) {
             name: active,
         });
     });
+    pa.on_module_install(|id| modules::install(&id));
+    pa.on_module_remove(|id, confirmed| modules::remove(&id, confirmed));
+    pa.on_module_remove_cancel(|_| modules::remove_cancel());
+    pa.on_modules_check(modules::check);
+    pa.on_module_file(modules::from_file);
+    pa.on_module_file_answer(modules::file_answer);
     pa.on_start_service(|| {
         if let Some(exe) = system::sibling("openperiphd") {
             let _ = std::process::Command::new(exe).spawn();
@@ -823,16 +824,7 @@ fn navigate(page: SharedString, index: i32) {
     match page.as_str() {
         "device" => load_device(index),
         "unknown" => render_unknown(index),
-        "modules" => {
-            if let Some(b) = backend() {
-                b.call(Request::ListModules, |r| {
-                    if let Ok(Reply::Modules { modules }) = r {
-                        STATE.with(|s| s.borrow_mut().modules = modules);
-                        render_modules();
-                    }
-                });
-            }
-        }
+        "modules" => modules::reload(),
         "settings" => render_app(),
         _ => {}
     }
@@ -1070,7 +1062,7 @@ fn on_event(e: Event) {
                 render_profile();
             }
         }
-        Event::ModuleChanged { .. } => {}
+        Event::ModuleChanged { .. } => modules::reload(),
     }
 }
 

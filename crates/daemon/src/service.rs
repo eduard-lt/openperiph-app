@@ -6,16 +6,16 @@
 //! [`Service::deadline`]; it never polls.
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use openperiph_core::{suggest_module_for_vendor, HidCandidate};
+use openperiph_core::{suggest_module_for_vendor, HidCandidate, HidFilter};
 use openperiph_core::{Battery, DeviceInfo, DeviceKind, HidHost, Manifest, Module, Value};
 use openperiph_ipc::{
-    ChangeSource, DeviceSummary, Event as Notice, ModuleInfo, Reply, Request, ServiceLine,
-    UnknownDevice,
+    ChangeSource, DeviceSummary, Event as Notice, HidInterface, ModuleInfo, PackageInfo, Reply,
+    Request, ServiceLine, UnknownDevice,
 };
 use tracing::{info, warn};
 
@@ -247,8 +247,31 @@ impl Entry {
 /// platform loop handles it.
 pub type Unhandled = (Request, Responder);
 
+/// Installed (WASM) modules: listing, checking, installing, removing.
+/// `openperiph_builtin::store::Store` in the service; a fake in tests.
+pub trait ModuleStore: Send {
+    /// Every installed module, read and checked again.
+    fn load(&self) -> Vec<Installed>;
+    fn inspect(&self, path: &Path) -> anyhow::Result<PackageInfo>;
+    /// Install; returns the module's id.
+    fn install(&self, path: &Path, approve: bool) -> anyhow::Result<String>;
+    fn remove(&self, id: &str) -> anyhow::Result<()>;
+}
+
+/// An installed module and where it came from.
+pub struct Installed {
+    pub module: Box<dyn Module>,
+    pub version: String,
+    /// "bundled", "verified", "community" or "file".
+    pub origin: &'static str,
+    pub removable: bool,
+}
+
 pub struct Service {
+    /// Built-in modules, after the installed ones in discovery order.
     modules: Vec<Box<dyn Module>>,
+    installed: Vec<Installed>,
+    store: Option<Box<dyn ModuleStore>>,
     hid: HidHost,
     entries: Vec<Entry>,
     /// Device ids already warned about in this discharge. Kept across
@@ -283,6 +306,8 @@ impl Service {
         Self {
             profiles,
             modules,
+            installed: Vec::new(),
+            store: None,
             hid,
             entries: Vec::new(),
             warned: HashSet::new(),
@@ -296,6 +321,13 @@ impl Service {
             subscribers: HashMap::new(),
             unknown: Vec::new(),
         }
+    }
+
+    /// Use installed modules from `store` (loaded now).
+    pub fn with_store(mut self, store: Box<dyn ModuleStore>) -> Self {
+        self.installed = store.load();
+        self.store = Some(store);
+        self
     }
 
     pub fn scan_all(&mut self) {
@@ -320,7 +352,12 @@ impl Service {
                 warn!("HID enumeration failed: {e:#}");
             }
         }
-        for m in &self.modules {
+        let modules = self
+            .installed
+            .iter()
+            .map(|i| i.module.as_ref())
+            .chain(self.modules.iter().map(|m| m.as_ref()));
+        for m in modules {
             let class = DeviceClass::of(m.manifest());
             if !classes.contains(&class) {
                 continue;
@@ -394,7 +431,12 @@ impl Service {
         if classes.contains(&DeviceClass::Hid) {
             let claimed: Vec<(u16, u16)> =
                 self.entries.iter().filter_map(|e| e.info.usb_id).collect();
-            let installed: Vec<&str> = self.modules.iter().map(|m| m.manifest().id).collect();
+            let installed: Vec<&str> = self
+                .installed
+                .iter()
+                .map(|i| i.module.manifest().id)
+                .chain(self.modules.iter().map(|m| m.manifest().id))
+                .collect();
             self.unknown = unknown_devices(self.hid.candidates(), &claimed, &installed);
         }
 
@@ -673,13 +715,69 @@ impl Service {
             Request::ListModules => reply.ok(Reply::Modules {
                 modules: self.module_infos(),
             }),
-            Request::InstallModule { .. } => reply
-                .err("Installing modules comes with the module runtime (PLAN.md Phases 6 and 7)."),
+            Request::ListInterfaces => reply.ok(Reply::Interfaces {
+                interfaces: self
+                    .hid
+                    .candidates()
+                    .iter()
+                    .map(|c| HidInterface {
+                        vendor_id: c.vendor_id,
+                        product_id: c.product_id,
+                        usage_page: c.usage_page,
+                        usage: c.usage,
+                        product: c.product.clone().unwrap_or_default(),
+                    })
+                    .collect(),
+            }),
+            Request::InspectModule { path } => match &self.store {
+                None => reply.err("this OpenPeriph can't install modules"),
+                Some(store) => match store.inspect(Path::new(&path)) {
+                    Ok(mut package) => {
+                        package.installed = self
+                            .installed
+                            .iter()
+                            .find(|i| i.module.manifest().id == package.id)
+                            .map(|i| i.version.clone());
+                        reply.ok(Reply::Package { package })
+                    }
+                    Err(e) => reply.err(format!("{e:#}")),
+                },
+            },
+            Request::InstallModule { path, approve } => {
+                let result = match &self.store {
+                    None => Err(anyhow::anyhow!("this OpenPeriph can't install modules")),
+                    Some(store) => store.install(Path::new(&path), approve),
+                };
+                match result {
+                    Ok(id) => {
+                        info!(module = %id, "module installed");
+                        self.modules_changed(&id);
+                        reply.ok(Reply::Done)
+                    }
+                    Err(e) => {
+                        warn!("installing a module failed: {e:#}");
+                        reply.err(format!("{e:#}"))
+                    }
+                }
+            }
             Request::RemoveModule { id } => {
                 if self.modules.iter().any(|m| m.manifest().id == id) {
-                    reply.err(format!("'{id}' is built in and can't be removed."))
-                } else {
-                    reply.err(format!("no module '{id}'"))
+                    return {
+                        reply.err(format!("'{id}' is built in and can't be removed."));
+                        None
+                    };
+                }
+                let result = match &self.store {
+                    None => Err(anyhow::anyhow!("no module '{id}'")),
+                    Some(store) => store.remove(&id),
+                };
+                match result {
+                    Ok(()) => {
+                        info!(module = %id, "module removed");
+                        self.modules_changed(&id);
+                        reply.ok(Reply::Done)
+                    }
+                    Err(e) => reply.err(format!("{e:#}")),
                 }
             }
             Request::Hello { .. } => reply.err("already connected"),
@@ -714,24 +812,44 @@ impl Service {
         v.into_iter().map(|e| e.summary(&self.profiles)).collect()
     }
 
+    /// Installed modules changed: load them again and reopen HID devices,
+    /// so a new module finds its devices and a removed one lets go of them.
+    /// (Devices hold what they need of their module, so the old module
+    /// objects can go before the rescan closes those devices.)
+    fn modules_changed(&mut self, id: &str) {
+        if let Some(store) = &self.store {
+            self.installed = store.load();
+        }
+        self.rescan(&[DeviceClass::Hid]);
+        self.broadcast(Notice::ModuleChanged { id: id.to_owned() });
+    }
+
     fn module_infos(&self) -> Vec<ModuleInfo> {
-        self.modules
+        let info = |m: &dyn Module, builtin: bool, version: &str, origin: &str| {
+            let mf = m.manifest();
+            ModuleInfo {
+                id: mf.id.into(),
+                name: mf.name.into(),
+                description: mf.description.into(),
+                builtin,
+                permissions: permissions(mf),
+                devices: self
+                    .entries
+                    .iter()
+                    .filter(|e| e.info.module == mf.id)
+                    .count(),
+                version: version.into(),
+                origin: origin.into(),
+            }
+        };
+        self.installed
             .iter()
-            .map(|m| {
-                let mf = m.manifest();
-                ModuleInfo {
-                    id: mf.id.into(),
-                    name: mf.name.into(),
-                    description: mf.description.into(),
-                    builtin: true,
-                    permissions: permissions(mf),
-                    devices: self
-                        .entries
-                        .iter()
-                        .filter(|e| e.info.module == mf.id)
-                        .count(),
-                }
-            })
+            .map(|i| info(i.module.as_ref(), !i.removable, &i.version, i.origin))
+            .chain(
+                self.modules
+                    .iter()
+                    .map(|m| info(m.as_ref(), true, env!("CARGO_PKG_VERSION"), "built-in")),
+            )
             .collect()
     }
 
@@ -885,8 +1003,11 @@ fn unknown_devices(
 
 /// A module's HID and DDC permissions in words, for the Modules page.
 fn permissions(m: &Manifest) -> Vec<String> {
-    let mut v: Vec<String> = m
-        .hid
+    permission_words(&m.hid, m.ddc)
+}
+
+pub fn permission_words(hid: &[HidFilter], ddc: bool) -> Vec<String> {
+    let mut v: Vec<String> = hid
         .iter()
         .map(|f| {
             let mut parts = Vec::new();
@@ -906,7 +1027,7 @@ fn permissions(m: &Manifest) -> Vec<String> {
             format!("HID: {}", parts.join(", "))
         })
         .collect();
-    if m.ddc {
+    if ddc {
         v.push("Monitors over DDC/CI".into());
     }
     v
@@ -1463,7 +1584,14 @@ mod tests {
         assert!(ask(&mut h, Request::RemoveModule { id: "mice".into() })
             .unwrap_err()
             .contains("built in"));
-        assert!(ask(&mut h, Request::InstallModule { path: "x".into() }).is_err());
+        assert!(ask(
+            &mut h,
+            Request::InstallModule {
+                path: "x".into(),
+                approve: false
+            }
+        )
+        .is_err());
 
         // Config requests are the platform's business.
         let (reply, _rx) = Responder::channel(1);
@@ -1943,5 +2071,292 @@ mod tests {
         h.monitors.unplug("d1");
         h.service.rescan(&[DeviceClass::Monitor]);
         assert_eq!(h.service.deadline(), None);
+    }
+
+    /// Installed modules the test controls: `install` puts a module that
+    /// drives the given devices in the list, `remove` takes it out.
+    #[derive(Clone, Default)]
+    struct FakeStore {
+        installed: Shared<Vec<(&'static str, Plugged)>>,
+        unsigned: Shared<bool>,
+    }
+
+    impl ModuleStore for FakeStore {
+        fn load(&self) -> Vec<Installed> {
+            self.installed
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|(id, plugged)| Installed {
+                    module: FakeModule::boxed(id, false, plugged.clone()),
+                    version: "1.0.0".into(),
+                    origin: "verified",
+                    removable: true,
+                })
+                .collect()
+        }
+        fn inspect(&self, path: &Path) -> Result<PackageInfo> {
+            Ok(PackageInfo {
+                id: path.to_string_lossy().into_owned(),
+                name: "Razer".into(),
+                version: "1.1.0".into(),
+                description: String::new(),
+                origin: "verified".into(),
+                permissions: vec![],
+                installed: None,
+            })
+        }
+        fn install(&self, path: &Path, approve: bool) -> Result<String> {
+            if *self.unsigned.lock().unwrap() && !approve {
+                bail!("isn't signed");
+            }
+            let id: &'static str = Box::leak(path.to_string_lossy().into_owned().into_boxed_str());
+            let plugged = Plugged::default();
+            plugged.plug(&format!("{id}-1"), None);
+            self.installed.lock().unwrap().push((id, plugged));
+            Ok(id.into())
+        }
+        fn remove(&self, id: &str) -> Result<()> {
+            let mut v = self.installed.lock().unwrap();
+            let n = v.len();
+            v.retain(|(i, _)| *i != id);
+            if v.len() == n {
+                bail!("no installed module '{id}'");
+            }
+            Ok(())
+        }
+    }
+
+    fn ids(h: &Harness) -> Vec<String> {
+        h.service.summaries().into_iter().map(|d| d.id).collect()
+    }
+
+    #[test]
+    fn installing_a_module_finds_its_devices_and_removing_lets_them_go() {
+        let mut h = harness(SLOW);
+        let store = FakeStore::default();
+        h.service = std::mem::replace(&mut h.service, harness(SLOW).service)
+            .with_store(Box::new(store.clone()));
+        h.mice.plug("m1", None);
+        h.service.scan_all();
+        let rx = subscribe(&mut h, 1);
+        assert_eq!(ids(&h), ["m1"]);
+
+        let install = |approve| Request::InstallModule {
+            path: "razer".into(),
+            approve,
+        };
+        assert_eq!(ask(&mut h, install(false)), Ok(Reply::Done));
+        assert_eq!(ids(&h), ["m1", "razer-1"]);
+        let Ok(Reply::Modules { modules }) = ask(&mut h, Request::ListModules) else {
+            panic!()
+        };
+        let razer = modules.iter().find(|m| m.id == "razer").unwrap();
+        assert_eq!(
+            (
+                razer.builtin,
+                razer.version.as_str(),
+                razer.origin.as_str(),
+                razer.devices
+            ),
+            (false, "1.0.0", "verified", 1)
+        );
+        let mice = modules.iter().find(|m| m.id == "mice").unwrap();
+        assert_eq!((mice.builtin, mice.origin.as_str()), (true, "built-in"));
+
+        // Inspecting a package says which version is installed.
+        let Ok(Reply::Package { package }) = ask(
+            &mut h,
+            Request::InspectModule {
+                path: "razer".into(),
+            },
+        ) else {
+            panic!()
+        };
+        assert_eq!(package.installed.as_deref(), Some("1.0.0"));
+
+        assert_eq!(
+            ask(&mut h, Request::RemoveModule { id: "razer".into() }),
+            Ok(Reply::Done)
+        );
+        assert_eq!(ids(&h), ["m1"]);
+        let notes = events(&rx);
+        assert!(notes.contains(&Notice::ModuleChanged { id: "razer".into() }));
+        assert!(notes.contains(&Notice::DeviceRemoved {
+            id: "razer-1".into()
+        }));
+        assert!(ask(&mut h, Request::RemoveModule { id: "razer".into() })
+            .unwrap_err()
+            .contains("no installed module"));
+
+        // Unsigned needs approval.
+        *store.unsigned.lock().unwrap() = true;
+        assert!(ask(&mut h, install(false)).unwrap_err().contains("signed"));
+        assert_eq!(ids(&h), ["m1"]);
+        assert_eq!(ask(&mut h, install(true)), Ok(Reply::Done));
+        assert_eq!(ids(&h), ["m1", "razer-1"]);
+    }
+
+    #[test]
+    fn interfaces_are_listed_for_onboarding() {
+        let mut h = harness(SLOW);
+        h.service.hid =
+            ScriptedBackend::new().into_host(vec![openperiph_core::testing::candidate(
+                "a", 0x1532, 0x00ab, 0xff00, 1,
+            )]);
+        let Ok(Reply::Interfaces { interfaces }) = ask(&mut h, Request::ListInterfaces) else {
+            panic!()
+        };
+        assert_eq!(
+            interfaces
+                .iter()
+                .map(|i| (i.vendor_id, i.product_id, i.usage_page))
+                .collect::<Vec<_>>(),
+            [(0x1532, 0x00ab, 0xff00)]
+        );
+    }
+
+    /// PLAN.md Phase 7 "Done when": a fresh install with nothing installed
+    /// finds the device, matches it to the registry, downloads, checks and
+    /// installs the module, and the device works. (The same steps the
+    /// onboarding window takes; here with a local registry signed by a
+    /// test key, and the sandbox test module as the "vendor" module.)
+    #[test]
+    fn a_fresh_install_finds_devices_and_installs_their_modules() {
+        use openperiph_builtin::store::Store;
+        use openperiph_builtin::ModuleDirs;
+        use openperiph_core::testing::{candidate, ScriptedHid};
+        use openperiph_registry::fetch::Source;
+        use openperiph_registry::index::{Entry, File, Index, Tier, FORMAT};
+        use openperiph_registry::verify::{module_comment, sha256_hex, Key, INDEX_COMMENT};
+        use openperiph_registry::{Interface, ModuleToml};
+        use std::io::Cursor;
+
+        let root = std::env::temp_dir().join(format!("openperiph-e2e-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let pair = minisign::KeyPair::generate_unencrypted_keypair().unwrap();
+        let sign = |data: &[u8], comment: &str| {
+            minisign::sign(
+                Some(&pair.pk),
+                &pair.sk,
+                Cursor::new(data),
+                Some(comment),
+                None,
+            )
+            .unwrap()
+            .into_string()
+        };
+        let key = Key::from_base64(&pair.pk.to_base64()).unwrap();
+
+        // The registry: the sandbox test module, signed.
+        let crate_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../wasm-host/test-module");
+        let wasm = std::fs::read(openperiph_wasm_host::testing::build(
+            &crate_dir,
+            "openperiph-test-module",
+        ))
+        .unwrap();
+        let toml = std::fs::read(crate_dir.join("module.toml")).unwrap();
+        let m = ModuleToml::parse(std::str::from_utf8(&toml).unwrap()).unwrap();
+        let reg = root.join("registry");
+        std::fs::create_dir_all(&reg).unwrap();
+        let file = |name: &str, data: &[u8]| {
+            std::fs::write(reg.join(name), data).unwrap();
+            File {
+                url: format!("https://example.invalid/r1/{name}"),
+                sha256: sha256_hex(data),
+                size: data.len() as u64,
+            }
+        };
+        let entry = Entry {
+            id: m.id.clone(),
+            name: m.name.clone(),
+            version: m.version.clone(),
+            description: String::new(),
+            authors: vec![],
+            licence: m.licence.clone(),
+            tier: Tier::Verified,
+            min_host: m.min_host.clone(),
+            hid: m.hid.clone(),
+            toml: file("m.toml", &toml),
+            wasm: file("m.wasm", &wasm),
+            signature: "https://example.invalid/r1/m.minisig".into(),
+        };
+        let comment = module_comment(&m.id, &m.version, Tier::Verified, &toml);
+        std::fs::write(reg.join("m.minisig"), sign(&wasm, &comment)).unwrap();
+        let index = serde_json::to_vec(&Index {
+            format: FORMAT,
+            modules: vec![entry],
+        })
+        .unwrap();
+        std::fs::write(reg.join("index.json"), &index).unwrap();
+        std::fs::write(reg.join("index.json.minisig"), sign(&index, INDEX_COMMENT)).unwrap();
+
+        // A fresh PC: nothing installed, one device of that vendor.
+        let mut h = harness(SLOW);
+        let store = Store {
+            dirs: ModuleDirs {
+                bundled: vec![],
+                installed: Some(root.join("home/modules")),
+                cache: None,
+                storage: None,
+            },
+            keys: vec![key.clone()],
+        };
+        h.service = std::mem::replace(&mut h.service, harness(SLOW).service)
+            .with_store(Box::new(crate::modules::Modules(store)));
+        h.service.hid = ScriptedBackend::new()
+            .with_device("ours", ScriptedHid::default())
+            .into_host(vec![candidate("ours", 0x1234, 0x0001, 0xff00, 0x01)]);
+        h.service.scan_all();
+        assert!(h.service.summaries().is_empty(), "nothing drives it yet");
+
+        // Onboarding: match, download, install.
+        let Ok(Reply::Interfaces { interfaces }) = ask(&mut h, Request::ListInterfaces) else {
+            panic!()
+        };
+        let here: Vec<Interface> = interfaces
+            .iter()
+            .map(|i| Interface {
+                vendor_id: i.vendor_id,
+                product_id: i.product_id,
+                usage_page: i.usage_page,
+                usage: i.usage,
+            })
+            .collect();
+        let source = Source::Dir(reg.clone());
+        let index = source.index(std::slice::from_ref(&key)).unwrap();
+        let needed: Vec<&Entry> = index
+            .usable()
+            .filter(|e| !e.fits(&here).is_empty())
+            .collect();
+        assert_eq!(needed.len(), 1);
+        let pkg = root.join("download");
+        source
+            .download(needed[0], std::slice::from_ref(&key), &pkg)
+            .unwrap();
+        assert_eq!(
+            ask(
+                &mut h,
+                Request::InstallModule {
+                    path: pkg.to_string_lossy().into_owned(),
+                    approve: false
+                }
+            ),
+            Ok(Reply::Done)
+        );
+
+        let devices = h.service.summaries();
+        assert_eq!(devices.len(), 1);
+        assert_eq!(devices[0].module, "test-module");
+        let Ok(Reply::Modules { modules }) = ask(&mut h, Request::ListModules) else {
+            panic!()
+        };
+        let installed = modules.iter().find(|m| m.id == "test-module").unwrap();
+        assert_eq!(
+            (installed.origin.as_str(), installed.devices),
+            ("verified", 1)
+        );
+        drop(h);
+        let _ = std::fs::remove_dir_all(root);
     }
 }

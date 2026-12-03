@@ -76,10 +76,22 @@ export struct ModuleData {
     id: string,
     name: string,
     version: string,
-    // "Built-in" | "Verified" | "Community"
+    // "Built-in" | "Bundled" | "Verified" | "Community" | "Unsigned"
     tier: string,
+    description: string,
     permissions: string,
+    // Installed: "2 devices"; Available: "For Basilisk V3 Pro"
     used: string,
+    can-remove: bool,
+    // Installed: a newer version in the registry ("" = none)
+    update: string,
+    // Available: fits a device on this PC (its Install is the primary button)
+    fits: bool,
+    // "Installing…", "Removing…" ("" = idle)
+    busy: string,
+    error: string,
+    // Remove was pressed: ask in the row
+    confirm: bool,
 }
 
 export struct UnknownData {

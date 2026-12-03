@@ -6,14 +6,12 @@
 use std::collections::HashMap;
 
 use openperiph_ipc::{
-    AccentChoice, AlertStyle, Config, DeviceKind, DeviceSummary, ModuleInfo, Setting, SettingKind,
+    AccentChoice, AlertStyle, Config, DeviceKind, DeviceSummary, Setting, SettingKind,
     SettingState, ThemeChoice, UnknownDevice, Value,
 };
 use slint::{Color, ModelRc, SharedString, VecModel};
 
-use crate::{
-    DeviceData, ModuleData, PageState, ProfileData, SectionData, SettingData, UnknownData,
-};
+use crate::{DeviceData, PageState, ProfileData, SectionData, SettingData, UnknownData};
 
 /// Device id used for the app's own settings (Settings page).
 pub const APP: &str = "@app";
@@ -622,25 +620,6 @@ pub fn unknown_sections(u: &UnknownDevice) -> Vec<SectionData> {
             info_row("Interfaces", &d.interfaces, "", false, false),
         ],
     )]
-}
-
-pub fn module_data(m: &ModuleInfo, version: &str) -> ModuleData {
-    ModuleData {
-        id: ss(&m.id),
-        name: ss(&m.name),
-        version: ss(version),
-        tier: ss(if m.builtin { "Built-in" } else { "Verified" }),
-        permissions: ss(if m.permissions.is_empty() {
-            "nothing".to_owned()
-        } else {
-            m.permissions.join("; ")
-        }),
-        used: ss(match m.devices {
-            0 => "No devices connected".to_owned(),
-            1 => "1 device".to_owned(),
-            n => format!("{n} devices"),
-        }),
-    }
 }
 
 /// True if any device is at or below the alert level and not charging.

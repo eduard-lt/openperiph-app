@@ -86,7 +86,8 @@ plus well-known capabilities the shell treats specially (battery in the tray, ke
 - **Limits.** 16 MB of memory per store; 500 ms of guest CPU per call (epoch interruption; time in host calls doesn't count, and the ticker thread only runs while guest code does); `sleep` ≤ 1 s, reads ≤ 5 s, reports ≤ 4 KB, text interned per module ≤ 256 KB. A trap stops that store until the device is opened again.
 - **WASI.** Rust's std imports some WASI; modules get an empty environment and a random seed (for `HashMap`), and everything else traps: no files, clocks, network. Time comes from `openperiph_core::clock`, which the SDK points at the host.
 - **Loading.** Only `module.toml` is read at start. The `.wasm` is compiled (or mapped from `%LOCALAPPDATA%\OpenPeriph\cache\modules`) when a matching device appears, and dropped with its last device.
-- **Where modules live.** `<exe dir>\modules\<id>\` (bundled, built by `scripts/build-modules.ps1`) and `%APPDATA%\OpenPeriph\modules\<id>\` (installed; wins over a bundled one). Each holds `module.toml` and `module.wasm`. Built-in ids (`via`, `ddc`, `hid-battery`) can't be taken.
+- **Where modules live.** `%APPDATA%\OpenPeriph\modules\<id>\` (installed) and `<exe dir>\modules\<id>\` (bundled; for development, built by `scripts/build-modules.ps1`; releases ship none). Each holds `module.toml` and `module.wasm`, and an installed one also `module.minisig` (from the registry) or `module.approved` (installed from a file: the hashes of the two files the user approved). An installed module wins over a bundled one. Built-in ids (`via`, `ddc`, `hid-battery`) can't be taken.
+- **Checked on every load.** The service checks an installed module's signature (or approval) each time it starts or rescans, and pins the `.wasm` hash it checked: the host refuses to compile a file that changed since. A module that fails is skipped and logged.
 
 ### Permission model
 
@@ -111,12 +112,21 @@ The host opens HID handles **on behalf of** the module and refuses anything outs
 
 ## Onboarding
 
-1. Daemon enumerates HID + DDC devices.
-2. VIDs/PIDs are matched against the module registry index (`suggest_module_for_vendor` in core today; a downloaded `index.json` later).
-3. "We found a Razer mouse and SteelSeries headset. Install support? [Razer] [SteelSeries]"
-4. Settings → Modules lets you add or remove modules later. Unknown devices are listed with VID/PID and a "help add support" link.
+Until the config says `onboarded`, the service opens `openperiph-ui --onboarding` once it has scanned:
 
-**Registry:** a GitHub repo (like `the-via/keyboards`) containing module manifests, `.wasm` builds made by CI, and checksums/signatures. No server needed.
+1. **Scan.** The UI asks the service for every HID interface on the PC (`ListInterfaces`) and downloads the registry index.
+2. **Devices.** What already works (built-in modules) and what a registry module would add.
+3. **Modules.** The registry modules whose `[[hid]]` filters match those interfaces, ticked if Verified, unticked with a warning if Community.
+4. **Permissions.** What each chosen module may talk to; installing downloads, checks and hands each package to the service (`InstallModule`).
+5. **Done.** Sets `onboarded`; closing the window early does too. Settings › Modules installs, updates (manual check), removes and installs from a file later.
+
+Offline, everything else works; onboarding and the Modules page show why the registry couldn't be reached, and installing from a file still works.
+
+**Registry:** [eduard-lt/openperiph-modules](https://github.com/eduard-lt/openperiph-modules), one `registry.toml` per module pinning a source commit. Its CI builds each module twice (the builds must match), signs it with minisign and publishes `index.json` (also signed) as the latest GitHub release. No server.
+
+- **What's signed.** A module's signature covers its `.wasm`; the signed (trusted) comment carries `id`, `version`, `tier` and the sha256 of its `module.toml`, so neither its permissions nor its tier can be changed. The app ships the public key (`openperiph_registry::PUBLIC_KEY`).
+- **Who downloads.** Only the UI, over HTTPS, with size limits; it checks the index signature, each file's hash and size, and the module signature before handing the folder to the service. The service has no network code and checks the signature again itself.
+- **From a file.** Settings › Modules › Install from file: a module that isn't signed by the registry is installed only after the user approves its permissions, shown with an "unverified" warning.
 
 ## Protocol sources (read the licence before copying)
 
@@ -139,6 +149,7 @@ See [PLAN.md](PLAN.md) for phases, tasks and milestones.
 ```
 crates/core         device model, Module/Device traits, settings schema, HID host + permission filter
 crates/builtin      the modules CLI and service run: built-in (cargo features) + installed WASM modules
+crates/registry     module.toml, registry index, signatures, downloader, `openperiph-registry` tool
 crates/wasm-host    the WASM module runtime (wasmtime): sandbox, permissions, limits
 crates/module-sdk   guest-side glue: export a Rust `Module` as a WASM component
 wit/openperiph.wit  the module interface

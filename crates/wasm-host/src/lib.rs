@@ -10,10 +10,9 @@
 
 pub mod engine;
 mod intern;
-pub mod manifest;
 pub mod runtime;
 mod storage;
 pub mod testing;
 
-pub use manifest::ModuleToml;
+pub use openperiph_registry::ModuleToml;
 pub use runtime::{DataDirs, WasmDevice, WasmModule};

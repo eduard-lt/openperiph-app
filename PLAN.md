@@ -3,7 +3,7 @@
 One small, open app for mice, keyboards, headsets and monitors of any brand.
 Background service + on-demand UI + installable modules. See [ARCHITECTURE.md](ARCHITECTURE.md) for the design.
 
-Status: **Phases 0–1 done.** **Phase 2 in review**: SteelSeries, Razer and Logitech (wired G502 HERO, G610) work on the dev machine. **Phase 3 (design) done**: [DESIGN.md](DESIGN.md) and mockups in `design/mockups/`, approved 2026-12-01. **Phase 4 in review** (UI, IPC, tray popup, overlay; checked on the dev machine 2026-12-02). **Phase 5 in review** (profiles: saved per device, put back on reconnect and resume, named profiles in the window and tray; checked on the dev machine 2026-12-03). **Phase 5b in review** (lighting on the Basilisk V3 Pro, G502 HERO and G610; checked on the dev machine 2026-12-03). **Phase 6 in review** (SteelSeries, Razer and Logitech run as sandboxed WASM modules; checked on the dev machine 2026-12-03, except the monitor retry after resume).
+Status: **Phases 0–1 done.** **Phase 2 in review**: SteelSeries, Razer and Logitech (wired G502 HERO, G610) work on the dev machine. **Phase 3 (design) done**: [DESIGN.md](DESIGN.md) and mockups in `design/mockups/`, approved 2026-12-01. **Phase 4 in review** (UI, IPC, tray popup, overlay; checked on the dev machine 2026-12-02). **Phase 5 in review** (profiles: saved per device, put back on reconnect and resume, named profiles in the window and tray; checked on the dev machine 2026-12-03). **Phase 5b in review** (lighting on the Basilisk V3 Pro, G502 HERO and G610; checked on the dev machine 2026-12-03). **Phase 6 in review** (SteelSeries, Razer and Logitech run as sandboxed WASM modules; checked on the dev machine 2026-12-03, except the monitor retry after resume). **Phase 7 in review** (signed module registry live at r1; a fresh install onboarded on the dev machine 2026-12-03, installing Razer and SteelSeries from the registry).
 
 ---
 
@@ -209,12 +209,12 @@ Checked on the dev machine on 2026-12-03:
 
 ### Phase 7 — Module registry + onboarding install
 
-- [ ] Registry repo (`openperiph-app/modules`): one folder per module, CI builds `.wasm` reproducibly, publishes `index.json` (id, version, VID/PID list, sha256, signature)
-- [ ] Signing with minisign; the app ships the public key and refuses unsigned or mismatched modules
-- [ ] Two tiers: **Verified** (reviewed by maintainers) and **Community** (shown with a warning)
-- [ ] Onboarding flow from Phase 3 wired to the registry: scan → match VID/PID → install with permission prompt
-- [ ] Modules page: install, update (manual check), remove
-- [ ] Offline mode: everything works without the registry; install from a local `.wasm` file
+- [x] Registry repo ([`eduard-lt/openperiph-modules`](https://github.com/eduard-lt/openperiph-modules)): one folder per module pinning a source commit, CI builds `.wasm` twice and requires identical builds, publishes a signed `index.json` (id, version, HID filters, sha256, size, signature) as the latest release. Vendor modules are no longer bundled with the app
+- [x] Signing with minisign; the app ships the public key and refuses unsigned or mismatched modules. The signed comment ties the `.wasm` to its id, version, tier and `module.toml`; the service checks it on every load and the host refuses a `.wasm` changed since
+- [x] Two tiers: **Verified** (reviewed by maintainers) and **Community** (shown with a warning, unticked in onboarding)
+- [x] Onboarding flow from Phase 3 wired to the registry: scan → match HID interfaces → install with permission prompt (`openperiph-ui --onboarding`, opened by the service until the config says `onboarded`)
+- [x] Modules page: install, update (manual check), remove
+- [x] Offline mode: everything works without the registry; install from a local `.wasm` file (with `module.toml` next to it) after approving its permissions. `OPENPERIPH_REGISTRY` points at another registry URL or a local folder
 
 **Done when:** a fresh install on a new PC finds the user's devices and installs the right modules in one onboarding flow.
 
