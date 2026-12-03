@@ -220,7 +220,7 @@ Checked on the dev machine on 2026-12-03:
 
 ### Phase 8 — VIA keymap editor + macros
 
-- [x] Load keyboard definitions (VIA JSON): from a file, or downloaded from the VIA library on request; stored per USB ID in `%APPDATA%\OpenPeriph\keyboards`, shown on the device page (banner until loaded, About › Keyboard definition). Reading one from the keyboard itself is left for later (no board here supports it)
+- [x] Load keyboard definitions (VIA JSON): from a file, or downloaded from the VIA library on request (its compiled form; 145 of the library's 580 v3 definitions checked to parse, and a board it doesn't have, like the QwertyKey75, is reported as such); stored per USB ID in `%APPDATA%\OpenPeriph\keyboards`, shown on the device page (banner until loaded, About › Keyboard definition). Reading one from the keyboard itself is left for later (no board here supports it)
 - [x] Keymap editor: layers, keycode picker (categories, search, layer keys, Any with a live explanation), QMK special keys; keys that reboot to the bootloader or clear EEPROM are never assigned. Every write is read back; backups (original, before each session, manual) and restore. The QwertyKey75 answers `0x04` (get one key) with junk, so keys are read back from the keymap buffer
 - [x] VIA macros (saved with the VIA app's sequence: plain chunk writes leave the QwertyKey75's buffer reading FF), lighting effects (channels 1/2/3/5)
 - [x] Generic schema: `Keymap` (QMK keycodes or a fixed action list, for mouse buttons) and `Macro` kinds, stored on the device so profiles leave them alone. No mouse module uses them yet

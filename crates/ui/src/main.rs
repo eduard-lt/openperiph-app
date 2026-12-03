@@ -1047,7 +1047,18 @@ fn set_app(id: &str, value: Value) {
 
 fn on_event(e: Event) {
     match e {
-        Event::DeviceAdded { .. } | Event::DeviceRemoved { .. } => reload_devices(false),
+        Event::DeviceAdded { device } => {
+            // The shown device came back (replugged, or opened again with
+            // another definition): its settings may differ, so read them.
+            STATE.with(|s| {
+                let mut s = s.borrow_mut();
+                if s.settings.as_ref().is_some_and(|x| x.0 == device.id) {
+                    s.settings = None;
+                }
+            });
+            reload_devices(false);
+        }
+        Event::DeviceRemoved { .. } => reload_devices(false),
         Event::BatteryChanged { device, battery } => {
             let (was_offline, is_current) = STATE.with(|s| {
                 let mut s = s.borrow_mut();

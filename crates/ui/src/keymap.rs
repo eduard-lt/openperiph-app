@@ -1026,6 +1026,11 @@ pub fn definition_download(device: String) {
         let r = openperiph_registry::fetch::fetch_https(&url, 1 << 20);
         let _ = slint::invoke_from_event_loop(move || match r {
             Ok(bytes) => match String::from_utf8(bytes) {
+                // A board the library doesn't have gets the VIA app's own
+                // page (200, HTML), not a 404.
+                Ok(json) if !json.trim_start().starts_with('{') => {
+                    definition_state(false, Some(true), "")
+                }
                 Ok(json) => send_definition(device, json, format!("usevia.app {}", today())),
                 Err(_) => definition_state(
                     false,

@@ -257,7 +257,12 @@ fn service_list(client: &Client) -> Result<()> {
                 (None, Some(e)) => format!("<{e}>"),
                 (None, None) => "?".into(),
             };
-            println!("    {:<16} {:<8} {:?}", s.setting.id, v, s.setting.kind);
+            println!(
+                "    {:<16} {:<8} {}",
+                s.setting.id,
+                v,
+                kind_text(&s.setting.kind)
+            );
         }
     }
     for u in unknown {

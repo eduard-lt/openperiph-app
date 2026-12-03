@@ -4,7 +4,11 @@
 //! keyboard's own keycodes.
 //!
 //! Only v3 definitions are read (VIA protocol 11 and later use them; older
-//! boards get keymap editing but no lighting). Unknown fields are ignored.
+//! boards get keymap editing but no lighting). Both forms are read: the
+//! source a maker publishes (`vendorId`/`productId`, a KLE `layouts.keymap`)
+//! and the compiled one the VIA library serves (`vendorProductId`,
+//! positioned `layouts.keys` and `layouts.optionKeys`). Unknown fields are
+//! ignored.
 
 use anyhow::{anyhow, bail, Context, Result};
 use openperiph_core::{CustomKey, KeySpec};
@@ -15,7 +19,7 @@ pub const MAX_BYTES: usize = 512 * 1024;
 pub const MAX_ROWS: u8 = 32;
 pub const MAX_COLS: u8 = 32;
 const MAX_KEYS: usize = 512;
-const MAX_MENU_ITEMS: usize = 128;
+const MAX_MENU_ITEMS: usize = 256;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Definition {
@@ -113,13 +117,32 @@ pub fn parse(text: &str) -> Result<Definition> {
     if j.get("lighting").is_some() && j.get("menus").is_none() {
         bail!("this is a VIA v2 definition; OpenPeriph reads v3 definitions");
     }
-    let name = j
-        .get("name")
-        .and_then(Json::as_str)
-        .ok_or_else(|| anyhow!("the definition has no name"))?
-        .to_owned();
-    let vendor_id = hex_or_num(j.get("vendorId").unwrap_or(&Json::Null), "vendorId")?;
-    let product_id = hex_or_num(j.get("productId").unwrap_or(&Json::Null), "productId")?;
+    let name = match j.get("name") {
+        Some(Json::String(s)) => s.clone(),
+        // A few library boards name their variants in a menu-like object:
+        // {"options": ["EC65X", "DC65"], "content": [...]}.
+        Some(n) => n
+            .get("options")
+            .and_then(Json::as_array)
+            .map(|o| {
+                o.iter()
+                    .filter_map(Json::as_str)
+                    .collect::<Vec<_>>()
+                    .join(" / ")
+            })
+            .filter(|n| !n.is_empty())
+            .ok_or_else(|| anyhow!("the definition has no name"))?,
+        None => bail!("the definition has no name"),
+    };
+    let (vendor_id, product_id) = match j.get("vendorProductId").and_then(Json::as_u64) {
+        // Compiled: VID << 16 | PID.
+        Some(n) if n <= u64::from(u32::MAX) => ((n >> 16) as u16, n as u16),
+        Some(_) => bail!("vendorProductId is out of range"),
+        None => (
+            hex_or_num(j.get("vendorId").unwrap_or(&Json::Null), "vendorId")?,
+            hex_or_num(j.get("productId").unwrap_or(&Json::Null), "productId")?,
+        ),
+    };
     let matrix = j
         .get("matrix")
         .ok_or_else(|| anyhow!("the definition has no matrix"))?;
@@ -140,14 +163,13 @@ pub fn parse(text: &str) -> Result<Definition> {
         .get("layouts")
         .ok_or_else(|| anyhow!("the definition has no layouts"))?;
     let options = parse_options(layouts.get("labels"))?;
-    let keys = parse_kle(
-        layouts
-            .get("keymap")
-            .ok_or_else(|| anyhow!("layouts.keymap is missing"))?,
-        rows,
-        cols,
-        &options,
-    )?;
+    let keys = match (layouts.get("keymap"), layouts.get("keys")) {
+        (Some(kle), _) => parse_kle(kle, rows, cols, &options)?,
+        (None, Some(keys)) => {
+            parse_compiled(keys, layouts.get("optionKeys"), rows, cols, &options)?
+        }
+        (None, None) => bail!("layouts.keymap is missing"),
+    };
 
     let mut menus = Vec::new();
     for m in j
@@ -181,10 +203,14 @@ pub fn parse(text: &str) -> Result<Definition> {
             }
         })
         .collect();
-    let lighting_keycodes = j
-        .get("keycodes")
-        .and_then(Json::as_array)
-        .is_some_and(|k| k.iter().any(|k| k.as_str() == Some("qmk_lighting")));
+    // Source: "qmk_lighting"; compiled: "qmk_rgb_matrix_keycodes" and the like.
+    let lighting_keycodes = j.get("keycodes").and_then(Json::as_array).is_some_and(|k| {
+        k.iter().filter_map(Json::as_str).any(|k| {
+            ["lighting", "backlight", "rgb", "led"]
+                .iter()
+                .any(|w| k.contains(w))
+        })
+    });
 
     Ok(Definition {
         name,
@@ -273,6 +299,77 @@ fn parse_kle(
             }
         }
         y += 1.0;
+    }
+    if keys.is_empty() {
+        bail!("the layout has no keys");
+    }
+    align_options(&mut keys);
+    Ok(keys)
+}
+
+/// The keys of a compiled definition: `keys` (always shown) and
+/// `optionKeys` (`{option: {choice: [keys]}}`), each `{row, col, x, y, w, h,
+/// d}` already placed. Alternatives are moved onto their option's first
+/// choice, as with KLE layouts.
+fn parse_compiled(
+    keys_json: &Json,
+    option_keys: Option<&Json>,
+    rows: u8,
+    cols: u8,
+    options: &[LayoutOption],
+) -> Result<Vec<LayoutKey>> {
+    let mut keys = Vec::new();
+    let mut push = |k: &Json, option: Option<(usize, usize)>| -> Result<()> {
+        if k.get("d").and_then(Json::as_bool).unwrap_or(false) || k.get("ei").is_some() {
+            return Ok(()); // a decal, or a rotary encoder (not in the matrix)
+        }
+        let n = |f: &str| k.get(f).and_then(Json::as_u64);
+        let (Some(row), Some(col)) = (n("row"), n("col")) else {
+            bail!("a key in layouts.keys has no row or col");
+        };
+        if row >= u64::from(rows) || col >= u64::from(cols) {
+            bail!("key {row},{col} is outside the {rows} × {cols} matrix");
+        }
+        let f = |f: &str, d: f32| k.get(f).and_then(Json::as_f64).map_or(d, |v| v as f32);
+        keys.push(LayoutKey {
+            key: KeySpec {
+                x: f("x", 0.0),
+                y: f("y", 0.0),
+                w: f("w", 1.0),
+                h: f("h", 1.0),
+                row: row as u8,
+                col: col as u8,
+                label: None,
+            },
+            option,
+        });
+        if keys.len() > MAX_KEYS {
+            bail!("the layout has more than {MAX_KEYS} keys");
+        }
+        Ok(())
+    };
+    for k in keys_json
+        .as_array()
+        .ok_or_else(|| anyhow!("layouts.keys must be a list"))?
+    {
+        push(k, None)?;
+    }
+    for (o, choices) in option_keys.and_then(Json::as_object).into_iter().flatten() {
+        let o: usize = o
+            .parse()
+            .map_err(|_| anyhow!("layout option '{o}' isn't a number"))?;
+        for (c, list) in choices.as_object().into_iter().flatten() {
+            let c: usize = c
+                .parse()
+                .map_err(|_| anyhow!("layout choice '{c}' isn't a number"))?;
+            if c >= options.get(o).map_or(0, |o| o.choices.len()) {
+                // The library has a few of these; VIA never shows them.
+                continue;
+            }
+            for k in list.as_array().into_iter().flatten() {
+                push(k, Some((o, c)))?;
+            }
+        }
     }
     if keys.is_empty() {
         bail!("the layout has no keys");
@@ -506,6 +603,10 @@ fn parse_items(
             }
             continue;
         };
+        if !matches!(kind, "range" | "dropdown" | "toggle" | "color") {
+            // Keycode pickers, buttons and text labels: not offered yet.
+            continue;
+        }
         let label = it
             .get("label")
             .and_then(Json::as_str)
@@ -528,8 +629,13 @@ fn parse_items(
                     .ok_or_else(|| anyhow!("menu item '{label}' has a bad address"))
             })
             .collect::<Result<Vec<u8>>>()?;
-        if address.len() < 2 || address.len() > 4 {
+        if address.len() < 2 {
             bail!("menu item '{label}' needs a channel and a value id");
+        }
+        if address.len() > 4 {
+            // Longer addresses (per-key settings of Hall-effect boards):
+            // not offered, like keycode pickers below.
+            continue;
         }
         let opts = it.get("options").and_then(Json::as_array);
         let control = match kind {
@@ -691,6 +797,61 @@ pub(crate) mod tests {
         );
         assert_eq!(d.menus[3].control, Control::Color);
         assert!(d.menus[3].show_if.as_deref().unwrap().contains("!= 24"));
+    }
+
+    /// The compiled form the VIA library serves (usevia.app/definitions/v3/).
+    const COMPILED: &str = r##"{
+      "name": "Lib75",
+      "vendorProductId": 839864405,
+      "keycodes": ["qmk_rgblight_keycodes", "qmk_rgb_matrix_keycodes"],
+      "menus": ["qmk_rgb_matrix"],
+      "matrix": {"rows": 3, "cols": 3},
+      "layouts": {
+        "labels": [["Bottom row", "6.25u", "7u"]],
+        "width": 7, "height": 3,
+        "keys": [
+          {"row": 0, "col": 0, "x": 0, "y": 0, "w": 1, "h": 1, "d": false},
+          {"row": 0, "col": 1, "x": 1.25, "y": 0, "w": 1.5, "h": 1},
+          {"row": 1, "col": 0, "x": 0, "y": 1, "d": true}
+        ],
+        "optionKeys": {"0": {
+          "0": [{"row": 2, "col": 1, "x": 0, "y": 2, "w": 6.25, "h": 1}],
+          "1": [{"row": 2, "col": 1, "x": 1, "y": 2.5, "w": 7, "h": 1}]
+        }}
+      }
+    }"##;
+
+    #[test]
+    fn reads_the_compiled_form_of_the_via_library() {
+        let d = parse(COMPILED).unwrap();
+        assert_eq!((d.vendor_id, d.product_id), (0x320F, 0x5055));
+        assert_eq!((d.rows, d.cols), (3, 3));
+        assert!(d.lighting_keycodes);
+        assert_eq!(d.menus[0].section, "Lighting");
+        // Two keys (the decal isn't one) and two alternatives.
+        assert_eq!(d.keys.len(), 4);
+        assert_eq!(d.keys[1].key.x, 1.25);
+        assert_eq!(d.keys[1].key.w, 1.5);
+        // The 7u alternative is moved onto the 6.25u key's place.
+        let alt = d.keys.iter().find(|k| k.option == Some((0, 1))).unwrap();
+        assert_eq!((alt.key.x, alt.key.y, alt.key.w), (0.0, 2.0, 7.0));
+        assert_eq!(d.visible_keys(&[1]).len(), 3);
+
+        // Choices a layout option doesn't have are skipped, as VIA does.
+        let extra = COMPILED.replace(r#""1": [{"row""#, r#""5": [{"row""#);
+        assert_eq!(parse(&extra).unwrap().keys.len(), 3);
+        // Encoders aren't matrix keys; a name can be a variant list.
+        let more = COMPILED
+            .replace(
+                r#""name": "Lib75""#,
+                r#""name": {"options": ["A", "B"], "content": ["id", 0, 1]}"#,
+            )
+            .replace(
+                r#""keys": ["#,
+                r#""keys": [{"ei": 0, "row": -1, "col": -1, "x": 9, "y": 0},"#,
+            );
+        let d = parse(&more).unwrap();
+        assert_eq!((d.name.as_str(), d.keys.len()), ("A / B", 4));
     }
 
     #[test]
