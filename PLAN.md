@@ -243,7 +243,7 @@ Checked on the dev machine 2026-12-04: definition loaded from file; lighting cha
 
 **Done when:** every module has fixture tests in CI, a busy device shows the "device busy" state without crashing, and sleep/resume tests pass.
 
-Measured 2026-12-04 (release): service binary 7.83 MB of its 8 MB budget (7.81 before), idle and UI figures unchanged (`scripts/budget.ps1`). **Not yet checked on hardware:** the busy banner with a real program holding a device, the vendor-app banner in the window, and switching users with devices plugged in.
+Measured 2026-12-04 (release): service binary 7.83 MB of its 8 MB budget (7.81 before), idle and UI figures unchanged (`scripts/budget.ps1`). Checked on the dev machine 2026-12-04: the "Razer Synapse is running" banner on the Basilisk V3 Pro's page with Synapse running. **Not yet checked on hardware:** the busy banner with a real program holding a device, and switching users with devices plugged in.
 
 ### Phase 10 — Packaging + release
 
