@@ -73,6 +73,11 @@ pub enum Command {
     Set(String, Value, Responder),
     /// Put saved values back on the device ([`Loop::apply`]).
     Apply(Apply),
+    /// Backups of what the device stores itself (keymap, macros).
+    Backups(Responder),
+    /// Take a backup now; answers with the list.
+    Backup(Responder),
+    Restore(String, Responder),
 }
 
 /// Saved values to put back on a device: when it appears, comes back on,
@@ -346,6 +351,26 @@ impl Loop {
                 Err(e) => reply.err(format!("{e:#}")),
             },
             Command::Apply(a) => self.apply(a),
+            Command::Backups(reply) => match self.device.backups() {
+                Ok(backups) => reply.ok(Reply::Backups { backups }),
+                Err(e) => reply.err(format!("{e:#}")),
+            },
+            Command::Backup(reply) => {
+                match self.device.backup().and_then(|_| self.device.backups()) {
+                    Ok(backups) => reply.ok(Reply::Backups { backups }),
+                    Err(e) => reply.err(format!("{e:#}")),
+                }
+            }
+            Command::Restore(name, reply) => match self.device.restore(&name) {
+                Ok(()) => {
+                    info!(device = %self.device.info().id, backup = %name, "restored");
+                    reply.ok(Reply::Done);
+                }
+                Err(e) => {
+                    warn!(device = %self.device.info().id, backup = %name, "restore failed: {e:#}");
+                    reply.err(format!("{e:#}"));
+                }
+            },
             Command::Set(id, value, reply) => {
                 let Some(desc) = self.device.settings().into_iter().find(|d| d.id == id) else {
                     return reply.err(format!("no setting '{id}'"));
@@ -398,7 +423,8 @@ impl Loop {
         let mut incomplete = false;
         let mut wrote = 0;
         for d in self.device.settings() {
-            if d.kind == SettingKind::Info {
+            // Keymaps and macros live on the device, not in profiles.
+            if d.kind == SettingKind::Info || d.kind.stored_on_device() {
                 continue;
             }
             let saved = a.values.iter().find(|(id, _)| id == d.id).map(|x| &x.1);

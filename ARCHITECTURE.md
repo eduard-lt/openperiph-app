@@ -62,6 +62,19 @@ SettingDescriptor { id: "input", label: "Input", kind: Choice(["HDMI 1", "Displa
 
 plus well-known capabilities the shell treats specially (battery in the tray, keymap editor for VIA). A new device becomes usable in the UI the moment a module describes it.
 
+### Keymaps and macros (Phase 8)
+
+Two more kinds, generic so a mouse module could use them later: `Keymap { layers, keys (position, size, row/col), keycodes }` with `Value::Keymap` (one list of 16-bit codes per layer), and `Macro { count, bytes, protocol }` with `Value::Macros` (steps: text, tap, down, up, delay). `crates/core` has the QMK keycode tables for VIA protocols 10–13 (`keycodes`: names, labels, categories, `LT(1,KC_SPC)`-style parsing) and VIA's macro encoding (`macros`). Both kinds are **stored on the device**: profiles don't save them, applies skip them, and they aren't offered to WASM modules (WIT stays 0.1.0).
+
+The VIA module needs the keyboard's **definition** (VIA v3 JSON: matrix, layout, lighting menus, custom keycodes) to draw the keys and name the lighting controls. Definitions are kept per USB ID in `%APPDATA%\OpenPeriph\keyboards\<vvvv>-<pppp>.json`; clients send the text (`SetDefinition`), the service checks it, stores it and reopens the keyboard. Lighting menus become ordinary settings (`ch3_1`, …) with `shown_when` from the menu's `showIf`.
+
+Writing to a keyboard must not be able to break it:
+
+- **One choke point.** `modules/via/src/protocol.rs` sends only an allow-list of VIA commands. Bootloader jump, EEPROM reset, keymap reset, macro reset, bulk keymap write and set-keyboard-value can't be sent from anywhere in OpenPeriph; a test checks it, and the module tests' simulated keyboard fails on any other command.
+- **Bounds.** A key is written only if it is in the definition's layout and the board's matrix and layer count; macros only within the board's buffer. Keycodes that jump to the bootloader or clear memory are refused.
+- **Read back.** Every key write is read back; on a mismatch the old code is written back and the whole keymap read again. Macro chunks and lighting values likewise (a lighting value is saved to EEPROM only after it reads back right).
+- **Backups** in `%APPDATA%\OpenPeriph\backups\<device>\`: `original.json` (as first found, never overwritten), `before-<time>.json` before the first change of a session (10 kept) and `manual-<time>.json`. Restore takes a fresh backup first and writes only the keys and macros that differ.
+
 ## Module tiers
 
 | Tier | What | Who writes it | Sandbox |

@@ -276,10 +276,11 @@ function pageEmpty() {
     <a class="btn" href="#modules/available">Browse modules</a></div></div>`;
 }
 
+const PAGES = { unknown: pageUnknown, modules: pageModules, settings: pageSettings, empty: pageEmpty };
 function render() {
   const r = route();
-  renderSidebar(r);
-  const page = { device: pageDevice, unknown: pageUnknown, modules: pageModules, settings: pageSettings, empty: pageEmpty }[r.kind] || pageDevice;
+  renderSidebar(r.kind === 'keymap' || r.kind === 'macros' ? { kind: 'device', slug: r.slug } : r);
+  const page = r.kind === 'device' ? pageDevice : PAGES[r.kind] || pageDevice;
   const c = document.getElementById('content');
   c.innerHTML = `<div class="page enter">${page(r)}</div>`;
   // Disabled, not hidden: screen readers still read the last values.
@@ -303,6 +304,9 @@ function confirmRemove(btn) {
   d.addEventListener('cancel', () => { d.remove(); btn.focus(); });
   d.showModal();
 }
+</script>
+<script src="keymap.js"></script>
+<script>
 window.addEventListener('hashchange', () => {
   const fromSide = document.getElementById('sidebar').contains(document.activeElement);
   render();
@@ -310,7 +314,7 @@ window.addEventListener('hashchange', () => {
   else document.getElementById('content').focus({ preventScroll: true });
 });
 render();
-stageNote(' · <a href="#device/basilisk">Device</a><a href="#device/g502/busy">Busy</a><a href="#device/basilisk/error">Error</a><a href="#device/mon2/loading">Loading</a><a href="#device/nova7/offline">Offline</a><a href="#empty">Empty</a> · Profile: <a href="#device/basilisk/profile-new">New</a><a href="#device/basilisk/profile-rename">Rename</a><a href="#device/basilisk/profile-error">Name taken</a><a href="#device/basilisk/profile-delete">Delete</a><a href="#device/nova7">Headset</a>');
+stageNote(' · <a href="#device/basilisk">Device</a><a href="#device/g502/busy">Busy</a><a href="#device/basilisk/error">Error</a><a href="#device/mon2/loading">Loading</a><a href="#device/nova7/offline">Offline</a><a href="#empty">Empty</a> · Profile: <a href="#device/basilisk/profile-new">New</a><a href="#device/basilisk/profile-rename">Rename</a><a href="#device/basilisk/profile-error">Name taken</a><a href="#device/basilisk/profile-delete">Delete</a><a href="#device/nova7">Headset</a> · Keyboard: <a href="#device/qk75">Device</a><a href="#device/qk75/nodef">No definition</a><a href="#device/qk75/nodef-404">Not in VIA</a><a href="#keymap/qk75">Keymap</a><a href="#keymap/qk75/layer1">Layer 1</a><a href="#keymap/qk75/layers">Layer key</a><a href="#keymap/qk75/any">Any</a><a href="#keymap/qk75/error">Write failed</a><a href="#keymap/qk75/backups">Backups</a><a href="#macros/qk75">Macros</a><a href="#macros/qk75/error">Macro error</a>');
 </script>
 </body>
 </html>

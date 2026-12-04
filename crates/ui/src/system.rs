@@ -91,6 +91,9 @@ mod other {
     pub fn pick_module_file() -> Option<std::path::PathBuf> {
         None
     }
+    pub fn pick_definition_file() -> Option<std::path::PathBuf> {
+        None
+    }
 }
 
 #[cfg(windows)]
@@ -286,14 +289,27 @@ mod win {
 
     /// The Open dialog for a module's `.wasm` file (blocks this thread).
     pub fn pick_module_file() -> Option<std::path::PathBuf> {
+        pick_file(
+            "OpenPeriph module (*.wasm) *.wasm  ",
+            "Install a module from a file",
+        )
+    }
+
+    /// The Open dialog for a keyboard's VIA definition (blocks this thread).
+    pub fn pick_definition_file() -> Option<std::path::PathBuf> {
+        pick_file(
+            "VIA keyboard definition (*.json) *.json All files *.*  ",
+            "Load the keyboard's VIA definition",
+        )
+    }
+
+    fn pick_file(filter: &str, title: &str) -> Option<std::path::PathBuf> {
         use std::os::windows::ffi::OsStringExt;
         use windows_sys::Win32::UI::Controls::Dialogs::{
             GetOpenFileNameW, OFN_EXPLORER, OFN_FILEMUSTEXIST, OFN_PATHMUSTEXIST, OPENFILENAMEW,
         };
-        let filter: Vec<u16> = "OpenPeriph module (*.wasm) *.wasm  "
-            .encode_utf16()
-            .collect();
-        let title = wide("Install a module from a file");
+        let filter: Vec<u16> = filter.encode_utf16().collect();
+        let title = wide(title);
         let mut buf = vec![0u16; 4096];
         // SAFETY: an all-zero OPENFILENAMEW is valid; the fields set point at
         // buffers that outlive the call.

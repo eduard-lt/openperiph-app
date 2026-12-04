@@ -43,10 +43,18 @@ use serde::{Deserialize, Serialize};
 
 pub use client::Client;
 pub use config::{AccentChoice, AlertStyle, Config, ThemeChoice};
-pub use openperiph_core::{parse_color, Battery, DeviceKind, SettingKind, Value};
+pub use openperiph_core::macros::MacroStep;
+/// QMK keycode tables and VIA macro text, for the keymap and macro editors.
+pub use openperiph_core::{keycodes, macros};
+pub use openperiph_core::{
+    parse_color, BackupInfo, Battery, CustomKey, DefinitionStatus, DeviceKind, KeyAction, KeySpec,
+    KeycodeSet, KeymapSpec, MacroSpec, SettingKind, Value,
+};
 pub use server::{bind, Connection, Listener};
 
-pub const PROTOCOL_VERSION: u32 = 1;
+/// 2: setting kinds `Keymap` and `Macro` (PLAN.md Phase 8), which a
+/// version-1 client couldn't read.
+pub const PROTOCOL_VERSION: u32 = 2;
 
 /// The pipe / socket name for this user, so two people logged in at once
 /// (fast user switching) each talk to their own service.
@@ -149,6 +157,31 @@ pub enum Request {
         device: String,
         name: String,
     },
+    /// Store a keyboard definition (VIA JSON text) for the device's
+    /// VID:PID; the device is opened again with it. `source` says where it
+    /// came from ("file qk75.json 2026-12-03"). The service checks it again.
+    SetDefinition {
+        device: String,
+        json: String,
+        source: String,
+    },
+    RemoveDefinition {
+        device: String,
+    },
+    /// Backups of what the device stores itself (keymap, macros).
+    ListBackups {
+        device: String,
+    },
+    /// Take a backup now; answers with the list.
+    Backup {
+        device: String,
+    },
+    /// Put a backup back on the device (a backup of the current state is
+    /// taken first).
+    RestoreBackup {
+        device: String,
+        name: String,
+    },
 }
 
 // ---------------------------------------------------------------------------
@@ -202,6 +235,10 @@ pub enum Reply {
     /// A device's profiles after a profile request.
     Profiles {
         profiles: Profiles,
+    },
+    /// Newest first.
+    Backups {
+        backups: Vec<BackupInfo>,
     },
     /// The request worked and has nothing to return.
     Done,
@@ -277,6 +314,10 @@ pub struct DeviceSummary {
     /// Saved profiles; `None` for devices with nothing to change.
     #[serde(default)]
     pub profiles: Option<Profiles>,
+    /// For devices that use a definition file (VIA keyboards): which one
+    /// is loaded. `None` for the rest.
+    #[serde(default)]
+    pub definition: Option<DefinitionStatus>,
 }
 
 /// A device's named profiles (PLAN.md Phase 5). Every change to a setting is

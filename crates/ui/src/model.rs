@@ -93,6 +93,23 @@ pub fn device_data(d: &DeviceSummary) -> DeviceData {
         } else {
             ""
         }),
+        uses_definition: d.definition.is_some(),
+        definition: ss(d
+            .definition
+            .as_ref()
+            .and_then(|x| x.name.as_deref())
+            .unwrap_or("")),
+        definition_source: ss(d
+            .definition
+            .as_ref()
+            .and_then(|x| x.source.as_deref())
+            .map(crate::keymap::source_text)
+            .unwrap_or_default()),
+        definition_error: ss(d
+            .definition
+            .as_ref()
+            .and_then(|x| x.error.as_deref())
+            .unwrap_or("")),
     }
 }
 
@@ -171,6 +188,18 @@ pub fn setting_data(device: &str, st: &SettingState, enabled: bool, rs: &RowStat
             };
             d.color = Color::from_rgb_u8(c[0], c[1], c[2]);
             d.text = ss(hex(c));
+        }
+        // A summary and a button to their page (DESIGN.md › Keymaps and
+        // macros).
+        SettingKind::Keymap(_) | SettingKind::Macro(_) => {
+            d.kind = ss(if matches!(s.kind, SettingKind::Keymap(_)) {
+                "keymap"
+            } else {
+                "macro"
+            });
+            if d.description.is_empty() {
+                d.description = ss(crate::keymap::row_summary(&s.kind, st.value.as_ref()));
+            }
         }
     }
     // A setting the device couldn't read (and isn't merely write-only).
@@ -328,6 +357,25 @@ pub fn about(d: &DeviceSummary) -> Vec<SectionData> {
     ];
     if let Some(id) = d.usb_id {
         r.push(info_row("USB ID", &usb(Some(id)), "", true, true));
+    }
+    if let Some(def) = &d.definition {
+        r.push(SettingData {
+            device: ss(&d.id),
+            id: ss("definition"),
+            label: ss("Keyboard definition"),
+            description: ss(match &def.name {
+                Some(n) => match &def.source {
+                    Some(src) => format!("{n} · {}", crate::keymap::source_text(src)),
+                    None => n.clone(),
+                },
+                None => "None loaded".into(),
+            }),
+            kind: ss("definition"),
+            has_value: def.name.is_some(),
+            enabled: true,
+            selected: -1,
+            ..Default::default()
+        });
     }
     vec![section("About this device", r)]
 }
@@ -653,6 +701,7 @@ mod tests {
             usb_id: Some((0x1532, 0x00ab)),
             quick: vec![],
             profiles: None,
+            definition: None,
         }
     }
 

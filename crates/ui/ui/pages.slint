@@ -345,12 +345,63 @@ export component DevicePage {
     in property <[SectionData]> about;
     in property <ProfileData> profile;
     in property <int> crit-at: 15;
+    // VIA keyboards without a definition: a load or download on its way,
+    // the VIA library doesn't have it, and why the last try failed.
+    in property <bool> definition-busy;
+    in property <bool> definition-missing;
+    in property <string> definition-note;
     VerticalLayout {
         spacing: 28px;
         DeviceHeader {
             device: root.device;
             stale: root.state.state == "error";
             crit-at: root.crit-at;
+        }
+        if root.device.uses-definition && root.device.definition == "": VerticalLayout {
+            spacing: 8px;
+            Banner {
+                kind: "info";
+                icon: Icons.keyboard;
+                spinner: root.definition-busy;
+                title: "OpenPeriph needs this keyboard’s VIA definition";
+                text: root.device.definition-error != "" ? "The stored definition can’t be used: " + root.device.definition-error
+                    : root.definition-missing ? "This keyboard isn’t in the VIA library. Load its definition from a file: the maker usually provides one (often called via.json)."
+                    : "The definition describes its keys and lighting. Load the file from the keyboard’s maker, or download it from the VIA library.";
+                Button {
+                    kind: "primary";
+                    has-icon: true;
+                    icon: Icons.file;
+                    text: "Load from file…";
+                    enabled: !root.definition-busy;
+                    clicked => { Actions.definition-file(root.device.id); }
+                }
+                if !root.definition-missing: Button {
+                    kind: "subtle";
+                    has-icon: true;
+                    icon: Icons.download;
+                    text: "Download";
+                    label: "Download the definition from the VIA library";
+                    enabled: !root.definition-busy;
+                    clicked => { Actions.definition-download(root.device.id); }
+                }
+            }
+            if root.definition-note != "": HorizontalLayout {
+                padding-left: 4px;
+                spacing: 6px;
+                Icon {
+                    source: Icons.circle-alert;
+                    size: 14px;
+                    tint: Theme.crit-text;
+                    y: 2px;
+                }
+                Text {
+                    text: root.definition-note;
+                    color: Theme.crit-text;
+                    font-size: Theme.fs-caption;
+                    wrap: word-wrap;
+                    horizontal-stretch: 1;
+                }
+            }
         }
         if root.state.state == "loading": Banner {
             spinner: true;

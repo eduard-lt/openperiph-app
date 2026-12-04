@@ -53,3 +53,22 @@ impl ModuleStore for Modules {
         self.0.remove(id)
     }
 }
+
+/// Keyboard definitions: the VIA module's store, in the config folder.
+pub struct Definitions(pub openperiph_builtin::via::Store);
+
+impl Definitions {
+    pub fn detect() -> Option<Self> {
+        openperiph_builtin::via_store(&ModuleDirs::detect()).map(Self)
+    }
+}
+
+impl crate::service::DefinitionStore for Definitions {
+    fn save(&self, vid: u16, pid: u16, json: &str, source: &str) -> Result<()> {
+        self.0.save_definition(vid, pid, json, source).map(|_| ())
+    }
+
+    fn remove(&self, vid: u16, pid: u16) -> Result<()> {
+        self.0.remove_definition(vid, pid)
+    }
+}

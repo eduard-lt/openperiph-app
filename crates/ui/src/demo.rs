@@ -2,15 +2,198 @@
 //! answered in-process instead of by the service. Used to compare the Slint
 //! app with the mockups screen by screen, and to try the UI without devices.
 
+use openperiph_ipc::keycodes::Table;
 use openperiph_ipc::{
-    Battery, Config, DeviceKind, DeviceSummary, ModuleInfo, Profiles, Reply, Request, Setting,
-    SettingKind, SettingState, UnknownDevice, Value,
+    macros, BackupInfo, Battery, Config, DefinitionStatus, DeviceKind, DeviceSummary, KeySpec,
+    KeycodeSet, KeymapSpec, MacroSpec, ModuleInfo, Profiles, Reply, Request, Setting, SettingKind,
+    SettingState, UnknownDevice, Value,
 };
 
 pub struct Demo {
     pub devices: Vec<(DeviceSummary, Vec<SettingState>)>,
     pub unknown: Vec<UnknownDevice>,
     pub config: Config,
+    pub backups: Vec<BackupInfo>,
+}
+
+/// A 75% VIA keyboard with a definition, for the Keymap and Macros pages.
+fn keyboard() -> (DeviceSummary, Vec<SettingState>) {
+    let rows: [&[(&str, f32)]; 6] = [
+        &[
+            ("ESC", 1.0),
+            ("F1", 1.0),
+            ("F2", 1.0),
+            ("F3", 1.0),
+            ("F4", 1.0),
+            ("F5", 1.0),
+            ("F6", 1.0),
+            ("F7", 1.0),
+            ("F8", 1.0),
+            ("F9", 1.0),
+            ("F10", 1.0),
+            ("F11", 1.0),
+            ("F12", 1.0),
+            ("DEL", 1.0),
+            ("MUTE", 1.0),
+        ],
+        &[
+            ("GRV", 1.0),
+            ("1", 1.0),
+            ("2", 1.0),
+            ("3", 1.0),
+            ("4", 1.0),
+            ("5", 1.0),
+            ("6", 1.0),
+            ("7", 1.0),
+            ("8", 1.0),
+            ("9", 1.0),
+            ("0", 1.0),
+            ("MINS", 1.0),
+            ("EQL", 1.0),
+            ("BSPC", 2.0),
+            ("HOME", 1.0),
+        ],
+        &[
+            ("TAB", 1.5),
+            ("Q", 1.0),
+            ("W", 1.0),
+            ("E", 1.0),
+            ("R", 1.0),
+            ("T", 1.0),
+            ("Y", 1.0),
+            ("U", 1.0),
+            ("I", 1.0),
+            ("O", 1.0),
+            ("P", 1.0),
+            ("LBRC", 1.0),
+            ("RBRC", 1.0),
+            ("BSLS", 1.5),
+            ("PGUP", 1.0),
+        ],
+        &[
+            ("CAPS", 1.75),
+            ("A", 1.0),
+            ("S", 1.0),
+            ("D", 1.0),
+            ("F", 1.0),
+            ("G", 1.0),
+            ("H", 1.0),
+            ("J", 1.0),
+            ("K", 1.0),
+            ("L", 1.0),
+            ("SCLN", 1.0),
+            ("QUOT", 1.0),
+            ("ENT", 2.25),
+            ("PGDN", 1.0),
+        ],
+        &[
+            ("LSFT", 2.25),
+            ("Z", 1.0),
+            ("X", 1.0),
+            ("C", 1.0),
+            ("V", 1.0),
+            ("B", 1.0),
+            ("N", 1.0),
+            ("M", 1.0),
+            ("COMM", 1.0),
+            ("DOT", 1.0),
+            ("SLSH", 1.0),
+            ("RSFT", 1.75),
+            ("UP", 1.0),
+            ("END", 1.0),
+        ],
+        &[
+            ("LCTL", 1.25),
+            ("LGUI", 1.25),
+            ("LALT", 1.25),
+            ("SPC", 6.25),
+            ("RALT", 1.0),
+            ("MO(1)", 1.0),
+            ("RCTL", 1.0),
+            ("LEFT", 1.0),
+            ("DOWN", 1.0),
+            ("RGHT", 1.0),
+        ],
+    ];
+    let table = Table::for_protocol(12).expect("v12");
+    let mut keys = vec![];
+    let mut base = vec![];
+    for (r, row) in rows.iter().enumerate() {
+        let mut x = 0.0;
+        for (c, (name, w)) in row.iter().enumerate() {
+            keys.push(KeySpec {
+                x: if r == 5 && c >= 7 { x + 0.25 } else { x },
+                y: r as f32 + if r > 0 { 0.25 } else { 0.0 },
+                w: *w,
+                h: 1.0,
+                row: r as u8,
+                col: c as u8,
+                label: None,
+            });
+            base.push(table.parse(name, &[]).unwrap_or(0));
+            x += w;
+        }
+    }
+    let n = keys.len();
+    let mut fn_layer = vec![1u16; n];
+    for (i, name) in ["MPLY", "MPRV", "MNXT", "VOLD", "VOLU"].iter().enumerate() {
+        fn_layer[6 + i] = table.parse(name, &[]).unwrap_or(1);
+    }
+    let map = vec![base, fn_layer, vec![1; n], vec![1; n]];
+    let mut keymap = s(
+        "keymap",
+        "Keymap",
+        "Keys",
+        SettingKind::Keymap(KeymapSpec {
+            layers: 4,
+            keys,
+            keycodes: KeycodeSet::Qmk {
+                protocol: 12,
+                custom: vec![],
+                macros: 16,
+                lighting: true,
+            },
+        }),
+    );
+    keymap.description = Some("What each key does, on 4 layers".into());
+    let mut m = vec![vec![]; 16];
+    m[0] = macros::from_text("hi", table, &[]).unwrap_or_default();
+    m[1] = macros::from_text("{KC_LCTL,KC_C}", table, &[]).unwrap_or_default();
+    let macros_setting = s(
+        "macros",
+        "Macros",
+        "Keys",
+        SettingKind::Macro(MacroSpec {
+            count: 16,
+            bytes: 512,
+            protocol: 12,
+        }),
+    );
+    let mut d = dev(
+        "via:320f:5055",
+        "QwertyKey75",
+        "RDR",
+        DeviceKind::Keyboard,
+        "via",
+        Some((0x320f, 0x5055)),
+        None,
+    );
+    d.definition = Some(DefinitionStatus {
+        name: Some("QwertyKey75".into()),
+        source: Some("file qk75.json 2026-12-03".into()),
+        error: None,
+    });
+    (
+        d,
+        vec![
+            v(
+                s("protocol", "VIA protocol", "Keyboard", SettingKind::Info),
+                Value::Int(12),
+            ),
+            v(keymap, Value::Keymap(map)),
+            v(macros_setting, Value::Macros(m)),
+        ],
+    )
 }
 
 fn s(id: &str, label: &str, section: &str, kind: SettingKind) -> Setting {
@@ -52,6 +235,7 @@ fn dev(
         usb_id: usb,
         quick: vec![],
         profiles: None,
+        definition: None,
     }
 }
 
@@ -187,27 +371,7 @@ impl Demo {
                 ),
                 vec![],
             ),
-            (
-                dev(
-                    "via:320f:5055",
-                    "QwertyKey75",
-                    "RDR",
-                    DeviceKind::Keyboard,
-                    "via",
-                    Some((0x320f, 0x5055)),
-                    None,
-                ),
-                vec![
-                    v(
-                        s("protocol", "VIA protocol", "Keyboard", SettingKind::Info),
-                        Value::Int(11),
-                    ),
-                    v(
-                        s("layers", "Keymap layers", "Keyboard", SettingKind::Info),
-                        Value::Int(4),
-                    ),
-                ],
-            ),
+            keyboard(),
             (
                 dev(
                     "ddc:monitor-1",
@@ -281,6 +445,11 @@ impl Demo {
                 suggested_module: None,
             }],
             config: Config::default(),
+            backups: vec![BackupInfo {
+                name: "original".into(),
+                kind: "original".into(),
+                taken: 1_796_000_000,
+            }],
         }
     }
 
@@ -367,6 +536,23 @@ impl Demo {
                 Ok(Reply::Done)
             }
             Request::Rescan => Ok(Reply::Done),
+            Request::ListBackups { .. } => Ok(Reply::Backups {
+                backups: self.backups.clone(),
+            }),
+            Request::Backup { .. } => {
+                self.backups.insert(
+                    0,
+                    BackupInfo {
+                        name: "manual-1796334575".into(),
+                        kind: "manual".into(),
+                        taken: 1_796_334_575,
+                    },
+                );
+                Ok(Reply::Backups {
+                    backups: self.backups.clone(),
+                })
+            }
+            Request::RestoreBackup { .. } => Ok(Reply::Done),
             Request::UseProfile { device, name } => self.profiles(&device, |p| {
                 if !p.names.contains(&name) {
                     return Err(format!("no profile '{name}'"));

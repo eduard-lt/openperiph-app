@@ -61,18 +61,19 @@ pub enum Saved {
     Text(String),
 }
 
-impl From<&Value> for Saved {
-    fn from(v: &Value) -> Self {
-        match v {
+impl Saved {
+    /// `None` for keymaps and macros: the device keeps those itself, so
+    /// profiles don't (PLAN.md Phase 8).
+    pub fn of(v: &Value) -> Option<Self> {
+        Some(match v {
             Value::Bool(b) => Saved::Bool(*b),
             Value::Int(i) => Saved::Int(*i),
             Value::Text(t) => Saved::Text(t.clone()),
             Value::Color(_) => Saved::Text(v.to_string()),
-        }
+            Value::Keymap(_) | Value::Macros(_) => return None,
+        })
     }
-}
 
-impl Saved {
     /// The value for a setting of this kind, or `None` if it doesn't fit
     /// (the module changed the setting since it was saved). Info settings
     /// are never applied.
@@ -336,7 +337,9 @@ impl Store {
         let Ok(p) = self.get_mut(device) else {
             return false;
         };
-        let saved = Saved::from(value);
+        let Some(saved) = Saved::of(value) else {
+            return false;
+        };
         let profile = p.active_mut();
         if profile.values.get(setting) == Some(&saved) {
             return false;
@@ -355,8 +358,10 @@ impl Store {
         for profile in &mut p.profiles {
             for (id, v) in values {
                 if !profile.values.contains_key(id) {
-                    profile.values.insert(id.clone(), Saved::from(v));
-                    changed = true;
+                    if let Some(saved) = Saved::of(v) {
+                        profile.values.insert(id.clone(), saved);
+                        changed = true;
+                    }
                 }
             }
         }
@@ -481,7 +486,7 @@ mod tests {
             (Value::Text("High".into()), choice.clone()),
             (Value::Color([0, 0xff, 0x6a]), SettingKind::Color),
         ] {
-            assert_eq!(Saved::from(&v).to_value(&kind), Some(v));
+            assert_eq!(Saved::of(&v).unwrap().to_value(&kind), Some(v));
         }
         // Saved values that no longer fit are dropped, never sent.
         assert_eq!(Saved::Text("Loud".into()).to_value(&choice), None);

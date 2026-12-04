@@ -10,7 +10,10 @@ use serde::{Deserialize, Serialize};
 pub mod capture;
 pub mod clock;
 mod hid;
+pub mod intern;
+pub mod keycodes;
 pub mod lighting;
+pub mod macros;
 pub mod testing;
 
 pub use hid::{HidBackend, HidCandidate, HidHost, HidTransport};
@@ -65,6 +68,92 @@ pub enum SettingKind {
     Info,
     /// An RGB colour ([`Value::Color`]), shown as a swatch and colour picker.
     Color,
+    /// Remappable keys or buttons in layers ([`Value::Keymap`]), edited on
+    /// their own page. Stored on the device, so profiles leave it alone.
+    Keymap(KeymapSpec),
+    /// Macro slots sharing one byte budget ([`Value::Macros`]). Stored on
+    /// the device, so profiles leave it alone.
+    Macro(MacroSpec),
+}
+
+impl SettingKind {
+    /// Kept by the device itself and edited as a whole (keymaps, macros):
+    /// profiles don't record or re-apply these.
+    pub fn stored_on_device(&self) -> bool {
+        matches!(self, SettingKind::Keymap(_) | SettingKind::Macro(_))
+    }
+}
+
+/// The keys of a [`SettingKind::Keymap`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct KeymapSpec {
+    pub layers: u8,
+    /// Every key, in the order [`Value::Keymap`] lists their codes.
+    pub keys: Vec<KeySpec>,
+    pub keycodes: KeycodeSet,
+}
+
+/// One key or button: where it is drawn (in key units, 1 = one standard
+/// key) and its place in the device's matrix.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct KeySpec {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    pub row: u8,
+    pub col: u8,
+    /// A name for a button that isn't a key ("Left button"); keys show
+    /// their keycode instead.
+    #[serde(default)]
+    pub label: Option<String>,
+}
+
+/// What can be assigned to a key.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum KeycodeSet {
+    /// QMK keycodes in the numbering of this VIA protocol
+    /// ([`keycodes::Table::for_protocol`]), plus the keyboard's own keys.
+    Qmk {
+        protocol: u16,
+        #[serde(default)]
+        custom: Vec<CustomKey>,
+        /// Macros the keyboard has (`M0`…).
+        #[serde(default)]
+        macros: u8,
+        /// The definition asks for lighting keys.
+        #[serde(default)]
+        lighting: bool,
+    },
+    /// A fixed list of actions (a mouse's button functions).
+    List(Vec<KeyAction>),
+}
+
+/// A keyboard-specific keycode from its definition (`customKeycodes`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CustomKey {
+    /// Short name shown on the key cap.
+    pub name: String,
+    /// Longer description.
+    #[serde(default)]
+    pub title: String,
+}
+
+/// One action of a [`KeycodeSet::List`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeyAction {
+    pub code: u16,
+    pub label: String,
+}
+
+/// The macro slots of a [`SettingKind::Macro`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MacroSpec {
+    pub count: u8,
+    /// Bytes all macros share, terminators included.
+    pub bytes: u16,
+    /// VIA protocol: decides the byte format and keycode numbering.
+    pub protocol: u16,
 }
 
 /// One setting of a device. Modules describe *what* a setting is; the UI
@@ -197,6 +286,10 @@ pub enum Value {
     Text(String),
     /// Red, green, blue.
     Color([u8; 3]),
+    /// Keycodes by layer, then by key ([`KeymapSpec::keys`] order).
+    Keymap(Vec<Vec<u16>>),
+    /// The steps of each macro slot.
+    Macros(Vec<Vec<macros::MacroStep>>),
 }
 
 impl std::fmt::Display for Value {
@@ -206,6 +299,16 @@ impl std::fmt::Display for Value {
             Value::Bool(v) => write!(f, "{v}"),
             Value::Text(v) => write!(f, "{v}"),
             Value::Color([r, g, b]) => write!(f, "#{r:02X}{g:02X}{b:02X}"),
+            Value::Keymap(l) => write!(
+                f,
+                "keymap ({} layers × {} keys)",
+                l.len(),
+                l.first().map_or(0, Vec::len)
+            ),
+            Value::Macros(m) => {
+                let used = m.iter().filter(|s| !s.is_empty()).count();
+                write!(f, "{used} of {} macros", m.len())
+            }
         }
     }
 }
@@ -239,6 +342,8 @@ impl Value {
             },
             SettingKind::Info => bail!("setting is read-only"),
             SettingKind::Color => Value::Color(parse_color(raw)?),
+            SettingKind::Keymap(_) => bail!("use `openperiph keymap` to change keys"),
+            SettingKind::Macro(_) => bail!("use `openperiph macro` to change macros"),
         })
     }
 
@@ -265,6 +370,40 @@ impl Value {
                 None => bail!("expected one of: {}", opts.join(", ")),
             },
             (SettingKind::Info, _) => bail!("setting is read-only"),
+            (SettingKind::Keymap(spec), Value::Keymap(layers)) => {
+                if layers.len() != spec.layers as usize
+                    || layers.iter().any(|l| l.len() != spec.keys.len())
+                {
+                    bail!(
+                        "expected {} layers of {} keys",
+                        spec.layers,
+                        spec.keys.len()
+                    );
+                }
+                if let KeycodeSet::List(actions) = &spec.keycodes {
+                    if let Some(c) = layers
+                        .iter()
+                        .flatten()
+                        .find(|c| !actions.iter().any(|a| a.code == **c))
+                    {
+                        bail!("{c:#06x} isn't one of this device's actions");
+                    }
+                }
+                Value::Keymap(layers)
+            }
+            (SettingKind::Macro(spec), Value::Macros(m)) => {
+                if m.len() != spec.count as usize {
+                    bail!("expected {} macros", spec.count);
+                }
+                let len = macros::encode(&m, spec.protocol)?.len();
+                if len > spec.bytes as usize {
+                    bail!(
+                        "the macros take {len} bytes; the keyboard has room for {}",
+                        spec.bytes
+                    );
+                }
+                Value::Macros(m)
+            }
             (kind, v) => bail!("value {v:?} doesn't fit a {kind:?} setting"),
         })
     }
@@ -325,6 +464,31 @@ pub enum DeviceEvent {
     },
 }
 
+/// A device that needs a definition file to be fully usable (a VIA
+/// keyboard: its layout, lighting menus and own keycodes).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DefinitionStatus {
+    /// Name inside the loaded definition; `None` = none loaded yet.
+    pub name: Option<String>,
+    /// Where it came from: "usevia.app 2026-12-03", "file qk75.json 2026-12-03".
+    pub source: Option<String>,
+    /// Why a stored definition couldn't be used, if it couldn't.
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+/// A saved copy of what a device stores itself (keymap, macros).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackupInfo {
+    /// File name without extension: `original`, `before-1764790000`, `manual-…`.
+    pub name: String,
+    /// "original" (as first found, never overwritten), "before-edit"
+    /// (taken before the first change of a session) or "manual".
+    pub kind: String,
+    /// Seconds since 1970 (UTC).
+    pub taken: u64,
+}
+
 /// An open device. `Send` because the service gives each device its own
 /// worker thread (blocking HID reads never stall the tray).
 pub trait Device: Send {
@@ -354,6 +518,22 @@ pub trait Device: Send {
     }
     fn get(&mut self, id: &str) -> Result<Value>;
     fn set(&mut self, id: &str, value: Value) -> Result<()>;
+    /// For devices driven by a definition file; `None` for the rest.
+    fn definition(&self) -> Option<DefinitionStatus> {
+        None
+    }
+    /// Backups of what the device stores itself, newest first.
+    fn backups(&self) -> Result<Vec<BackupInfo>> {
+        Ok(Vec::new())
+    }
+    /// Save a backup now.
+    fn backup(&mut self) -> Result<BackupInfo> {
+        bail!("this device has nothing to back up")
+    }
+    /// Put a backup back on the device (only what differs, checked).
+    fn restore(&mut self, _name: &str) -> Result<()> {
+        bail!("this device has nothing to restore")
+    }
 }
 
 // ---------------------------------------------------------------------------

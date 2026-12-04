@@ -15,6 +15,15 @@
 //!                                   print every input report the device sends
 //!                                   on each interface Windows lets us open
 //!                                   (read-only; e.g. press a DPI button)
+//!   openperiph definition <dev> [show | load <file> | remove]
+//!                                   the keyboard's VIA definition (layout,
+//!                                   lighting menus), kept per VID:PID
+//!   openperiph keymap <dev> [show [layer]]
+//!   openperiph keymap <dev> set <layer> <row,col> <keycode>
+//!                                   e.g. `set 1 0,1 KC_F1`, `LCTL(KC_C)`, `MO(2)`
+//!   openperiph keymap <dev> backups | backup | restore <name>
+//!   openperiph macro <dev> [show | set <n> "<text>"]
+//!                                   VIA macro text: `Hi{KC_ENT}`, `{KC_LCTL,KC_C}`
 //!   openperiph capture <vid:pid> [dir]
 //!                                   record what the modules exchange with a
 //!                                   device into fixture files (read-only)
@@ -25,6 +34,25 @@ use std::path::PathBuf;
 use anyhow::{anyhow, bail, Result};
 use openperiph_core::{suggest_module_for_vendor, Device, HidHost, Module, Value};
 use openperiph_ipc::{Client, DeviceSummary, Profiles, Reply, Request};
+
+mod keys;
+
+/// `definition`, `keymap` and `macro` on a device, wherever it is.
+fn keys_command(cmd: &str, t: &mut dyn keys::Target, args: &[String]) -> Result<()> {
+    match cmd {
+        "definition" => keys::definition(t, args),
+        "keymap" => keys::keymap(t, args),
+        _ => keys::macro_cmd(t, args),
+    }
+}
+
+fn keys_usage(cmd: &str) -> &'static str {
+    match cmd {
+        "definition" => keys::DEFINITION_USAGE,
+        "keymap" => keys::KEYMAP_USAGE,
+        _ => keys::MACRO_USAGE,
+    }
+}
 
 fn discover(host: &HidHost, modules: &[Box<dyn Module>]) -> Vec<Box<dyn Device>> {
     let mut devices = Vec::new();
@@ -45,6 +73,16 @@ fn find<'a>(devices: &'a mut [Box<dyn Device>], key: &str) -> Result<&'a mut Box
         .iter_mut()
         .find(|d| d.info().id == key)
         .ok_or_else(|| anyhow!("no device '{key}'"))
+}
+
+/// A setting's kind for `list`: keymaps and macros by name only (their
+/// layout is long; `keymap <dev>` shows it).
+fn kind_text(kind: &openperiph_core::SettingKind) -> String {
+    match kind {
+        openperiph_core::SettingKind::Keymap(_) => "Keymap (see `keymap <dev>`)".into(),
+        openperiph_core::SettingKind::Macro(_) => "Macros (see `macro <dev>`)".into(),
+        other => format!("{other:?}"),
+    }
 }
 
 fn parse_vid_pid(s: &str) -> Result<(u16, u16)> {
@@ -126,6 +164,15 @@ fn via_service(client: &Client, args: &[String]) -> Option<Result<()>> {
             })()
         }
         Some("profile") => profile(client, &args[1..]),
+        Some(cmd @ ("definition" | "keymap" | "macro")) => {
+            let Some(dev) = args.get(1) else {
+                return Some(Err(anyhow!(keys_usage(cmd))));
+            };
+            resolve(client, dev).and_then(|id| {
+                let mut t = keys::Service { client, id };
+                keys_command(cmd, &mut t, &args[2..])
+            })
+        }
         _ => return None,
     })
 }
@@ -210,7 +257,12 @@ fn service_list(client: &Client) -> Result<()> {
                 (None, Some(e)) => format!("<{e}>"),
                 (None, None) => "?".into(),
             };
-            println!("    {:<16} {:<8} {:?}", s.setting.id, v, s.setting.kind);
+            println!(
+                "    {:<16} {:<8} {}",
+                s.setting.id,
+                v,
+                kind_text(&s.setting.kind)
+            );
         }
     }
     for u in unknown {
@@ -337,7 +389,7 @@ fn main() -> Result<()> {
                         .get(s.id)
                         .map(|v| v.to_string())
                         .unwrap_or_else(|e| format!("<{e}>"));
-                    println!("    {:<16} {:<8} {:?}", s.id, v, s.kind);
+                    println!("    {:<16} {:<8} {}", s.id, v, kind_text(&s.kind));
                 }
             }
         }
@@ -413,9 +465,17 @@ fn main() -> Result<()> {
         Some("profile") => {
             bail!("profiles are kept by the service: start openperiphd and try again")
         }
+        Some(cmd @ ("definition" | "keymap" | "macro")) => {
+            let Some(dev) = args.get(1) else {
+                bail!(keys_usage(cmd))
+            };
+            let mut devices = discover(&host, &modules);
+            let d = find(&mut devices, dev)?;
+            keys_command(cmd, &mut keys::Local { device: d.as_mut() }, &args[2..])?;
+        }
         Some(other) => {
             bail!(
-                "unknown command '{other}' (list | scan | get | set | profile | listen | capture)"
+                "unknown command '{other}' (list | scan | get | set | profile | definition | keymap | macro | listen | capture)"
             )
         }
     }
