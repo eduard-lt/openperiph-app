@@ -44,12 +44,12 @@ use serde::{Deserialize, Serialize};
 pub use client::Client;
 pub use config::{AccentChoice, AlertStyle, Config, ThemeChoice};
 pub use openperiph_core::macros::MacroStep;
+pub use openperiph_core::{
+    is_busy_text, parse_color, BackupInfo, Battery, CustomKey, DefinitionStatus, DeviceKind,
+    KeyAction, KeySpec, KeycodeSet, KeymapSpec, MacroSpec, SettingKind, Value,
+};
 /// QMK keycode tables and VIA macro text, for the keymap and macro editors.
 pub use openperiph_core::{keycodes, macros};
-pub use openperiph_core::{
-    parse_color, BackupInfo, Battery, CustomKey, DefinitionStatus, DeviceKind, KeyAction, KeySpec,
-    KeycodeSet, KeymapSpec, MacroSpec, SettingKind, Value,
-};
 pub use server::{bind, Connection, Listener};
 
 /// 2: setting kinds `Keymap` and `Macro` (PLAN.md Phase 8), which a
@@ -318,6 +318,11 @@ pub struct DeviceSummary {
     /// is loaded. `None` for the rest.
     #[serde(default)]
     pub definition: Option<DefinitionStatus>,
+    /// Another program holds the device (a vendor app opened it for itself),
+    /// so it can't be read or changed until that program lets go. Settings
+    /// requests answer with an error; a rescan looks again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub busy: bool,
 }
 
 /// A device's named profiles (PLAN.md Phase 5). Every change to a setting is
@@ -501,5 +506,7 @@ pub fn decode<'a, T: Deserialize<'a>>(line: &'a str) -> anyhow::Result<T> {
     Ok(serde_json::from_str(line.trim_end())?)
 }
 
+#[cfg(test)]
+mod fuzz;
 #[cfg(test)]
 mod tests;

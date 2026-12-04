@@ -681,3 +681,97 @@ fn without_a_definition_there_is_a_status_and_no_keymap() {
     let ids: Vec<_> = rig.kb.settings().iter().map(|s| s.id).collect();
     assert_eq!(ids, ["protocol", "layers", "rgb_brightness"]);
 }
+
+// ---------------------------------------------------------------------------
+// The real keyboard (PLAN.md Phase 9): `openperiph capture 320f:5055` on the
+// dev machine, replayed with a definition shaped like its own (QK75 has the
+// same 8 × 16 matrix and channel-3 lighting menu).
+// ---------------------------------------------------------------------------
+
+const CAPTURE: &str = include_str!("../fixtures/qwertykey75.txt");
+
+/// Discover from a fixture and read everything, as the capture did.
+fn replay_capture(fixture: &str, tag: &str) -> HashMap<String, anyhow::Result<Value>> {
+    let store = temp_store(tag);
+    store
+        .save_definition(0x320f, 0x5055, QK75, "file test.json")
+        .unwrap();
+    let host = ScriptedBackend::new()
+        .with_device("kb", ScriptedHid::from_fixture(fixture).unwrap())
+        .into_host(vec![candidate("kb", 0x320f, 0x5055, VIA_PAGE, VIA_USAGE)]);
+    let mut devices = ViaModule::with_store(Some(store)).discover(&host).unwrap();
+    assert_eq!(devices.len(), 1);
+    let kb = &mut devices[0];
+    assert_eq!(kb.battery().unwrap(), None);
+    let mut values = HashMap::new();
+    for s in kb.settings() {
+        values.insert(s.id.to_owned(), kb.get(s.id));
+    }
+    // Dropping the scripted keyboard checks every recorded exchange was used.
+    values
+}
+
+#[test]
+fn qwertykey75_capture_replays() {
+    let v = replay_capture(CAPTURE, "capture");
+    let int = |id: &str| match v[id].as_ref().unwrap() {
+        Value::Int(n) => *n,
+        other => panic!("{id}: {other:?}"),
+    };
+    assert_eq!(int("protocol"), 11);
+    assert_eq!(int("layers"), 4);
+    let Ok(Value::Keymap(map)) = &v[KEYMAP] else {
+        panic!("{:?}", v[KEYMAP].as_ref().err())
+    };
+    assert_eq!(map.len(), 4);
+    // Top-left key (0,0) is Esc on layer 0.
+    assert_eq!(map[0][0], 0x29);
+    let Ok(Value::Macros(m)) = &v[MACROS] else {
+        panic!("{:?}", v[MACROS].as_ref().err())
+    };
+    assert_eq!(m.len(), 16);
+    // Lighting from the definition's menu, read over channel 3.
+    let lighting: Vec<_> = v.keys().filter(|k| k.starts_with("ch3_")).collect();
+    assert_eq!(lighting.len(), 4, "{lighting:?}");
+    assert_eq!(int("ch3_1"), 9, "brightness at its top");
+}
+
+#[test]
+fn the_capture_sends_only_reads() {
+    use openperiph_core::capture::{parse_fixture, Entry};
+    const READS: &[u8] = &[0x01, 0x02, 0x08, 0x0C, 0x0D, 0x0E, 0x11, 0x12];
+    for e in parse_fixture(CAPTURE).unwrap() {
+        if let Entry::Exchange(x) = e {
+            let cmd = x.expect[1];
+            assert!(READS.contains(&cmd), "{cmd:#04x}");
+            assert!(ALLOWED.contains(&cmd));
+            // Firmware quirk: `0x04` (get one key) answers junk, so keys
+            // come from the keymap buffer and 0x04 is never sent.
+            assert_ne!(cmd, 0x04);
+        }
+    }
+}
+
+/// The QwertyKey75 sometimes sends a stray report after answering (Phase 8):
+/// the same capture with one after every reply still reads the same.
+#[test]
+fn stray_reports_in_the_capture_are_skipped() {
+    let mut chatty = String::new();
+    for line in CAPTURE.lines() {
+        chatty.push_str(line);
+        chatty.push('\n');
+        if line.starts_with("W 00 12") {
+            chatty.push_str("P 00 ff 01 ..32\n");
+        }
+    }
+    let plain = replay_capture(CAPTURE, "plain");
+    let noisy = replay_capture(&chatty, "chatty");
+    assert_eq!(plain.len(), noisy.len());
+    for (k, a) in &plain {
+        assert_eq!(
+            a.as_ref().ok(),
+            noisy[k].as_ref().ok(),
+            "{k} differs with stray reports"
+        );
+    }
+}

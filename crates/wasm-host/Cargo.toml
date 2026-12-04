@@ -14,3 +14,7 @@ serde_json.workspace = true
 sha2 = { version = "0.10", default-features = false }
 tracing = "0.1"
 wasmtime = { version = "51", default-features = false, features = ["runtime", "cranelift", "component-model", "std", "anyhow"] }
+
+[dev-dependencies]
+# Property tests ("fuzz_*", PLAN.md Phase 9). Test-only: not in the service build.
+proptest = { version = "1", default-features = false, features = ["std"] }

@@ -752,3 +752,6 @@ impl Device for WasmDevice {
         r.map_err(|e| anyhow!(e))
     }
 }
+
+#[cfg(test)]
+mod fuzz;

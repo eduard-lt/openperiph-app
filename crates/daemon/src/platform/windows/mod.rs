@@ -7,6 +7,7 @@ mod autostart;
 mod hotplug;
 mod overlay;
 mod power;
+mod session;
 mod tray;
 
 use std::path::PathBuf;
@@ -235,6 +236,9 @@ pub fn run(paths: &Paths, mut config: Config) -> Result<()> {
     let power = power::register(tx.clone(), waker.clone())
         .inspect_err(|e| warn!("resume notifications unavailable: {e:#}"))
         .ok();
+    let session = session::register(tx.clone(), waker.clone())
+        .inspect_err(|e| warn!("user switching notifications unavailable: {e:#}"))
+        .ok();
     let hotplug = hotplug::register(tx, waker)
         .inspect_err(|e| warn!("hotplug notifications unavailable: {e:#}"))
         .ok();
@@ -259,6 +263,7 @@ pub fn run(paths: &Paths, mut config: Config) -> Result<()> {
     // Nothing may signal the wake event after it closes.
     MenuEvent::set_event_handler(None);
     drop(hotplug);
+    drop(session);
     drop(power);
     service.shutdown();
     result

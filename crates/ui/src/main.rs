@@ -9,7 +9,7 @@
 //!   openperiph-ui --popup            the tray popup
 //!   openperiph-ui --onboarding       first-run setup (opened by the service)
 //!   openperiph-ui --demo [--state S] the mockups' sample data, no service
-//!                                    (S = loading | busy | error | off)
+//!                                    (S = loading | busy | error | off | app)
 //!   --theme light|dark  --text-scale 1.5  --width 700   overrides for checks
 
 // No console window in release builds.
@@ -22,6 +22,7 @@ mod modules;
 mod onboarding;
 mod popup;
 mod system;
+mod vendors;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -417,7 +418,9 @@ fn render_device_page() {
     STATE.with(|s| {
         let s = s.borrow();
         let loaded = s.settings.as_ref().and_then(|x| x.1.as_ref());
-        let mut state = model::page_state(&d, loaded);
+        let apps = vendors::running_cached(false);
+        let app = vendors::for_device(&apps, &d);
+        let mut state = model::page_state(&d, loaded, app);
         if let Some(forced) = &s.forced_state {
             state = forced_state(&d, forced, state);
         }
@@ -494,15 +497,28 @@ fn forced_state(d: &DeviceSummary, forced: &str, real: PageState) -> PageState {
         state: ss(state),
         title: ss(title),
         message: ss(message),
+        app_title: ss(""),
+        app_text: ss(""),
         expected: 2,
     };
     match forced {
-        "loading" => model::page_state(d, None),
-        "busy" => mk(
-            "busy",
-            format!("Logitech G HUB is using this {word}"),
-            "While it runs, OpenPeriph can't read or change settings. Quit Logitech G HUB from its tray icon, or stop it starting with Windows in Task Manager › Startup apps.",
-        ),
+        "loading" => model::page_state(d, None, None),
+        "busy" => {
+            let mut held = d.clone();
+            held.busy = true;
+            let ghub = vendors::detect(&["lghub_agent.exe"]);
+            model::page_state(&held, None, ghub.first().copied())
+        }
+        // A vendor app runs alongside: the note above working settings.
+        "app" => {
+            let synapse = vendors::detect(&["RazerAppEngine.exe"]);
+            let note = model::page_state(d, None, synapse.first().copied());
+            PageState {
+                app_title: note.app_title,
+                app_text: note.app_text,
+                ..real
+            }
+        }
         "error" => mk(
             "error",
             format!("Couldn't read settings from {}", d.name),
@@ -725,10 +741,25 @@ fn wire(ui: &MainWindow) {
         }
     });
     pa.on_retry(|| {
-        if let Some(ui) = window() {
-            STATE.with(|s| s.borrow_mut().forced_state = None);
-            let (p, c) = (ui.get_page(), ui.get_current());
-            ui.invoke_go(p, c);
+        let Some(ui) = window() else { return };
+        STATE.with(|s| s.borrow_mut().forced_state = None);
+        // Look at the running apps again too (one may have been quit).
+        vendors::running_cached(true);
+        let reopen = || {
+            if let Some(ui) = window() {
+                let (p, c) = (ui.get_page(), ui.get_current());
+                ui.invoke_go(p, c);
+            }
+        };
+        // A busy device isn't open: the service has to look for it again.
+        // Only on this click, never by itself.
+        let busy = ui.get_page_state().state == "busy" || current_device().is_some_and(|d| d.busy);
+        match backend() {
+            Some(b) if busy => b.call(Request::Rescan, move |_| {
+                reload_devices(false);
+                reopen();
+            }),
+            _ => reopen(),
         }
     });
     pa.on_open_logs(|| {

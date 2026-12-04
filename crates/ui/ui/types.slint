@@ -141,6 +141,9 @@ export struct PageState {
     state: string,
     title: string,
     message: string,
+    // A vendor app that may control the device too (Phase 9); empty if none.
+    app-title: string,
+    app-text: string,
     // Number of skeleton rows while loading
     expected: int,
 }

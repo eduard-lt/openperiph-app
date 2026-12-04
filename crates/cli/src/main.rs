@@ -27,6 +27,7 @@
 //!   openperiph capture <vid:pid> [dir]
 //!                                   record what the modules exchange with a
 //!                                   device into fixture files (read-only)
+//!   openperiph capture ddc [dir]    the same for every monitor (DDC/CI)
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -130,6 +131,31 @@ fn capture(
         println!("No module talked to {vid:04x}:{pid:04x}. Is its module built in?");
     } else {
         println!("Check the files for serial numbers before sharing them.");
+    }
+    Ok(())
+}
+
+/// Read every monitor's settings over DDC/CI (never a write) and save
+/// what each answered, one fixture per monitor.
+fn capture_ddc(dir: &std::path::Path) -> Result<()> {
+    let fixtures = openperiph_builtin::ddc::fixture::capture_real();
+    if fixtures.is_empty() {
+        println!("No monitors found.");
+        return Ok(());
+    }
+    std::fs::create_dir_all(dir)?;
+    for (i, f) in fixtures.iter().enumerate() {
+        let name = f
+            .panel
+            .model
+            .as_deref()
+            .unwrap_or("monitor")
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+            .collect::<String>();
+        let path = dir.join(format!("ddc-{i}-{name}.txt"));
+        std::fs::write(&path, f.to_text())?;
+        println!("wrote {}", path.display());
     }
     Ok(())
 }
@@ -446,9 +472,13 @@ fn main() -> Result<()> {
             d.set(setting, Value::parse_for(&desc.kind, raw)?)?;
             println!("ok");
         }
+        Some("capture") if args.get(1).is_some_and(|a| a == "ddc") => {
+            let dir = PathBuf::from(args.get(2).map(String::as_str).unwrap_or("."));
+            capture_ddc(&dir)?;
+        }
         Some("capture") => {
             let [_, id, rest @ ..] = args.as_slice() else {
-                bail!("usage: capture <vid:pid> [dir]")
+                bail!("usage: capture <vid:pid> [dir] | capture ddc [dir]")
             };
             let (vid, pid) = parse_vid_pid(id)?;
             let dir = PathBuf::from(rest.first().map(String::as_str).unwrap_or("."));

@@ -61,6 +61,23 @@ jobs:
       - name: Release build
         run: cargo build --workspace --release
 
+  # Property tests over random input (PLAN.md Phase 9): every `fuzz_*` test
+  # with far more cases than the normal run. proptest rather than cargo-fuzz:
+  # it runs on stable on every OS (cargo-fuzz needs nightly and libFuzzer,
+  # which is fragile on Windows/MSVC), and the same tests run in `check`.
+  fuzz:
+    name: fuzz (property tests)
+    runs-on: ubuntu-latest
+    env:
+      PROPTEST_CASES: "20000"
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y libudev-dev libxkbcommon-dev libfontconfig1-dev libwayland-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --release -p openperiph-core -p openperiph-ipc -p openperiph-module-via -p openperiph-wasm-host -p openperiph-daemon -- fuzz_
+        timeout-minutes: 20
+
   budget:
     name: resource budgets (Windows)
     runs-on: windows-latest

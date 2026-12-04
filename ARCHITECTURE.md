@@ -50,6 +50,10 @@ After a hotplug notification the service waits 800 ms for the device's other int
 
 **Profiles** (`profiles/<device-id>.toml`): every setting change (from a client, or noticed on the device) is saved to the device's active profile. Each new worker's first command is to apply that profile: read each setting, write only what differs, a short pause between writes, never Info settings; write-only settings are always written. Resume from sleep schedules a full rescan, and a battery device that starts answering again (a headset turned on) gets its profile written again.
 
+**Busy devices** (Phase 9). When another program holds a device exclusively, the OS error becomes `openperiph_core::Busy` (its text says "in use by another app", so it survives WASM and IPC). The HID host notes vendor-defined interfaces a module found busy; after discovery the service lists those devices with `busy: true` (no worker, nothing retried) until a rescan finds them free. **Fast user switching:** each user's service closes its devices while another session has the console and reopens them, profiles included, when it gets the console back.
+
+**Vendor apps.** The window looks for known vendor apps by process name when a device page opens (`crates/ui/src/vendors.rs`) and names them in the busy banner, or in a note that they may change the device's settings too.
+
 ## The core idea: modules describe settings, the UI renders them
 
 The UI has **zero vendor code**. A module returns a list of typed settings:
