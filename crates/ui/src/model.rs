@@ -382,17 +382,54 @@ pub fn about(d: &DeviceSummary) -> Vec<SectionData> {
 
 /// The device page's state (DESIGN.md › States) once settings arrived, or
 /// failed to.
+///
+/// `app` is a vendor app running now that drives this device: named in the
+/// busy banner, or shown in its own banner ("may change its settings too").
 pub fn page_state(
     d: &DeviceSummary,
     settings: Option<&Result<Vec<SettingState>, String>>,
+    app: Option<&crate::vendors::VendorApp>,
 ) -> PageState {
     let word = kind_word(d.kind);
+    let (app_title, app_text) = match app {
+        Some(a) => (
+            format!("{} is running", a.name),
+            format!(
+                "It may change this {word}’s settings too, so yours may not stick. {}",
+                a.how
+            ),
+        ),
+        None => Default::default(),
+    };
     let state = |state: &str, title: String, message: String| PageState {
         state: ss(state),
         title: ss(title),
         message: ss(message),
+        app_title: ss(&app_title),
+        app_text: ss(&app_text),
         expected: 2,
     };
+    let busy_state = || {
+        match app {
+        Some(a) => state(
+            "busy",
+            format!("{} is using this {word}", a.name),
+            format!(
+                "While it runs, OpenPeriph can’t read or change settings. {} Then choose Try again.",
+                a.how
+            ),
+        ),
+        None => state(
+            "busy",
+            format!("Another app is using this {word}"),
+            "While it runs, OpenPeriph can’t read or change settings. Quit it from its tray icon, or stop it starting with Windows in Task Manager › Startup apps. Then choose Try again.".into(),
+        ),
+    }
+    };
+    // Known busy from the service: no need to wait for settings.
+    if d.busy {
+        return busy_state();
+    }
     let Some(settings) = settings else {
         let message = if d.kind == DeviceKind::Monitor {
             "Monitors answer over DDC/CI, which can take a few seconds."
@@ -422,16 +459,11 @@ pub fn page_state(
         };
         return state("off", format!("The {word} is off"), message);
     }
-    let busy = errors.iter().any(|e| {
-        let e = e.to_ascii_lowercase();
-        e.contains("busy") || e.contains("access is denied") || e.contains("exclusive")
-    });
+    let busy = errors
+        .iter()
+        .any(|e| openperiph_ipc::is_busy_text(e) || e.to_ascii_lowercase().contains("busy"));
     if busy {
-        return state(
-            "busy",
-            format!("Another app is using this {word}"),
-            "While it runs, OpenPeriph can't read or change settings. Quit it from its tray icon, or stop it starting with Windows in Task Manager › Startup apps.".into(),
-        );
+        return busy_state();
     }
     if !errors.is_empty() && errors.len() == readable.max(1) {
         let asleep = errors
@@ -702,6 +734,7 @@ mod tests {
             quick: vec![],
             profiles: None,
             definition: None,
+            busy: false,
         }
     }
 
@@ -913,31 +946,54 @@ mod tests {
     #[test]
     fn page_states() {
         let d = device(DeviceKind::Mouse);
-        assert_eq!(page_state(&d, None).state, "loading");
+        assert_eq!(page_state(&d, None, None).state, "loading");
         let mon = device(DeviceKind::Monitor);
-        assert!(page_state(&mon, None).message.contains("DDC/CI"));
+        assert!(page_state(&mon, None, None).message.contains("DDC/CI"));
 
         let dpi = setting("dpi", "Sensor", SettingKind::Toggle);
         let ok = Ok(vec![st(dpi.clone(), Some(Value::Bool(true)))]);
-        assert_eq!(page_state(&d, Some(&ok)).state, "ready");
-        assert_eq!(page_state(&d, Some(&Ok(vec![]))).state, "empty");
+        assert_eq!(page_state(&d, Some(&ok), None).state, "ready");
+        assert_eq!(page_state(&d, Some(&Ok(vec![])), None).state, "empty");
 
         let asleep = Ok(vec![SettingState {
             setting: dpi.clone(),
             value: None,
             error: Some("mouse did not answer (asleep or out of range)".into()),
         }]);
-        let p = page_state(&d, Some(&asleep));
+        let p = page_state(&d, Some(&asleep), None);
         assert_eq!(p.state, "error");
         assert_eq!(p.title, "Couldn't read settings from Basilisk V3 Pro");
         assert!(p.message.contains("asleep"));
 
         let busy = Err("HID open failed: Access is denied.".to_owned());
-        assert_eq!(page_state(&d, Some(&busy)).state, "busy");
+        assert_eq!(page_state(&d, Some(&busy), None).state, "busy");
+        // Busy as the service lists it, naming the app that runs.
+        let synapse = crate::vendors::detect(&["RazerAppEngine.exe"]);
+        let mut held = device(DeviceKind::Mouse);
+        held.busy = true;
+        let p = page_state(&held, None, synapse.first().copied());
+        assert_eq!(p.state, "busy");
+        assert_eq!(p.title, "Razer Synapse is using this mouse");
+        assert!(
+            p.message.contains("Task Manager › Startup apps"),
+            "{}",
+            p.message
+        );
+        assert!(p.message.ends_with("Then choose Try again."));
+        let p = page_state(&held, None, None);
+        assert_eq!(p.title, "Another app is using this mouse");
+        // Not busy, but the app runs: a note, and the page works.
+        let p = page_state(&d, Some(&ok), synapse.first().copied());
+        assert_eq!(p.state, "ready");
+        assert_eq!(p.app_title, "Razer Synapse is running");
+        assert!(p
+            .app_text
+            .starts_with("It may change this mouse’s settings too"));
+        assert_eq!(page_state(&d, Some(&ok), None).app_title, "");
 
         let mut off = device(DeviceKind::Headset);
         off.offline = true;
-        let p = page_state(&off, Some(&ok));
+        let p = page_state(&off, Some(&ok), None);
         assert_eq!(
             (p.state.as_str(), p.title.as_str()),
             ("off", "The headset is off")

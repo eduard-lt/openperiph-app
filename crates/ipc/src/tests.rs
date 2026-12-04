@@ -104,6 +104,7 @@ fn profile_lines() {
     let old: DeviceSummary =
         decode(r#"{"id":"d","name":"N","kind":"Mouse","module":"razer"}"#).unwrap();
     assert_eq!(old.profiles, None);
+    assert!(!old.busy);
 }
 
 #[test]
@@ -127,6 +128,7 @@ fn every_message_round_trips() {
             source: Some("file qk75.json 2026-12-03".into()),
             error: None,
         }),
+        busy: true,
     };
     let requests = [
         Request::ListDevices,

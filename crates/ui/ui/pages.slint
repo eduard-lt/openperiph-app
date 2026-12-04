@@ -446,6 +446,12 @@ export component DevicePage {
             title: root.state.title;
             text: root.state.message;
         }
+        if root.state.app-title != "" && root.state.state != "busy": Banner {
+            kind: "info";
+            icon: Icons.info;
+            title: root.state.app-title;
+            text: root.state.app-text;
+        }
         if root.state.state == "loading": VerticalLayout {
             spacing: 8px;
             Skeleton {

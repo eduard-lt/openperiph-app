@@ -103,6 +103,17 @@ pub enum Event {
     /// The PC woke from sleep or hibernation.
     #[cfg_attr(not(windows), allow(dead_code))]
     Resumed,
+    /// This user's session got the screen, keyboard and mouse (`true`), or
+    /// another user's session took them (`false`: fast user switching).
+    #[cfg_attr(not(windows), allow(dead_code))]
+    Session {
+        active: bool,
+    },
+    /// A device's worker found the device held by another program and
+    /// stopped using it.
+    Busy {
+        worker: u64,
+    },
     /// A client connected, sent a request or left.
     Client(ClientEvent),
     /// A tray menu item, handled by the platform loop.
@@ -233,6 +244,7 @@ impl Entry {
                 None
             },
             definition: self.definition.clone(),
+            busy: false,
         }
     }
 
@@ -303,6 +315,12 @@ pub struct Service {
     unknown: Vec<UnknownDevice>,
     profiles: Store,
     definitions: Option<Box<dyn DefinitionStore>>,
+    /// HID devices another program holds (a vendor app): listed, but not
+    /// opened until a rescan finds them free.
+    busy: Vec<DeviceSummary>,
+    /// False while another user's session has the console: devices are
+    /// left to that user's service until this session gets it back.
+    active: bool,
 }
 
 impl Service {
@@ -333,6 +351,8 @@ impl Service {
             subscribers: HashMap::new(),
             unknown: Vec::new(),
             definitions: None,
+            busy: Vec::new(),
+            active: true,
         }
     }
 
@@ -355,7 +375,21 @@ impl Service {
 
     /// Close every device of these classes and discover them again.
     pub fn rescan(&mut self, classes: &[DeviceClass]) {
-        let before: Vec<String> = self.entries.iter().map(|e| e.info.id.clone()).collect();
+        if !self.active {
+            return;
+        }
+        // Each device id, and whether it was busy.
+        let before: Vec<(String, bool)> = self
+            .entries
+            .iter()
+            .map(|e| (e.info.id.clone(), false))
+            .chain(self.busy.iter().map(|b| (b.id.clone(), true)))
+            .collect();
+        if classes.contains(&DeviceClass::Hid) {
+            self.busy.clear();
+            // Notes from running devices belong to the scan before.
+            let _ = self.hid.take_busy();
+        }
         let (mut stopping, keep): (Vec<_>, Vec<_>) = std::mem::take(&mut self.entries)
             .into_iter()
             .partition(|e| classes.contains(&e.class));
@@ -406,8 +440,13 @@ impl Service {
         );
 
         if classes.contains(&DeviceClass::Hid) {
-            let claimed: Vec<(u16, u16)> =
+            let mut claimed: Vec<(u16, u16)> =
                 self.entries.iter().filter_map(|e| e.info.usb_id).collect();
+            self.busy = busy_devices(self.hid.take_busy(), &claimed, self.hid.candidates());
+            for b in &self.busy {
+                warn!(device = %b.id, "in use by another program; not opened");
+            }
+            claimed.extend(self.busy.iter().filter_map(|b| b.usb_id));
             let installed: Vec<&str> = self
                 .installed
                 .iter()
@@ -423,16 +462,19 @@ impl Service {
 
         // Tell clients what really came and went (a rescan reopens devices
         // that stayed plugged in; those aren't news).
-        for id in &before {
-            if !self.entries.iter().any(|e| &e.info.id == id) {
+        // A device that turned busy, or free, is news too: clients read it
+        // again.
+        for (id, _) in &before {
+            let here = self.entries.iter().any(|e| &e.info.id == id)
+                || self.busy.iter().any(|b| &b.id == id);
+            if !here {
                 self.broadcast(Notice::DeviceRemoved { id: id.clone() });
             }
         }
         let added: Vec<DeviceSummary> = self
-            .entries
-            .iter()
-            .filter(|e| !before.contains(&e.info.id))
-            .map(|e| e.summary(&self.profiles))
+            .summaries()
+            .into_iter()
+            .filter(|d| !before.contains(&(d.id.clone(), d.busy)))
             .collect();
         for device in added {
             self.broadcast(Notice::DeviceAdded { device });
@@ -552,6 +594,7 @@ impl Service {
     /// Returns true if what the tray shows may have changed.
     pub fn handle(&mut self, event: Event) -> bool {
         match event {
+            Event::Hotplug(_) if !self.active => false,
             Event::Hotplug(class) => {
                 self.schedule_rescan(HOTPLUG_SETTLE, &[class]);
                 false
@@ -649,6 +692,38 @@ impl Service {
                 self.profiles.fill_missing(&e.info.id, &baseline);
                 false
             }
+            Event::Session { active } => {
+                if active == self.active {
+                    return false;
+                }
+                self.active = active;
+                if active {
+                    // The other user's service may have changed settings:
+                    // reopen everything, which puts the profiles back.
+                    info!("this session has the console again; reopening devices");
+                    self.schedule_rescan(RESUME_SETTLE, &[DeviceClass::Hid, DeviceClass::Monitor]);
+                } else {
+                    info!("another session has the console; letting go of devices");
+                    self.release_all();
+                }
+                true
+            }
+            Event::Busy { worker } => {
+                let Some(i) = self.entries.iter().position(|e| e.worker.id() == worker) else {
+                    return false;
+                };
+                let e = self.entries.remove(i);
+                let mut summary = e.summary(&self.profiles);
+                drop(e); // joins the worker, which has stopped
+                warn!(device = %summary.id, "in use by another program; let go of it");
+                summary.busy = true;
+                summary.battery = None;
+                summary.quick.clear();
+                self.busy.push(summary.clone());
+                self.broadcast(Notice::DeviceAdded { device: summary });
+                true
+            }
+            Event::Resumed if !self.active => false,
             Event::Resumed => {
                 info!("resumed from sleep; reopening devices");
                 let monitors: Vec<String> = self
@@ -880,6 +955,13 @@ impl Service {
     }
 
     fn to_worker(&self, device: &str, reply: Responder, cmd: impl FnOnce(Responder) -> Command) {
+        if let Some(b) = self.busy.iter().find(|b| b.id == device) {
+            return reply.err(format!(
+                "{} is {} (another program has it open)",
+                b.name,
+                openperiph_core::BUSY_TEXT
+            ));
+        }
         let Some(e) = self.entries.iter().find(|e| e.info.id == device) else {
             return reply.err(format!("no device '{device}'"));
         };
@@ -899,11 +981,31 @@ impl Service {
 
     /// Devices for clients, in display order.
     pub fn summaries(&self) -> Vec<DeviceSummary> {
-        let mut v: Vec<&Entry> = self.entries.iter().collect();
-        v.sort_by(|a, b| {
-            (kind_order(a.info.kind), &a.info.name).cmp(&(kind_order(b.info.kind), &b.info.name))
-        });
-        v.into_iter().map(|e| e.summary(&self.profiles)).collect()
+        let mut v: Vec<DeviceSummary> = self
+            .entries
+            .iter()
+            .map(|e| e.summary(&self.profiles))
+            .chain(self.busy.iter().cloned())
+            .collect();
+        v.sort_by(|a, b| (kind_order(a.kind), &a.name).cmp(&(kind_order(b.kind), &b.name)));
+        v
+    }
+
+    /// Stop every worker and wait for them, closing every device; forget
+    /// pending rescans. Profiles are saved.
+    fn release_all(&mut self) {
+        let ids: Vec<String> = self.summaries().into_iter().map(|d| d.id).collect();
+        self.rescan = None;
+        self.awaiting_monitors = None;
+        for e in &mut self.entries {
+            e.worker.signal_stop();
+        }
+        self.entries.clear();
+        self.busy.clear();
+        self.profiles.flush();
+        for id in ids {
+            self.broadcast(Notice::DeviceRemoved { id });
+        }
     }
 
     /// Installed modules changed: load them again and reopen HID devices,
@@ -1029,6 +1131,11 @@ impl Service {
                 kind: e.info.kind,
                 battery: e.battery,
             })
+            .chain(self.busy.iter().map(|b| DeviceView {
+                name: b.name.clone(),
+                kind: b.kind,
+                battery: None,
+            }))
             .collect();
         v.sort_by(|a, b| (kind_order(a.kind), &a.name).cmp(&(kind_order(b.kind), &b.name)));
         v
@@ -1046,6 +1153,66 @@ impl Service {
         self.entries.clear();
         self.profiles.flush();
     }
+}
+
+/// Devices a module couldn't use because another program holds them, one
+/// per product, unless a module opened the product anyway. The id is what
+/// the module would have given it (`<module>:<vid>:<pid>:<serial>`, the
+/// pattern every built-in and vendor module uses), so a device page stays
+/// on it when it frees up.
+fn busy_devices(
+    busy: Vec<openperiph_core::BusyInterface>,
+    claimed: &[(u16, u16)],
+    candidates: &[HidCandidate],
+) -> Vec<DeviceSummary> {
+    let mut out: Vec<DeviceSummary> = Vec::new();
+    for b in busy {
+        let c = &b.candidate;
+        let usb = (c.vendor_id, c.product_id);
+        if claimed.contains(&usb) || out.iter().any(|d| d.usb_id == Some(usb)) {
+            continue;
+        }
+        // The product's other interfaces say what it is.
+        let siblings = candidates
+            .iter()
+            .filter(|s| (s.vendor_id, s.product_id) == usb && s.usage_page == 0x01);
+        let mut kind = DeviceKind::Other;
+        for s in siblings {
+            match s.usage {
+                0x02 => kind = DeviceKind::Mouse,
+                0x06 if kind != DeviceKind::Mouse => kind = DeviceKind::Keyboard,
+                _ => {}
+            }
+        }
+        if b.module == "via" {
+            kind = DeviceKind::Keyboard;
+        }
+        out.push(DeviceSummary {
+            id: format!(
+                "{}:{:04x}:{:04x}:{}",
+                b.module,
+                c.vendor_id,
+                c.product_id,
+                c.serial.as_deref().unwrap_or("0")
+            ),
+            name: c
+                .product
+                .clone()
+                .filter(|p| !p.trim().is_empty())
+                .unwrap_or_else(|| format!("USB device {:04x}:{:04x}", c.vendor_id, c.product_id)),
+            manufacturer: c.manufacturer.clone(),
+            kind,
+            module: b.module,
+            battery: None,
+            offline: false,
+            usb_id: Some(usb),
+            quick: Vec::new(),
+            profiles: None,
+            definition: None,
+            busy: true,
+        });
+    }
+    out
 }
 
 /// HID products no module claimed that look configurable: they have a
@@ -1282,6 +1449,9 @@ mod tests {
         fn battery(&mut self) -> Result<Option<Battery>> {
             match *self.battery.lock().unwrap() {
                 Some(b) if b == OFF => bail!("device is off"),
+                Some(b) if b == TAKEN => {
+                    Err(openperiph_core::Busy("(0x00000005) Access is denied.".into()).into())
+                }
                 other => Ok(other),
             }
         }
@@ -1560,6 +1730,11 @@ mod tests {
     /// A reading the fake device turns into an error ("switched off").
     const OFF: Battery = Battery {
         percent: 255,
+        charging: false,
+    };
+    /// Another program took the device.
+    const TAKEN: Battery = Battery {
+        percent: 254,
         charging: false,
     };
 
@@ -2240,6 +2415,422 @@ mod tests {
             "{:?}",
             woke.elapsed()
         );
+    }
+
+    // -----------------------------------------------------------------
+    // Busy devices (PLAN.md Phase 9)
+    // -----------------------------------------------------------------
+
+    /// Probes every interface it may open, like the VIA and HID++ modules:
+    /// a device that doesn't answer isn't one of its own.
+    struct ProbingModule(Manifest);
+
+    impl Module for ProbingModule {
+        fn manifest(&self) -> &Manifest {
+            &self.0
+        }
+        fn discover(&self, host: &HidHost) -> Result<Vec<Box<dyn Device>>> {
+            let mut out: Vec<Box<dyn Device>> = Vec::new();
+            for c in host.candidates_for(&self.0) {
+                let Ok(mut hid) = host.open_for(&self.0, c) else {
+                    continue;
+                };
+                if hid.write(&[0, 1]).is_err() {
+                    continue;
+                }
+                out.push(Box::new(FakeDevice {
+                    definition: None,
+                    info: DeviceInfo {
+                        id: format!("probe:{:04x}:{:04x}:0", c.vendor_id, c.product_id),
+                        name: "Free keyboard".into(),
+                        manufacturer: None,
+                        kind: DeviceKind::Keyboard,
+                        module: "probe",
+                        usb_id: Some((c.vendor_id, c.product_id)),
+                    },
+                    battery: Arc::new(Mutex::new(None)),
+                    dpi: 800,
+                    mode: None,
+                    writes: Arc::default(),
+                }));
+            }
+            Ok(out)
+        }
+    }
+
+    fn busy_harness(free: bool) -> (Service, Receiver<Event>) {
+        use openperiph_core::testing::{candidate, BusyHid, Exchange, ScriptedHid};
+        let (tx, rx) = mpsc::channel();
+        let mut vendor = candidate("kb", 0x320f, 0x5055, 0xff60, 0x61);
+        vendor.product = Some("QwertyKey75".into());
+        let keys = candidate("keys", 0x320f, 0x5055, 0x0001, 0x06);
+        /// Hands out a busy handle every time (a scripted one opens once).
+        struct Held;
+        impl openperiph_core::HidBackend for Held {
+            fn open(
+                &self,
+                _path: &std::ffi::CStr,
+            ) -> Result<Box<dyn openperiph_core::HidTransport>> {
+                Ok(Box::new(BusyHid))
+            }
+            fn enumerate(&mut self) -> Result<Vec<openperiph_core::HidCandidate>> {
+                Ok(vec![
+                    {
+                        let mut v = candidate("kb", 0x320f, 0x5055, 0xff60, 0x61);
+                        v.product = Some("QwertyKey75".into());
+                        v
+                    },
+                    candidate("keys", 0x320f, 0x5055, 0x0001, 0x06),
+                ])
+            }
+        }
+        let candidates = vec![vendor, keys];
+        let host = if free {
+            ScriptedBackend::new()
+                .with_device("kb", ScriptedHid::new(vec![Exchange::new(&[0, 1], &[])]))
+                .into_host(candidates)
+        } else {
+            HidHost::with_backend(candidates, Box::new(Held))
+        };
+        let module = ProbingModule(Manifest {
+            id: "probe",
+            name: "probe",
+            description: "",
+            hid: vec![HidFilter {
+                usage_page: Some(0xff60),
+                ..Default::default()
+            }],
+            ddc: false,
+        });
+        let service = Service::new(
+            vec![Box::new(module)],
+            host,
+            Settings {
+                low_battery_percent: 15,
+                notifications: true,
+                alert_style: AlertStyle::Windows,
+                battery_poll: SLOW,
+                watch: Watch::off(),
+                profiles_dir: None,
+            },
+            Box::new(Recorder::default()),
+            tx,
+            Waker::new(|| {}),
+        );
+        (service, rx)
+    }
+
+    #[test]
+    fn a_device_another_app_holds_is_listed_as_busy() {
+        let (mut service, rx) = busy_harness(false);
+        service.scan_all();
+        let devices = service.summaries();
+        assert_eq!(devices.len(), 1, "{devices:?}");
+        let d = &devices[0];
+        assert!(d.busy);
+        assert_eq!(d.id, "probe:320f:5055:0");
+        assert_eq!(d.name, "QwertyKey75");
+        assert_eq!(d.kind, DeviceKind::Keyboard);
+        assert_eq!(d.usb_id, Some((0x320f, 0x5055)));
+        assert!(d.quick.is_empty() && d.profiles.is_none());
+        // Not offered as an unknown device to write a module for.
+        assert!(service.unknown.is_empty());
+
+        // Every request answers at once with why, nothing waits or retries.
+        for request in [
+            Request::GetSettings {
+                device: d.id.clone(),
+            },
+            Request::Get {
+                device: d.id.clone(),
+                setting: "dpi".into(),
+            },
+            Request::Set {
+                device: d.id.clone(),
+                setting: "dpi".into(),
+                value: Value::Int(800),
+            },
+        ] {
+            let (reply, answer) = Responder::channel(1);
+            assert!(service.request(request, reply).is_none());
+            let Ok(ServiceLine::Reply { result, .. }) = answer.try_recv() else {
+                panic!("not answered at once");
+            };
+            let e = result.unwrap_err();
+            assert!(openperiph_core::is_busy_text(&e), "{e}");
+        }
+        // No timer, no worker, nothing queued: no retry loop.
+        assert_eq!(service.deadline(), None);
+        assert!(rx.try_recv().is_err());
+        // The tray still names it.
+        assert_eq!(service.devices()[0].name, "QwertyKey75");
+    }
+
+    #[test]
+    fn a_busy_device_is_looked_at_again_only_on_a_rescan() {
+        let (mut service, _rx) = busy_harness(false);
+        let (tx, events) = mpsc::channel();
+        service.subscribers.insert(1, tx);
+        service.scan_all();
+        assert!(service.summaries()[0].busy);
+        let added = |events: &Receiver<ServiceLine>| -> Vec<bool> {
+            events
+                .try_iter()
+                .filter_map(|l| match l {
+                    ServiceLine::Event(Notice::DeviceAdded { device }) => Some(device.busy),
+                    _ => None,
+                })
+                .collect()
+        };
+        assert_eq!(added(&events), [true]);
+        // Still held: the same busy device, and no news.
+        service.scan_all();
+        assert!(service.summaries()[0].busy);
+        assert_eq!(added(&events), Vec::<bool>::new());
+    }
+
+    #[test]
+    fn a_free_device_is_opened_normally() {
+        let (mut service, _rx) = busy_harness(true);
+        service.scan_all();
+        let devices = service.summaries();
+        assert_eq!(devices.len(), 1);
+        assert!(!devices[0].busy);
+        assert_eq!(devices[0].name, "Free keyboard");
+    }
+
+    #[test]
+    fn a_device_taken_while_open_turns_busy_and_its_worker_stops() {
+        let mut h = harness(Duration::from_millis(20));
+        let level = h.mice.plug("m1", bat(60, false));
+        h.service.scan_all();
+        h.expect(bat(60, false));
+        let (tx, events) = mpsc::channel();
+        h.service.subscribers.insert(1, tx);
+
+        *level.lock().unwrap() = Some(TAKEN);
+        pump_until(&mut h, |e| matches!(e, Event::Busy { .. }));
+        let d = &h.service.summaries()[0];
+        assert!(d.busy && d.battery.is_none(), "{d:?}");
+        assert!(events.try_iter().any(|l| matches!(
+            l,
+            ServiceLine::Event(Notice::DeviceAdded { device }) if device.busy
+        )));
+        // The worker is gone: nothing more arrives, however long we wait.
+        assert!(h.rx.recv_timeout(Duration::from_millis(200)).is_err());
+        let e = get(&mut h, "m1", "dpi").unwrap_err();
+        assert!(openperiph_core::is_busy_text(&e), "{e}");
+
+        // The other app quits; "Try again" rescans and it's back.
+        *level.lock().unwrap() = bat(60, false);
+        h.service.scan_all();
+        assert!(!h.service.summaries()[0].busy);
+        h.expect(bat(60, false));
+    }
+
+    // -----------------------------------------------------------------
+    // Sleep/resume and fast user switching (PLAN.md Phase 9)
+    // -----------------------------------------------------------------
+
+    /// Run the rescan the service scheduled.
+    fn run_rescan(h: &mut Harness) {
+        let (due, _) = h.service.rescan.clone().expect("a rescan is due");
+        assert!(h.service.on_timer(due));
+    }
+
+    #[test]
+    fn settings_come_back_after_sleep() {
+        let mut h = harness(SLOW);
+        h.mice.plug("m1", None);
+        h.monitors.plug("d1", None);
+        h.service.scan_all();
+        applied(&mut h);
+        applied(&mut h);
+        set(&mut h, "m1", "dpi", Value::Int(1600));
+        set(&mut h, "d1", "dpi", Value::Int(400));
+        h.mice.writes();
+        h.monitors.writes();
+
+        // USB power was cut while asleep: the devices come back with
+        // their defaults (a fresh FakeDevice has DPI 800).
+        h.service.handle(Event::Resumed);
+        run_rescan(&mut h);
+        applied(&mut h);
+        applied(&mut h);
+        assert_eq!(h.mice.writes(), ["m1 dpi=1600"]);
+        assert_eq!(h.monitors.writes(), ["d1 dpi=400"]);
+        assert_eq!(get(&mut h, "m1", "dpi"), Ok(Value::Int(1600)));
+    }
+
+    #[test]
+    fn events_from_before_sleep_are_ignored_after_it() {
+        let mut h = harness(Duration::from_millis(20));
+        h.mice.plug("m1", bat(60, false));
+        h.service.scan_all();
+        h.expect(bat(60, false));
+        let old = h.service.entries[0].worker.id();
+        h.service.handle(Event::Resumed);
+        run_rescan(&mut h);
+        assert_ne!(h.service.entries[0].worker.id(), old);
+        // A reading the old worker sent just before it stopped.
+        let stale = Event::Battery {
+            worker: old,
+            battery: Battery {
+                percent: 5,
+                charging: false,
+            },
+        };
+        assert!(!h.service.handle(stale));
+        assert!(h.notes().is_empty(), "no low-battery alert from it");
+    }
+
+    #[test]
+    fn sleeping_twice_quickly_rescans_once() {
+        let mut h = harness(SLOW);
+        h.mice.plug("m1", None);
+        h.service.scan_all();
+        applied(&mut h);
+        h.service.handle(Event::Resumed);
+        let (first, _) = h.service.rescan.clone().unwrap();
+        h.service.handle(Event::Resumed);
+        let (second, _) = h.service.rescan.clone().unwrap();
+        assert!(second >= first);
+        run_rescan(&mut h);
+        assert!(h.service.rescan.is_none(), "one rescan, nothing left");
+        assert_eq!(h.service.summaries().len(), 1);
+    }
+
+    #[test]
+    fn a_busy_device_is_looked_at_again_after_resume() {
+        let (mut service, _rx) = busy_harness(false);
+        service.scan_all();
+        assert!(service.summaries()[0].busy);
+        service.handle(Event::Resumed);
+        let due = service.deadline().expect("resume rescans");
+        assert!(service.on_timer(due));
+        assert!(service.summaries()[0].busy, "still held, still listed");
+        assert_eq!(service.deadline(), None, "and nothing more scheduled");
+    }
+
+    #[test]
+    fn switching_user_lets_go_of_devices_and_takes_them_back() {
+        let mut h = harness(Duration::from_millis(20));
+        h.mice.plug("m1", bat(60, false));
+        h.service.scan_all();
+        h.expect(bat(60, false));
+        set(&mut h, "m1", "dpi", Value::Int(1600));
+        h.mice.writes();
+        let (tx, events) = mpsc::channel();
+        h.service.subscribers.insert(1, tx);
+
+        // Another user's session takes the console.
+        assert!(h.service.handle(Event::Session { active: false }));
+        assert!(h.service.summaries().is_empty(), "every device closed");
+        assert!(h.service.entries.is_empty());
+        assert!(events.try_iter().any(|l| matches!(
+            l,
+            ServiceLine::Event(Notice::DeviceRemoved { id }) if id == "m1"
+        )));
+        // While away: no polling, and nothing reopens the devices.
+        while h.rx.try_recv().is_ok() {}
+        assert!(h.rx.recv_timeout(Duration::from_millis(200)).is_err());
+        h.service.handle(Event::Hotplug(DeviceClass::Hid));
+        h.service.handle(Event::Resumed);
+        assert_eq!(h.service.deadline(), None);
+        h.service.scan_all(); // "Scan again" from a client
+        assert!(h.service.summaries().is_empty());
+        // The same event twice changes nothing.
+        assert!(!h.service.handle(Event::Session { active: false }));
+
+        // Back to this user: the other user's service may have changed
+        // the mouse (a fresh FakeDevice is back at 800 DPI).
+        assert!(h.service.handle(Event::Session { active: true }));
+        let (due, _) = h.service.rescan.clone().expect("reopens after a pause");
+        assert!(due >= Instant::now() + RESUME_SETTLE - Duration::from_millis(100));
+        assert!(h.service.on_timer(due));
+        applied(&mut h);
+        assert_eq!(h.mice.writes(), ["m1 dpi=1600"]);
+        assert_eq!(h.battery_of("Device m1"), bat(60, false));
+        assert!(events.try_iter().any(|l| matches!(
+            l,
+            ServiceLine::Event(Notice::DeviceAdded { device }) if device.id == "m1"
+        )));
+    }
+
+    #[test]
+    fn a_rescan_pending_when_the_user_switches_away_is_dropped() {
+        let mut h = harness(SLOW);
+        h.mice.plug("m1", None);
+        h.service.scan_all();
+        applied(&mut h);
+        h.service.handle(Event::Hotplug(DeviceClass::Hid));
+        assert!(h.service.deadline().is_some());
+        h.service.handle(Event::Session { active: false });
+        assert_eq!(h.service.deadline(), None);
+    }
+
+    // Any request a client can send, with any fields (PLAN.md Phase 9):
+    // answered or refused, never a panic, and the service keeps working.
+    mod fuzz {
+        use super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            #![proptest_config(ProptestConfig {
+                cases: std::env::var("PROPTEST_CASES").ok().and_then(|c| c.parse().ok()).map_or(48, |c: u32| c / 50 + 1),
+                ..Default::default()
+            })]
+            #[test]
+            fn fuzz_client_requests(
+                lines in proptest::collection::vec((
+                    proptest::sample::select(&[
+                        "GetSettings", "Get", "Set", "UseProfile", "NewProfile", "RenameProfile",
+                        "DeleteProfile", "RemoveModule", "InspectModule", "ListBackups", "Backup",
+                        "RestoreBackup", "RemoveDefinition", "ListDevices", "Hello",
+                    ][..]),
+                    proptest::sample::select(&["m1", "d1", "", "nope", "m1 "][..]),
+                    ".{0,8}",
+                    proptest::prop_oneof![
+                        proptest::prelude::any::<i64>().prop_map(|n| serde_json::json!({ "Int": n })),
+                        ".{0,6}".prop_map(|t| serde_json::json!({ "Text": t })),
+                        proptest::prelude::any::<bool>().prop_map(|b| serde_json::json!({ "Bool": b })),
+                        proptest::prelude::any::<[u8; 3]>().prop_map(|c| serde_json::json!({ "Color": c })),
+                        proptest::prelude::Just(serde_json::json!({ "Keymap": [[1, 2]] })),
+                    ],
+                    proptest::sample::select(&["dpi", "mode", "fw", "x", ""][..]),
+                ), 1..12)
+            ) {
+                let mut h = harness(SLOW);
+                h.mice.plug("m1", None);
+                h.monitors.plug("d1", None);
+                h.service.scan_all();
+                for (kind, device, name, value, setting) in lines {
+                    let line = serde_json::json!({
+                        "id": 1,
+                        "request": {
+                            "type": kind, "device": device, "setting": setting, "value": value,
+                            "name": name, "old": name, "new": "Game", "id": name, "path": name,
+                            "version": 2, "client": "fuzz",
+                        }
+                    })
+                    .to_string();
+                    let Ok(msg) = openperiph_ipc::decode::<openperiph_ipc::ClientLine>(&line) else {
+                        continue;
+                    };
+                    let (reply, answer) = Responder::channel(1);
+                    if h.service.request(msg.request, reply).is_none() {
+                        // Answered now or by the device's worker, within a moment.
+                        let got = answer.recv_timeout(Duration::from_secs(5));
+                        proptest::prop_assert!(got.is_ok(), "no answer to {line}");
+                    }
+                    while let Ok(ev) = h.rx.try_recv() {
+                        h.service.handle(ev);
+                    }
+                }
+                // Still answering.
+                prop_assert!(ask(&mut h, Request::ListDevices).is_ok());
+            }
+        }
     }
 
     #[test]

@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 
 pub mod capture;
 pub mod clock;
+#[cfg(test)]
+mod fuzz;
 mod hid;
 pub mod intern;
 pub mod keycodes;
@@ -16,7 +18,10 @@ pub mod lighting;
 pub mod macros;
 pub mod testing;
 
-pub use hid::{HidBackend, HidCandidate, HidHost, HidTransport};
+pub use hid::{
+    is_busy, is_busy_text, Busy, BusyInterface, HidBackend, HidCandidate, HidHost, HidTransport,
+    BUSY_TEXT,
+};
 
 // ---------------------------------------------------------------------------
 // Device model
@@ -354,14 +359,19 @@ impl Value {
     pub fn check_for(self, kind: &SettingKind) -> Result<Value> {
         Ok(match (kind, self) {
             (SettingKind::Range { min, max, step }, Value::Int(v)) => {
-                let step = (*step).max(1);
-                let v = v.clamp(*min, *max);
-                let snapped = min + ((v - min) + step / 2) / step * step;
-                Value::Int(if snapped > *max {
-                    snapped - step
-                } else {
-                    snapped
-                })
+                if min > max {
+                    bail!("the setting's range is empty ({min}..={max})");
+                }
+                // In i128: a range can span all of i64 (Phase 9 fuzzing).
+                let (min, max, v) = (*min as i128, *max as i128, v as i128);
+                let step = (*step as i128).max(1);
+                let v = v.clamp(min, max);
+                let mut snapped = min + ((v - min) + step / 2) / step * step;
+                if snapped > max {
+                    snapped -= step;
+                }
+                // Between min and max, so it fits back.
+                Value::Int(snapped.clamp(min, max) as i64)
             }
             (SettingKind::Toggle, v @ Value::Bool(_)) => v,
             (SettingKind::Color, v @ Value::Color(_)) => v,
@@ -609,6 +619,58 @@ mod tests {
         assert!(host.open_for(&m, &allowed).is_ok());
         let err = host.open_for(&m, &other).err().unwrap().to_string();
         assert!(err.contains("no permission"), "{err}");
+    }
+
+    #[test]
+    fn busy_interfaces_are_noted_once_and_only_vendor_ones() {
+        use crate::testing::BusyHid;
+        let vendor = candidate("v", 0x1038, 0x22a1, 0xffc0, 0x01);
+        let mouse = candidate("m", 0x1038, 0x22a1, 0x0001, 0x02);
+        let host = ScriptedBackend::new()
+            .with_transport("v", Box::new(BusyHid))
+            .with_transport("m", Box::new(BusyHid))
+            .into_host(vec![vendor.clone(), mouse.clone()]);
+        let m = manifest(vec![HidFilter {
+            vendor_id: Some(0x1038),
+            ..Default::default()
+        }]);
+        let mut v = host.open_for(&m, &vendor).unwrap();
+        let mut buf = [0u8; 8];
+        for _ in 0..3 {
+            let e = v.write(&[0, 1]).unwrap_err();
+            assert!(is_busy(&e), "{e:#}");
+            assert!(format!("{e:#}").contains(BUSY_TEXT));
+        }
+        // The system's own mouse collection isn't "another app".
+        let mut ms = host.open_for(&m, &mouse).unwrap();
+        assert!(ms.read_timeout(&mut buf, 0).is_err());
+
+        let busy = host.take_busy();
+        assert_eq!(busy.len(), 1);
+        assert_eq!(busy[0].module, "test");
+        assert_eq!(busy[0].candidate.usage_page, 0xffc0);
+        assert!(host.take_busy().is_empty(), "taken");
+    }
+
+    #[test]
+    fn busy_text_covers_each_os() {
+        for m in [
+            "hid_write/WriteFile: (0x00000005) Access is denied.",
+            "The process cannot access the file because it is being used by another process.",
+            "hid_open_path: (0x00000020) sharing violation",
+            "Device or resource busy (os error 16)",
+            "IOHIDDeviceOpen failed: (0xE00002C5) exclusive access and device already open",
+            "Arctis Nova 7: in use by another app (x)",
+        ] {
+            assert!(is_busy_text(m), "{m}");
+        }
+        for m in ["timed out", "no reply", "unexpected report", "device off"] {
+            assert!(!is_busy_text(m), "{m}");
+        }
+        assert!(is_busy(&anyhow::Error::new(Busy("x".into()))));
+        assert!(is_busy(
+            &anyhow::Error::new(Busy("x".into())).context("reading battery")
+        ));
     }
 
     #[test]

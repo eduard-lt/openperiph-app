@@ -355,3 +355,55 @@ mod tests {
         assert!(devs.is_empty());
     }
 }
+
+/// Fixtures in `fixtures/` (PLAN.md Phase 9): real captures of interfaces
+/// that must be skipped, and a constructed one with a battery.
+#[cfg(test)]
+mod fixture_tests {
+    use super::*;
+    use openperiph_core::testing::{candidate, ScriptedBackend, ScriptedHid};
+
+    /// The candidate described by a fixture's header line:
+    /// `# openperiph capture: vvvv:pppp ifN pppp/uuuu Name`.
+    fn header(text: &str) -> HidCandidate {
+        let line = text.lines().next().unwrap();
+        let mut f = line
+            .strip_prefix("# openperiph capture: ")
+            .unwrap()
+            .split_whitespace();
+        let (vid, pid) = f.next().unwrap().split_once(':').unwrap();
+        let _iface = f.next();
+        let (page, usage) = f.next().unwrap().split_once('/').unwrap();
+        let hex = |s: &str| u16::from_str_radix(s, 16).unwrap();
+        candidate("d", hex(vid), hex(pid), hex(page), hex(usage))
+    }
+
+    fn replay(text: &str) -> Vec<Box<dyn Device>> {
+        let host = ScriptedBackend::new()
+            .with_device("d", ScriptedHid::from_fixture(text).unwrap())
+            .into_host(vec![header(text)]);
+        HidBatteryModule::default().discover(&host).unwrap()
+    }
+
+    #[test]
+    fn every_fixture_replays() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures");
+        let mut seen = 0;
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            let text = std::fs::read_to_string(&path).unwrap();
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            let mut devices = replay(&text);
+            if name.starts_with("constructed-") {
+                assert_eq!(devices.len(), 1, "{name}");
+                let b = devices[0].battery().unwrap().unwrap();
+                assert_eq!((b.percent, b.charging), (79, false), "{name}");
+            } else {
+                // Real interfaces without a battery: looked at, then left.
+                assert!(devices.is_empty(), "{name}");
+            }
+            seen += 1;
+        }
+        assert!(seen >= 6, "{seen} fixtures");
+    }
+}

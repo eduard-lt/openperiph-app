@@ -40,11 +40,14 @@ windows-sys = { version = "0.61", features = [
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_Security",
     "Win32_System_Registry",
+    "Win32_System_RemoteDesktop",
     "Win32_System_Threading",
     "Win32_UI_WindowsAndMessaging",
 ] }
 
 [dev-dependencies]
+# Property tests ("fuzz_*", PLAN.md Phase 9). Test-only: not in the service build.
+proptest = { version = "1", default-features = false, features = ["std"] }
 minisign = "0.10"
 openperiph-registry = { workspace = true, features = ["fetch"] }
 openperiph-wasm-host = { path = "../wasm-host" }

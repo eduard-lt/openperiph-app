@@ -119,6 +119,8 @@ pub fn via_store(dirs: &ModuleDirs) -> Option<via::Store> {
     })
 }
 
+#[cfg(feature = "ddc")]
+pub use openperiph_module_ddc as ddc;
 #[cfg(feature = "via")]
 pub use openperiph_module_via as via;
 

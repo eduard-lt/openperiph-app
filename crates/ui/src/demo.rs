@@ -236,6 +236,7 @@ fn dev(
         quick: vec![],
         profiles: None,
         definition: None,
+        busy: false,
     }
 }
 

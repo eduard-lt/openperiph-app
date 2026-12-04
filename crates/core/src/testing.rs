@@ -219,6 +219,39 @@ impl HidTransport for ScriptedHid {
     }
 }
 
+/// A device another program holds exclusively: it opens (as hidapi does
+/// on Windows, with no read or write access), then every request fails the
+/// way Windows fails it.
+#[derive(Debug, Default)]
+pub struct BusyHid;
+
+impl BusyHid {
+    fn fail<T>() -> Result<T> {
+        Err(crate::Busy("hid_write/WriteFile: (0x00000005) Access is denied.".into()).into())
+    }
+}
+
+impl HidTransport for BusyHid {
+    fn write(&mut self, _data: &[u8]) -> Result<usize> {
+        Self::fail()
+    }
+    fn read_timeout(&mut self, _buf: &mut [u8], _timeout_ms: i32) -> Result<usize> {
+        Self::fail()
+    }
+    fn send_feature_report(&mut self, _data: &[u8]) -> Result<()> {
+        Self::fail()
+    }
+    fn get_feature_report(&mut self, _buf: &mut [u8]) -> Result<usize> {
+        Self::fail()
+    }
+    fn get_input_report(&mut self, _buf: &mut [u8]) -> Result<usize> {
+        Self::fail()
+    }
+    fn get_report_descriptor(&mut self, _buf: &mut [u8]) -> Result<usize> {
+        Self::fail()
+    }
+}
+
 /// Backend that hands out [`ScriptedHid`] devices (or any other test
 /// transport) by path. Each opens once.
 #[derive(Default)]

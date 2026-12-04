@@ -232,6 +232,14 @@ impl Loop {
                         self.report(b);
                     }
                     Ok(None) => polling = false,
+                    // Another program holds the device: asking again won't
+                    // help until it lets go, so stop and say so. A rescan
+                    // (hotplug, resume, "Try again") looks again.
+                    Err(e) if openperiph_core::is_busy(&e) => {
+                        warn!(device = %name, "in use by another program: {e:#}");
+                        self.busy();
+                        break 'outer;
+                    }
                     Err(e) => {
                         // Usually the device is off or asleep (a headset on
                         // its stand, a wireless mouse); show no level.
@@ -291,6 +299,11 @@ impl Loop {
                         self.changed(id.to_owned(), value, ChangeSource::Device, previous)
                     }
                     Ok(None) => {}
+                    Err(e) if openperiph_core::is_busy(&e) => {
+                        warn!(device = %name, "in use by another program: {e:#}");
+                        self.busy();
+                        break 'outer;
+                    }
                     Err(e) => {
                         // Unplugged or not readable. Hotplug restarts the worker.
                         warn!(device = %name, "stopped listening for reports: {e:#}");
@@ -323,6 +336,11 @@ impl Loop {
             }
         }
         debug!(device = %name, "worker stopped");
+    }
+
+    fn busy(&self) {
+        let _ = self.events.send(Event::Busy { worker: self.id });
+        self.waker.wake();
     }
 
     fn execute(&mut self, cmd: Command) {

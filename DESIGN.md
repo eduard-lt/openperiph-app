@@ -353,7 +353,8 @@ Full-width inside the page, 10 px radius, icon + bold title + one or two sentenc
 | No settings | Device page | Inline empty card: "No settings yet" + why (module knows the device, no settings described) |
 | Loading | Device page | Header shows at once; banner with spinner "Reading settings…" + reason (DDC/CI is slow); skeleton rows matching the expected count, pulsing gently (opacity 1 → 0.55, 1.6 s; static with reduced motion) |
 | Error | Device page | Crit banner "Couldn't read settings from <device>" + Try again (primary) + Open log folder; About section still shown |
-| Device busy | Device page | Warn banner "<Vendor app> is using this mouse" + how to stop it (tray icon, Task Manager › Startup apps) + Try again; settings disabled |
+| Device busy | Device page | Warn banner "<Vendor app> is using this mouse" + how to stop it (tray icon, Task Manager › Startup apps) + Try again; settings disabled. "Another app is using this mouse" when no known vendor app runs. Try again asks the service to look for it again (it never retries by itself) |
+| Vendor app running | Device page | Info banner "Razer Synapse is running" + "It may change this mouse's settings too, so yours may not stick." + that app's way to stop it; after the state banners, and the page works as usual. Only for apps that drive this device's brand (USB vendor id, or the monitor's maker) |
 | Device off | Device page | Neutral banner "The headset is off"; settings disabled; ring shows track only |
 | Unknown device | Own page | USB ID with copy, usage page, capture command with copy, "Open on GitHub" for a Support my device issue; matching community module offered |
 

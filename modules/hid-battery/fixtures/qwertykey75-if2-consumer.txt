@@ -1,0 +1,4 @@
+# openperiph capture: 320f:5055 if2 000c/0001 QwertyKey75
+# module: hid-battery
+# Dev machine, 2026-12-04: a QwertyKey75 interface with no battery usage (must be skipped).
+D 05 0c 09 01 a1 01 85 03 19 00 2a ff 1f 15 00 26 ff 1f 75 10 95 01 81 00 c0

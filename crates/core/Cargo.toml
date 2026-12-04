@@ -13,3 +13,7 @@ hidapi = { workspace = true, optional = true }
 default = ["hidapi"]
 # Real HID devices. Off for modules built to WASM, which reach HID through the host.
 hidapi = ["dep:hidapi"]
+
+[dev-dependencies]
+# Property tests ("fuzz_*", PLAN.md Phase 9). Test-only: not in the service build.
+proptest = { version = "1", default-features = false, features = ["std"] }

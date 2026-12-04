@@ -247,6 +247,10 @@ pub fn from_text(text: &str, table: Table, custom: &[String]) -> Result<Vec<Macr
                 let next = chars
                     .next()
                     .ok_or_else(|| anyhow!("'\\' at the end needs a character after it"))?;
+                // Escaped or not, only what a keyboard can type.
+                if !(' '..='~').contains(&next) {
+                    bail!("'{next}' can't be typed by a macro (plain ASCII only)");
+                }
                 push(&mut steps, MacroStep::Text(next.to_string()));
             }
             '{' => {
@@ -324,6 +328,14 @@ mod tests {
     use MacroStep::*;
 
     const T: Table = Table::V11;
+
+    #[test]
+    fn escaped_characters_are_plain_ascii_too() {
+        // Found by the Phase 9 property tests.
+        assert!(from_text("\\¡", T, &[]).is_err());
+        assert!(from_text("\\\n", T, &[]).is_err());
+        assert_eq!(from_text("\\{", T, &[]).unwrap(), [Text("{".into())]);
+    }
 
     #[test]
     fn protocol_11_bytes() {

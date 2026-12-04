@@ -702,4 +702,6 @@ impl Device for ViaKeyboard {
 }
 
 #[cfg(test)]
+mod fuzz;
+#[cfg(test)]
 mod tests;
