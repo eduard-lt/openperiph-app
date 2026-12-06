@@ -5,12 +5,16 @@
 # OPENPERIPH_HOME so it never touches the user's settings.
 
 param(
-    [string]$Bin = "target/release",
+    [string]$Bin,   # default: $env:CARGO_TARGET_DIR\release, or target/release
     [int]$SettleSeconds = 8,
     [int]$IdleSeconds = 20
 )
 
 $ErrorActionPreference = "Stop"
+if (-not $Bin) {
+    $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { "target" }
+    $Bin = Join-Path $target "release"
+}
 $failures = @()
 function Check([string]$what, [double]$value, [double]$limit, [string]$unit) {
     $ok = $value -lt $limit

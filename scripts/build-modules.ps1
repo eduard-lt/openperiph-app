@@ -4,15 +4,19 @@
 #   <Bin>\modules\<id>\module.wasm
 #
 #   rustup target add wasm32-wasip2   (once)
-#   pwsh scripts/build-modules.ps1                  # into target\release
+#   pwsh scripts/build-modules.ps1                  # into <target>\release
 #   pwsh scripts/build-modules.ps1 -Bin target\debug
+#
+# <target> is $env:CARGO_TARGET_DIR when it is set, otherwise target.
 
-param([string]$Bin = "target/release")
+param([string]$Bin)
 
 $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot -Parent
 Push-Location $root
 try {
+    $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { "target" }
+    if (-not $Bin) { $Bin = Join-Path $target "release" }
     $out = Join-Path $Bin "modules"
     foreach ($toml in Get-ChildItem modules -Filter module.toml -Recurse -Depth 1) {
         $dir = $toml.Directory
@@ -22,7 +26,7 @@ try {
         # commits its module's initial memory, stack included.
         cargo rustc --release --target wasm32-wasip2 --crate-type cdylib -p $package -- -C link-arg=-zstack-size=65536
         if ($LASTEXITCODE) { throw "building $package failed" }
-        $wasm = "target/wasm32-wasip2/release/$($package -replace '-', '_').wasm"
+        $wasm = Join-Path $target "wasm32-wasip2/release/$($package -replace '-', '_').wasm"
         $dest = Join-Path $out $id
         New-Item -ItemType Directory -Force $dest | Out-Null
         Copy-Item $toml.FullName (Join-Path $dest "module.toml")
