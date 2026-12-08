@@ -1,0 +1,118 @@
+name: Release
+
+# A version tag (v1.2.3, v1.2.3-rc.1) builds the Windows packages and
+# attaches them to a draft GitHub release, to be checked and published by
+# hand. Run it from the Actions tab (workflow_dispatch) to build the same
+# packages as a workflow artifact without making a release.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  WIX_VERSION: "5.0.2"
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    permissions:
+      contents: write # create the release
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version
+        id: version
+        shell: pwsh
+        run: |
+          $cargo = Get-Content Cargo.toml -Raw
+          if ($cargo -notmatch '(?ms)^\[workspace\.package\].*?^version\s*=\s*"([^"]+)"') { throw "no workspace version" }
+          $crate = $Matches[1]
+          if ($env:GITHUB_REF_TYPE -eq "tag") {
+            $version = $env:GITHUB_REF_NAME.TrimStart("v")
+            # The tag and Cargo.toml must agree: the binaries report the crate version.
+            $base = ($version -split '[-+]')[0]
+            if ($base -ne $crate) { throw "tag $env:GITHUB_REF_NAME does not match Cargo.toml version $crate" }
+          } else {
+            $version = "$crate-dev.$env:GITHUB_RUN_NUMBER"
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "Version: $version"
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build release binaries
+        run: cargo build --release --locked -p openperiph-daemon -p openperiph-ui -p openperiph-cli
+
+      # Same limit as CI's budget job (PLAN.md › Resource budgets).
+      - name: Service binary size
+        shell: pwsh
+        run: |
+          $mb = (Get-Item target/release/openperiphd.exe).Length / 1MB
+          "openperiphd.exe: {0:N2} MB" -f $mb
+          if ($mb -ge 8) { throw "service binary over the 8 MB budget" }
+
+      # TODO(signing): sign openperiphd.exe, openperiph-ui.exe and openperiph.exe
+      # with SignPath (free for open source) once the SignPath application is
+      # approved: upload target/release/*.exe as an artifact, then
+      # signpath/github-action-submit-signing-request with the project's
+      # organization id, project slug and signing policy, and put the signed
+      # files back in target/release before packaging. Until then releases
+      # are unsigned and SmartScreen warns on first run.
+      - name: Sign binaries (TODO, SignPath)
+        if: false
+        run: echo "not set up yet"
+
+      - name: Install WiX
+        run: |
+          dotnet tool install --global wix --version ${{ env.WIX_VERSION }}
+          wix extension add -g WixToolset.Util.wixext/${{ env.WIX_VERSION }}
+
+      - name: Build MSI and portable zip
+        shell: pwsh
+        run: pwsh -NoProfile -File scripts/package-windows.ps1 -NoBuild -Version "${{ steps.version.outputs.version }}"
+
+      # TODO(signing): sign dist/*.msi the same way (SignPath), after the
+      # exes inside it are signed. The checksums and the winget manifest
+      # below are made after this step so they match the signed MSI.
+      - name: Sign MSI (TODO, SignPath)
+        if: false
+        run: echo "not set up yet"
+
+      - name: Checksums and winget manifest
+        shell: pwsh
+        run: |
+          $sums = Get-ChildItem dist/*.msi, dist/*.zip | ForEach-Object {
+            "{0}  {1}" -f (Get-FileHash -Algorithm SHA256 $_).Hash.ToLower(), $_.Name
+          }
+          $sums | Set-Content -Encoding ascii dist/SHA256SUMS.txt
+          $sums
+          $msi = (Get-ChildItem dist/*.msi).FullName
+          pwsh -NoProfile -File scripts/winget-manifest.ps1 -Msi $msi -Version "${{ steps.version.outputs.version }}"
+          Compress-Archive -Path dist/winget/* -DestinationPath "dist/winget-manifest-${{ steps.version.outputs.version }}.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: openperiph-windows-${{ steps.version.outputs.version }}
+          path: |
+            dist/*.msi
+            dist/*.zip
+            dist/SHA256SUMS.txt
+
+      - name: Draft GitHub release
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $notes = "Windows: MSI (per-user, no admin) and portable zip. Unsigned for now: SmartScreen warns on first run.`n`nThe winget manifest for this version is attached; it is not submitted yet."
+          $ghArgs = @($tag, "--draft", "--title", "OpenPeriph $tag", "--notes", $notes)
+          if ($tag -match '-') { $ghArgs += "--prerelease" }
+          $ghArgs += (Get-ChildItem dist/*.msi, dist/*.zip, dist/SHA256SUMS.txt).FullName
+          gh release create @args
+          if ($LASTEXITCODE) { throw "gh release create failed" }
