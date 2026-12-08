@@ -19,8 +19,8 @@
            Language="1033">
     <SummaryInformation Description="OpenPeriph: battery and settings for mice, headsets, keyboards and monitors" />
 
-    <!-- Upgrades replace the old version in place; a downgrade is refused. -->
-    <MajorUpgrade DowngradeErrorMessage="A newer version of OpenPeriph is already installed." />
+    <!-- Upgrades (also a rebuild of the same version) replace the old copy; a downgrade is refused. -->
+    <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer version of OpenPeriph is already installed." />
     <MediaTemplate EmbedCab="yes" />
 
     <!-- Apps & features entry. -->

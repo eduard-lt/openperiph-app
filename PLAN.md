@@ -70,7 +70,7 @@ Each phase lists tasks and **Done when**. Phase 3 (design) can run alongside pha
 - [x] Hotplug: Windows `CM_Register_Notification` for the HID and monitor interface classes, 800 ms settle, then only that class is rescanned. Linux udev / macOS IOKit later (those run headless for now: one scan, battery in the log)
 - [x] Battery: poll every 5 min; `Device::has_events` / `wait_event` for devices that push input reports
 - [x] Tray (`tray-icon` + a Win32 message loop that sleeps in `MsgWaitForMultipleObjectsEx`): icon (amber when a battery is low), tooltip with battery levels, menu (devices + %, Open, Start at login, Quit). "Open" is enabled once `openperiph-ui.exe` exists (Phase 4)
-- [x] Low-battery notification (default 15 %, once per discharge, re-armed by charging or +5 %, survives replug). Toasts use notify-rust, which shows them under PowerShell's app id until the installer registers ours (Phase 10)
+- [x] Low-battery notification (default 15 %, once per discharge, re-armed by charging or +5 %, survives replug). Toasts use notify-rust, under PowerShell's app id until the MSI has registered ours (Phase 10, done)
 - [x] Single instance (exclusive lock on `%LOCALAPPDATA%\OpenPeriph\openperiphd.lock`)
 - [x] Start with Windows: `HKCU\...\Run` entry, toggled from the tray, stored as `start_at_login` (off by default)
 - [x] Logging: `tracing` to a daily rolling file (7 kept) in `%LOCALAPPDATA%\OpenPeriph\logs`, warn level by default (`log_level` in config, or `OPENPERIPH_LOG`). Panics are logged before the release build aborts
@@ -247,11 +247,17 @@ Measured 2026-12-04 (release): service binary 7.83 MB of its 8 MB budget (7.81 b
 
 ### Phase 10 — Packaging + release
 
-- [ ] Windows: MSI (cargo-wix) + winget manifest + portable zip; code signing (SignPath free for open source)
+- [x] Windows MSI (`packaging/windows/openperiph.wxs`, WiX v5 via `scripts/package-windows.ps1`; cargo-wix only drives WiX v3, which newer runners lack, and WiX 6+ adds a maintenance-fee EULA). Per-user into `%LOCALAPPDATA%\Programs\OpenPeriph`, no admin; Start menu shortcut to the window; registers the `OpenPeriph` AppUserModelID, and the service shows toasts under it once registered (portable copies keep PowerShell's); closes the running service and window before replacing files and starts the service after install; a full uninstall removes the `Run` entry and leaves `%APPDATA%\OpenPeriph` alone; a rebuild of the same version upgrades in place. Checked on the dev machine 2026-12-08: install over the hand-copied build, toast under OpenPeriph, clean uninstall, reinstall, same-version upgrade (one product left)
+- [x] Portable zip: the three exes, `licenses/` (MIT, Apache-2.0, Inter OFL, Lucide ISC) and a README
+- [x] winget manifest templates (`packaging/winget`), filled from a built MSI by `scripts/winget-manifest.ps1` (passes `winget validate`). Not submitted to winget-pkgs yet
+- [x] Release workflow (`.github/workflows/release.yml`): a `v*` tag checks it against the Cargo.toml version, builds the release binaries, MSI, zip, checksums and winget manifest, and attaches them to a **draft** GitHub release; `workflow_dispatch` builds them as an artifact only. CI's Windows job builds the packages too
+- [x] `scripts/install-local.ps1`: dev install (build release, stop the running service, copy the exes to the MSI's folder, start it)
+- [ ] Code signing (SignPath, free for open source): waits for the SignPath application; marked as disabled TODO steps in `release.yml` (exes before packaging, then the MSI)
+- [ ] Installer and exe icon: there is no `.ico` yet (Open questions 2), so the shortcut and Apps & features show the default icon
 - [ ] Linux: `.deb`, `.rpm`, AUR; ship udev rules for hidraw access; Flatpak later (hidraw access is difficult there)
 - [ ] macOS: `.dmg`, notarisation (needs an Apple developer account), Input Monitoring permission prompt
 - [ ] Optional update check (off by default): compares GitHub release version, never downloads silently
-- [ ] Release process: changelog, semver, signed artifacts
+- [ ] Release process: changelog, semver, signed artifacts (semver tags and the draft release are done; changelog and signing are not)
 
 **Done when:** v1.0 installs on all three OSes from official packages.
 
