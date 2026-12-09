@@ -10,7 +10,7 @@ The release workflow uses that section as the release notes.
 
 ## [Unreleased]
 
-First release, not tagged yet. Windows only.
+First release, not tagged yet. Windows and Linux.
 
 ### Added
 
@@ -32,8 +32,14 @@ First release, not tagged yet. Windows only.
   "device busy" state when one holds a device.
 - Windows packages: a per-user MSI (no admin rights) and a portable zip;
   notifications under OpenPeriph's own name when installed by the MSI.
+- Linux packages: `.deb` and `.rpm` (x86_64, glibc 2.39+) and an AUR
+  PKGBUILD, with udev rules giving the logged-in user access to HID devices
+  and I2C buses for DDC/CI, a desktop entry, and a systemd user unit for the
+  service.
 
 ### Not yet
 
 - Code signing (SmartScreen warns on first run).
-- Linux and macOS packages.
+- macOS packages.
+- Linux: tray, hotplug and the start-at-login toggle (the service runs
+  headless there; start it at login with its systemd user unit).

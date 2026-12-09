@@ -1,0 +1,15 @@
+# pacman runs udev, systemd and desktop-database hooks itself; this only
+# applies the new rules to devices already plugged in and loads i2c-dev.
+post_install() {
+  udevadm trigger --subsystem-match=hidraw --subsystem-match=i2c-dev >/dev/null 2>&1 || :
+  modprobe i2c-dev >/dev/null 2>&1 || :
+  echo 'To start the OpenPeriph service at login: systemctl --user enable --now openperiphd'
+}
+
+post_upgrade() {
+  udevadm trigger --subsystem-match=hidraw --subsystem-match=i2c-dev >/dev/null 2>&1 || :
+}
+
+post_remove() {
+  udevadm trigger --subsystem-match=hidraw --subsystem-match=i2c-dev >/dev/null 2>&1 || :
+}

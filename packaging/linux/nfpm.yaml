@@ -1,0 +1,99 @@
+# nfpm config for the .deb and .rpm (https://nfpm.goreleaser.com).
+# Run by scripts/package-linux.sh, which sets VERSION and ARCH and builds the
+# binaries first; paths are relative to the repository root.
+#
+# The packages carry only the three binaries: vendor modules install at run
+# time from the signed registry.
+name: openperiph
+arch: ${ARCH}
+platform: linux
+version: ${VERSION}
+version_schema: semver
+release: "1"
+section: utils
+priority: optional
+maintainer: OpenPeriph contributors <https://github.com/eduard-lt/openperiph-app>
+vendor: OpenPeriph
+homepage: https://github.com/eduard-lt/openperiph-app
+license: MIT OR Apache-2.0
+description: |-
+  Battery and settings for mice, headsets, keyboards and monitors.
+  A small background service (openperiphd) reads battery and applies
+  settings and profiles over hidraw and DDC/CI; the window (openperiph-ui)
+  runs only while open; openperiph is the command line. Vendor support comes
+  as sandboxed modules from a signed registry. Includes udev rules that give
+  the user at the seat access to HID devices and I2C buses.
+
+# Shared libraries the binaries link (see the "Linked libraries" step in
+# CI). Everything else the window needs (Wayland, X11, xkbcommon) is opened
+# at run time, so it works on either display server.
+overrides:
+  deb:
+    depends:
+      - libc6
+      - libgcc-s1
+      - libudev1
+      - libfontconfig1
+    recommends:
+      - libxkbcommon0
+      - libwayland-client0
+      - libxkbcommon-x11-0
+  rpm:
+    depends:
+      - glibc
+      - libgcc
+      - systemd-libs
+      - fontconfig
+    recommends:
+      - libxkbcommon
+      - libwayland-client
+      - libxkbcommon-x11
+
+contents:
+  - src: target/release/openperiphd
+    dst: /usr/bin/openperiphd
+    file_info: { mode: 0755 }
+  - src: target/release/openperiph-ui
+    dst: /usr/bin/openperiph-ui
+    file_info: { mode: 0755 }
+  - src: target/release/openperiph
+    dst: /usr/bin/openperiph
+    file_info: { mode: 0755 }
+
+  - src: packaging/linux/70-openperiph.rules
+    dst: /usr/lib/udev/rules.d/70-openperiph.rules
+    file_info: { mode: 0644 }
+  - src: packaging/linux/modules-load.conf
+    dst: /usr/lib/modules-load.d/openperiph.conf
+    file_info: { mode: 0644 }
+  - src: packaging/linux/openperiphd.service
+    dst: /usr/lib/systemd/user/openperiphd.service
+    file_info: { mode: 0644 }
+  - src: packaging/linux/openperiph.desktop
+    dst: /usr/share/applications/openperiph.desktop
+    file_info: { mode: 0644 }
+  - src: crates/ui/icons/app-mark.svg
+    dst: /usr/share/icons/hicolor/scalable/apps/openperiph.svg
+    file_info: { mode: 0644 }
+
+  # Owned by the package, so removing it removes the directory (rpm leaves
+  # directories it does not own).
+  - dst: /usr/share/licenses/openperiph
+    type: dir
+    file_info: { mode: 0755 }
+  - src: LICENSE-MIT
+    dst: /usr/share/licenses/openperiph/LICENSE-MIT
+    file_info: { mode: 0644 }
+  - src: LICENSE-APACHE
+    dst: /usr/share/licenses/openperiph/LICENSE-APACHE
+    file_info: { mode: 0644 }
+  - src: crates/ui/fonts/LICENSE-Inter.txt
+    dst: /usr/share/licenses/openperiph/LICENSE-Inter.txt
+    file_info: { mode: 0644 }
+  - src: crates/ui/icons/LICENSE-Lucide.txt
+    dst: /usr/share/licenses/openperiph/LICENSE-Lucide.txt
+    file_info: { mode: 0644 }
+
+scripts:
+  postinstall: packaging/linux/postinstall.sh
+  postremove: packaging/linux/postremove.sh
