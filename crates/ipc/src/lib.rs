@@ -49,7 +49,7 @@ pub use openperiph_core::{
     KeyAction, KeySpec, KeycodeSet, KeymapSpec, MacroSpec, SettingKind, Value,
 };
 /// QMK keycode tables and VIA macro text, for the keymap and macro editors.
-pub use openperiph_core::{keycodes, macros};
+pub use openperiph_core::{keycodes, lighting, macros, LightingRole};
 pub use server::{bind, Connection, Listener};
 
 /// 2: setting kinds `Keymap` and `Macro` (PLAN.md Phase 8), which a
@@ -385,6 +385,10 @@ pub struct Setting {
     pub live: bool,
     #[serde(default)]
     pub shown_when: Option<ShownWhen>,
+    /// Lighting role in its zone (the section); absent for other settings
+    /// and from services that predate it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lighting: Option<LightingRole>,
 }
 
 /// Owned copy of [`openperiph_core::ShownWhen`].
@@ -441,6 +445,7 @@ impl From<&openperiph_core::SettingDescriptor> for Setting {
                 setting: w.setting.to_owned(),
                 values: w.values.iter().map(|v| (*v).to_owned()).collect(),
             }),
+            lighting: d.lighting,
         }
     }
 }

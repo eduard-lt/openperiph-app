@@ -527,3 +527,21 @@ fn connecting_without_a_service_fails_fast() {
     assert!(Client::connect_to(&unique_name(), "test", false).is_err());
     assert!(start.elapsed() < std::time::Duration::from_secs(2));
 }
+
+#[test]
+fn lighting_role_is_optional_on_the_wire() {
+    let mut s = Setting::new(
+        "logo_effect",
+        "Effect",
+        SettingKind::Choice(vec!["Off".into()]),
+    );
+    let plain = serde_json::to_string(&s).unwrap();
+    assert!(!plain.contains("lighting"), "{plain}");
+    // A service that predates the field.
+    let back: Setting = serde_json::from_str(&plain).unwrap();
+    assert_eq!(back.lighting, None);
+    s.lighting = Some(LightingRole::Effect);
+    let line = serde_json::to_string(&s).unwrap();
+    assert!(line.contains(r#""lighting":"effect""#), "{line}");
+    assert_eq!(serde_json::from_str::<Setting>(&line).unwrap(), s);
+}

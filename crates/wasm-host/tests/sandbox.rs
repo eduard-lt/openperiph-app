@@ -182,3 +182,13 @@ fn a_module_changed_after_it_was_checked_is_not_run() {
     let hash = openperiph_registry::verify::sha256_hex(&std::fs::read(wasm).unwrap());
     assert_eq!(rogue().pinned(hash).discover(&host).unwrap().len(), 1);
 }
+
+#[test]
+fn lighting_roles_cross_the_optional_export() {
+    let (host, _) = host();
+    let devs = rogue().discover(&host).unwrap();
+    let s = devs[0].settings();
+    let role = |id: &str| s.iter().find(|x| x.id == id).unwrap().lighting;
+    assert_eq!(role("glow"), Some(openperiph_core::LightingRole::Color));
+    assert_eq!(role("seen"), None);
+}
