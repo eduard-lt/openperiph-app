@@ -329,9 +329,25 @@ fn reload_devices(first: bool) {
         let Ok(Reply::Devices { devices, unknown }) = r else {
             return;
         };
+        // The unknown device on screen, if any: once a module for it is
+        // installed it comes back as a device, and its page opens.
+        let mut adopted = None;
         let target = STATE.with(|s| {
             let mut s = s.borrow_mut();
             let keep = s.settings.as_ref().map(|x| x.0.clone());
+            let shown = (s.page == "unknown")
+                .then(|| s.unknown.get(s.current).map(|u| (u.vendor_id, u.product_id)))
+                .flatten();
+            if let Some(usb) = shown {
+                if !unknown.iter().any(|u| (u.vendor_id, u.product_id) == usb) {
+                    adopted = Some(
+                        devices
+                            .iter()
+                            .position(|d| d.usb_id == Some(usb))
+                            .unwrap_or(0),
+                    );
+                }
+            }
             s.devices = devices;
             s.unknown = unknown;
             let wanted = if first {
@@ -344,6 +360,10 @@ fn reload_devices(first: bool) {
         render_sidebar();
         if let Some(ui) = window() {
             ui.set_service(ss("ok"));
+            if let Some(i) = adopted {
+                ui.invoke_go(ss("device"), i as i32);
+                return;
+            }
             let page = ui.get_page().to_string();
             let device_page = matches!(page.as_str(), "device" | "keymap" | "macros");
             let idx = match (device_page, target) {
@@ -671,6 +691,7 @@ fn render_unknown(index: usize) {
                 .map(|(_, u)| model::unknown_data(u))
                 .collect(),
         ));
+        ui.set_unknown_offer(modules::offer(u, &s.registry, &s.modules));
     });
 }
 
@@ -784,6 +805,13 @@ fn wire(ui: &MainWindow) {
             system::open(&dir.to_string_lossy());
         }
     });
+    pa.on_run_setup(|| {
+        if let Ok(exe) = std::env::current_exe() {
+            if let Err(e) = std::process::Command::new(exe).arg("--onboarding").spawn() {
+                eprintln!("openperiph-ui: setup: {e}");
+            }
+        }
+    });
     pa.on_rescan(|| {
         if let Some(b) = backend() {
             b.call(Request::Rescan, |_| reload_devices(false));
@@ -827,6 +855,7 @@ fn wire(ui: &MainWindow) {
     pa.on_module_remove(|id, confirmed| modules::remove(&id, confirmed));
     pa.on_module_remove_cancel(|_| modules::remove_cancel());
     pa.on_modules_check(modules::check);
+    pa.on_unknown_find(modules::check);
     pa.on_module_file(modules::from_file);
     pa.on_module_file_answer(modules::file_answer);
     pa.on_start_service(|| {
@@ -922,7 +951,11 @@ fn navigate(page: SharedString, index: i32) {
     match page.as_str() {
         "device" => load_device(index),
         "keymap" | "macros" => keymap::open(index, &page),
-        "unknown" => render_unknown(index),
+        "unknown" => {
+            render_unknown(index);
+            // Which modules are installed, for the offer.
+            modules::reload();
+        }
         "modules" => modules::reload(),
         "settings" => render_app(),
         _ => {}

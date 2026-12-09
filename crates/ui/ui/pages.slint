@@ -2,7 +2,7 @@
 
 import { Theme } from "theme.slint";
 import { Icons } from "icons.slint";
-import { SettingData, SectionData, DeviceData, ModuleData, UnknownData, PageState, ProfileData, Actions } from "types.slint";
+import { SettingData, SectionData, DeviceData, ModuleData, UnknownData, OfferData, PageState, ProfileData, Actions } from "types.slint";
 import { Button, Caption, Chip, Banner, Icon, Ring, Skeleton, AppMark, FocusRing, Spinner, TextField } from "controls.slint";
 import { Section, Group, InfoRow, SettingRow } from "rows.slint";
 
@@ -10,6 +10,8 @@ export global PageActions {
     callback retry();
     callback open-logs();
     callback rescan();
+    // Settings › Devices: the first-run setup window again.
+    callback run-setup();
     callback start-service();
     callback go(string /* page */, int /* index */);
     // Profile group: show "" | "new" | "rename" | "delete" in the actions row.
@@ -24,6 +26,8 @@ export global PageActions {
     callback module-remove-cancel(string /* id */);
     // Load the registry's list (Available tab, Check for updates)
     callback modules-check();
+    // Unknown device page: look in the registry for a module that fits.
+    callback unknown-find();
     // Install from file…, then the answer to its permission prompt
     callback module-file();
     callback module-file-answer(bool /* install */);
@@ -580,6 +584,7 @@ export component UnknownPage {
     in property <UnknownData> device;
     in property <[SectionData]> identification;
     in property <[UnknownData]> others;
+    in property <OfferData> offer;
     property <bool> copied;
     VerticalLayout {
         spacing: 28px;
@@ -600,25 +605,59 @@ export component UnknownPage {
                     wrap: word-wrap;
                 }
                 Text {
-                    text: (root.device.maker != "" ? root.device.maker + " · " : "") + "Unknown device";
+                    text: (root.device.maker != "" ? root.device.maker + " · " : "") + "No module yet";
                     color: Theme.text-2;
                     font-size: Theme.fs-body;
                 }
-                HorizontalLayout {
-                    padding-top: 4px;
-                    alignment: start;
-                    Chip { text: "No module supports this device yet"; }
-                }
             }
         }
-        if root.device.suggested != "": Banner {
+        // A module for it: look in the registry when asked (D9), then
+        // offer the one that fits with what it may open.
+        if root.offer.state == "ask": Banner {
             kind: "info";
             icon: Icons.package;
-            title: "A module may support it";
-            text: "“" + root.device.suggested + "” matches this maker, but it isn't installed. Installing modules comes with the module registry.";
+            title: root.device.suggested != "" ? "A module may support it" : "Look for a module";
+            text: root.device.suggested != ""
+                ? "The “" + root.device.suggested + "” module supports devices from this maker. Look in the module registry to see if it fits this one."
+                : "Modules add support for devices. The module registry may have one for this device.";
             Button {
-                text: "View in Modules";
-                clicked => { PageActions.go("modules", 0); }
+                kind: "primary";
+                text: "Look for a module";
+                clicked => { PageActions.unknown-find(); }
+            }
+        }
+        if root.offer.state == "loading": Banner {
+            kind: "neutral";
+            spinner: true;
+            title: "Looking in the module registry…";
+        }
+        if root.offer.state == "found": Banner {
+            kind: "info";
+            icon: Icons.package;
+            title: root.offer.busy != "" ? "Installing " + root.offer.name + "…" : "“" + root.offer.name + "” supports this device";
+            text: root.offer.error != "" ? "Couldn't install it: " + root.offer.error
+                : root.offer.tier + " module. It will be able to talk to " + root.offer.access + ", and nothing else.";
+            Button {
+                kind: "primary";
+                text: root.offer.busy != "" ? root.offer.busy : root.offer.error != "" ? "Try again" : "Install " + root.offer.name;
+                enabled: root.offer.busy == "";
+                clicked => { PageActions.module-install(root.offer.id); }
+            }
+        }
+        if root.offer.state == "none": Banner {
+            kind: "neutral";
+            icon: Icons.package;
+            title: "No module supports it yet";
+            text: "The module registry has nothing for this device. You can help add support below.";
+        }
+        if root.offer.state == "error": Banner {
+            kind: "warn";
+            icon: Icons.triangle-alert;
+            title: "Couldn't reach the module registry";
+            text: root.offer.error;
+            Button {
+                text: "Try again";
+                clicked => { PageActions.unknown-find(); }
             }
         }
         for section in root.identification: Section { data: section; }
@@ -713,7 +752,7 @@ export component UnknownPage {
         }
         if root.others.length > 0: VerticalLayout {
             spacing: 8px;
-            SectionTitle { text: "Other unknown devices"; }
+            SectionTitle { text: "Other devices without a module"; }
             Rectangle {
                 border-radius: Theme.r-group;
                 background: Theme.group;
@@ -922,7 +961,7 @@ component Tab {
             font-size: Theme.fs-body;
             vertical-alignment: center;
         }
-        Text {
+        if root.count >= 0: Text {
             text: root.count;
             color: Theme.text-3;
             font-size: Theme.fs-body;
@@ -998,7 +1037,8 @@ export component ModulesPage {
                         }
                         Tab {
                             text: "Available";
-                            count: root.available.length;
+                            // No number until the registry has been read.
+                            count: root.registry == "ready" ? root.available.length : -1;
                             active: root.tab == 1;
                             clicked => { root.tab = 1; }
                         }
@@ -1017,7 +1057,7 @@ export component ModulesPage {
                     kind: "subtle";
                     has-icon: true;
                     icon: Icons.refresh-cw;
-                    text: "Check for updates";
+                    text: "Check for module updates";
                     enabled: root.registry != "loading";
                     clicked => { PageActions.modules-check(); }
                 }
@@ -1123,6 +1163,43 @@ export component ModulesPage {
     }
 }
 
+// A Settings row with one button: a title, a caption, and the action.
+component ActionRow {
+    in property <string> title;
+    in property <string> caption;
+    in property <string> action;
+    in property <image> icon;
+    callback clicked;
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        padding-top: 10px;
+        padding-bottom: 10px;
+        spacing: 16px;
+        min-height: Theme.h-row;
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Text {
+                text: root.title;
+                color: Theme.text-1;
+                font-size: Theme.fs-body;
+                wrap: word-wrap;
+            }
+            Caption { text: root.caption; }
+        }
+        VerticalLayout {
+            alignment: center;
+            Button {
+                has-icon: true;
+                icon: root.icon;
+                text: root.action;
+                clicked => { root.clicked(); }
+            }
+        }
+    }
+}
+
 export component SettingsPage {
     in property <[SectionData]> sections;
     in property <string> version;
@@ -1134,6 +1211,36 @@ export component SettingsPage {
         spacing: 28px;
         Title { text: "Settings"; }
         for section in root.sections: Section { data: section; }
+        VerticalLayout {
+            spacing: 8px;
+            SectionTitle { text: "Devices"; }
+            Rectangle {
+                border-radius: Theme.r-group;
+                background: Theme.group;
+                border-width: 1px;
+                border-color: Theme.stroke-layer;
+                VerticalLayout {
+                    ActionRow {
+                        title: "Find devices";
+                        caption: "Look again for devices plugged in or turned on since OpenPeriph started";
+                        action: "Scan again";
+                        icon: Icons.refresh-cw;
+                        clicked => { PageActions.rescan(); }
+                    }
+                    Rectangle {
+                        height: 1px;
+                        background: Theme.stroke-divider;
+                    }
+                    ActionRow {
+                        title: "Setup";
+                        caption: "Go through first-run setup again: find devices and choose modules";
+                        action: "Run setup again";
+                        icon: Icons.package;
+                        clicked => { PageActions.run-setup(); }
+                    }
+                }
+            }
+        }
         VerticalLayout {
             spacing: 8px;
             SectionTitle { text: "About"; }

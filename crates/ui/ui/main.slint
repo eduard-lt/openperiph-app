@@ -2,7 +2,7 @@
 
 import { Theme } from "theme.slint";
 import { Icons } from "icons.slint";
-import { SettingData, SectionData, DeviceData, ModuleData, UnknownData, PageState, ProfileData, Actions } from "types.slint";
+import { SettingData, SectionData, DeviceData, ModuleData, UnknownData, OfferData, PageState, ProfileData, Actions } from "types.slint";
 import { Button, Caption, Chip, Icon, Ring, AppMark, FocusRing, TipArea, TipBubble } from "controls.slint";
 import { SettingRow, Group } from "rows.slint";
 import { DevicePage, UnknownPage, ModulesPage, SettingsPage, CenterState, PageActions } from "pages.slint";
@@ -11,7 +11,7 @@ import { KeymapPage, MacrosPage, KeymapActions } from "keymap.slint";
 import { KeymapData, MacrosData, MacroSlot, KeyData, PickData, BackupData } from "types.slint";
 
 export { KeymapActions, KeymapData, MacrosData, MacroSlot, KeyData, PickData, BackupData }
-export { OnboardingWindow, OnbActions, OnbDevice, OnbModule, Theme, Actions, PageActions, SettingData, SectionData, DeviceData, ModuleData, UnknownData, PageState, ProfileData }
+export { OnboardingWindow, OnbActions, OnbDevice, OnbModule, Theme, Actions, PageActions, SettingData, SectionData, DeviceData, ModuleData, UnknownData, OfferData, PageState, ProfileData }
 
 // One sidebar entry: a battery ring (devices) or an icon (pages).
 component NavItem {
@@ -106,13 +106,16 @@ component NavItem {
                     min-width: 20px * Theme.text-scale;
                     height: 20px * Theme.text-scale;
                     border-radius: self.height / 2;
-                    background: Theme.accent-subtle;
+                    // Neutral: a count, not an alert.
+                    background: Theme.control;
+                    border-width: 1px;
+                    border-color: Theme.control-stroke;
                     HorizontalLayout {
                         padding-left: 6px;
                         padding-right: 6px;
                         Text {
                             text: root.count;
-                            color: Theme.accent-text;
+                            color: Theme.text-2;
                             font-size: Theme.fs-caption;
                             font-weight: 600;
                             horizontal-alignment: center;
@@ -128,10 +131,12 @@ component NavItem {
             width: 16px;
             height: 16px;
             border-radius: 8px;
-            background: Theme.accent-subtle;
+            background: Theme.control;
+            border-width: 1px;
+            border-color: Theme.control-stroke;
             Text {
                 text: root.count;
-                color: Theme.accent-text;
+                color: Theme.text-2;
                 font-size: 11px;
                 font-weight: 600;
             }
@@ -187,9 +192,10 @@ export component MainWindow inherits Window {
     in property <KeymapData> keymap;
     in property <MacrosData> macros;
     in property <[MacroSlot]> macro-slots;
-    // Unknown device page: identification rows.
+    // Other devices page (no module yet): identification rows.
     in property <[SectionData]> unknown-sections;
     in property <[UnknownData]> unknown-others;
+    in property <OfferData> unknown-offer;
     // Settings page
     in property <[SectionData]> app-sections;
     // A newer release found by the update check ("" = none): Settings' About
@@ -338,9 +344,9 @@ export component MainWindow inherits Window {
                         }
                     }
                     if root.unknown.length > 0: NavItem {
-                        icon: Icons.circle-help;
+                        icon: Icons.cpu;
                         rail: root.narrow;
-                        name: "Unknown devices";
+                        name: "Other devices";
                         count: root.unknown.length;
                         current: root.page == "unknown";
                         focused: sidebar.has-focus && root.nav-kb && root.nav-focus == root.devices.length;
@@ -456,6 +462,7 @@ export component MainWindow inherits Window {
                                         device: root.unknown[root.current];
                                         identification: root.unknown-sections;
                                         others: root.unknown-others;
+                                        offer: root.unknown-offer;
                                     }
                                     if root.service == "ok" && root.page == "modules": ModulesPage {
                                         modules: root.modules;

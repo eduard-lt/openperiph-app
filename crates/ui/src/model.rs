@@ -562,7 +562,7 @@ pub fn app_sections(c: &Config, rs: &RowState) -> Vec<SectionData> {
     let row = |s: SettingState| setting_data(APP, &s, true, rs);
     let updates = row(toggle(
         "check_updates",
-        "Check for updates",
+        "Check for app updates",
         Some("Off by default. When on, compares versions with GitHub once a day. Never downloads by itself."),
         c.check_updates,
     ));
@@ -1132,5 +1132,30 @@ mod tests {
             names: vec!["Default".into()],
         });
         assert!(!profile_data(&d, &ProfileUi::default(), true).can_delete);
+    }
+
+    #[test]
+    fn sidebar_names_drop_the_maker() {
+        assert_eq!(short_name("Razer Basilisk V3 Pro", Some("Razer")), "Basilisk V3 Pro");
+        assert_eq!(short_name("RAZER Basilisk", Some("Razer")), "Basilisk");
+        // Not a word of its own, or nothing left: kept.
+        assert_eq!(short_name("Razerblade 15", Some("Razer")), "Razerblade 15");
+        assert_eq!(short_name("Razer", Some("Razer")), "Razer");
+        assert_eq!(short_name("G502 HERO", Some("Logitech")), "G502 HERO");
+        assert_eq!(short_name("G502 HERO", None), "G502 HERO");
+    }
+
+    #[test]
+    fn rows_say_applying_then_saved() {
+        let mut rs = RowState::default();
+        assert_eq!(row_status(&rs, "dpi"), "");
+        rs.pending.push("dpi".into());
+        assert_eq!(row_status(&rs, "dpi"), "Applying…");
+        rs.pending.clear();
+        rs.saved.push("dpi".into());
+        assert_eq!(row_status(&rs, "dpi"), "Saved");
+        rs.saved_to = "Game".into();
+        assert_eq!(row_status(&rs, "dpi"), "Saved to Game");
+        assert_eq!(row_status(&rs, "polling"), "");
     }
 }

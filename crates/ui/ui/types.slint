@@ -107,6 +107,23 @@ export struct ModuleData {
     confirm: bool,
 }
 
+// The unknown device page's "Install a module" offer (DESIGN.md › Unknown
+// devices).
+export struct OfferData {
+    // "ask" (registry not looked at yet) | "loading" | "found" | "none" |
+    // "error" | "installed"
+    state: string,
+    id: string,
+    name: string,
+    // "Verified" | "Community"
+    tier: string,
+    // "Razer devices (USB 1532)"
+    access: string,
+    // "Installing…" ("" = idle)
+    busy: string,
+    error: string,
+}
+
 export struct UnknownData {
     name: string,
     maker: string,
