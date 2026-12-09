@@ -180,6 +180,8 @@ export struct KeyData {
     label: string,
     // Characters in its longest line, for fitting the font
     fit: int,
+    // The backup being looked at would change this key
+    restore: bool,
     // Accessible name: "Layer 1, Caps Lock key, assigned Control"
     name: string,
     transparent: bool,
@@ -199,6 +201,7 @@ export struct PickData {
 export struct BackupData {
     name: string,
     title: string,
+    // "Today, 14:05" (local time)
     when: string,
 }
 
@@ -247,6 +250,17 @@ export struct KeymapData {
     confirm-title: string,
     confirm-text: string,
     backups-error: string,
+    // Older "Before editing" copies folded away (0 = none), and shown
+    older: int,
+    show-older: bool,
+    // What restoring the backup in `confirm` would change:
+    // "" | "loading" | "ready" | "error"
+    preview: string,
+    // "3 keys go back: 2 on Layer 0, 1 on Layer 1"
+    preview-text: string,
+    // The same as code, a line per key
+    preview-code: string,
+    show-code: bool,
 }
 
 // The Macros page.

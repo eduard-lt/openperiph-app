@@ -28,6 +28,9 @@ export global KeymapActions {
     // confirmed = false: ask in the row first
     callback restore(string /* name */, bool /* confirmed */);
     callback restore-cancel();
+    // Backups: the older "Before editing" copies; a restore's changes as code
+    callback show-older(bool);
+    callback show-code(bool);
     // Macros page: save slot i (Enter, focus lost), check it as it's typed
     callback macro-save(int, string);
     callback macro-check(int, string);
@@ -92,8 +95,10 @@ component Key inherits Rectangle {
     callback clicked;
     border-radius: 4px;
     background: root.selected ? Theme.accent-subtle : ta.has-hover ? Theme.hover : Theme.mica;
-    border-width: root.selected ? 2px : 1px;
-    border-color: root.selected ? Theme.accent : Theme.stroke-layer;
+    // Selected: accent. Would change with the backup being looked at: a
+    // bright outline (DESIGN.md › Keymaps and macros › Backups).
+    border-width: root.selected || root.key.restore ? 2px : 1px;
+    border-color: root.selected ? Theme.accent : root.key.restore ? Theme.text-1 : Theme.stroke-layer;
     accessible-role: button;
     accessible-label: root.key.name;
     accessible-action-default => { root.clicked(); }
@@ -285,7 +290,7 @@ export component KeymapPage {
                             VerticalLayout {
                                 horizontal-stretch: 1;
                                 alignment: center;
-                                spacing: 2px;
+                                spacing: 4px;
                                 Text {
                                     text: root.data.confirm-title;
                                     color: Theme.text-1;
@@ -293,7 +298,39 @@ export component KeymapPage {
                                     font-size: Theme.fs-body;
                                     wrap: word-wrap;
                                 }
+                                if root.data.preview == "loading": Caption { text: "Reading what it holds…"; }
+                                if root.data.preview == "ready" || root.data.preview == "error": Text {
+                                    text: root.data.preview-text;
+                                    color: root.data.preview == "error" ? Theme.crit-text : Theme.text-1;
+                                    font-size: Theme.fs-body;
+                                    wrap: word-wrap;
+                                }
                                 Caption { text: root.data.confirm-text; }
+                                if root.data.preview == "ready" && root.data.preview-code != "": HorizontalLayout {
+                                    alignment: start;
+                                    Button {
+                                        kind: "subtle";
+                                        text: root.data.show-code ? "Hide code" : "Show as code";
+                                        clicked => { KeymapActions.show-code(!root.data.show-code); }
+                                    }
+                                }
+                                if root.data.preview == "ready" && root.data.show-code && root.data.preview-code != "": Rectangle {
+                                    border-radius: 6px;
+                                    background: Theme.mica;
+                                    HorizontalLayout {
+                                        padding: 10px;
+                                        TextInput {
+                                            text: root.data.preview-code;
+                                            read-only: true;
+                                            single-line: false;
+                                            wrap: word-wrap;
+                                            font-family: Theme.mono;
+                                            font-size: Theme.fs-code;
+                                            color: Theme.text-1;
+                                            accessible-label: "Changes as code";
+                                        }
+                                    }
+                                }
                             }
                             VerticalLayout {
                                 alignment: center;
@@ -309,6 +346,27 @@ export component KeymapPage {
                                     text: "Restore";
                                     clicked => { KeymapActions.restore(b.name, true); }
                                 }
+                            }
+                        }
+                    }
+                    if root.data.older > 0 || root.data.show-older: VerticalLayout {
+                        Rectangle {
+                            height: 1px;
+                            background: Theme.stroke-divider;
+                        }
+                        HorizontalLayout {
+                            padding-left: 8px;
+                            padding-top: 4px;
+                            padding-bottom: 4px;
+                            alignment: start;
+                            Button {
+                                kind: "subtle";
+                                has-icon: true;
+                                icon: root.data.show-older ? Icons.chevron-down : Icons.chevron-right;
+                                text: root.data.show-older ? "Hide older copies"
+                                    : root.data.older == 1 ? "Show 1 older copy from before editing"
+                                    : "Show " + root.data.older + " older copies from before editing";
+                                clicked => { KeymapActions.show-older(!root.data.show-older); }
                             }
                         }
                     }
@@ -335,7 +393,7 @@ export component KeymapPage {
                 }
             }
             Caption {
-                text: "OpenPeriph keeps the keymap it first found, a copy before each editing session (the last 10) and the ones you make. Restoring writes back only what differs, and backs up the current keymap first.";
+                text: "OpenPeriph keeps the keymap it first found, a copy before each editing session (the last 10) and the ones you make. Choose Restore… to see what would change before anything is written.";
             }
         }
 

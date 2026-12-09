@@ -70,7 +70,10 @@ pub fn permissions_text(p: &[String]) -> String {
     if p.is_empty() {
         "nothing".into()
     } else {
-        p.iter().map(|x| permission_line(x)).collect::<Vec<_>>().join("; ")
+        p.iter()
+            .map(|x| permission_line(x))
+            .collect::<Vec<_>>()
+            .join("; ")
     }
 }
 
@@ -157,7 +160,10 @@ fn unknown_interfaces(u: &UnknownDevice) -> Vec<Interface> {
         .filter_map(|i| i.split_whitespace().nth(1))
         .filter_map(|up| {
             let (p, u) = up.split_once('/')?;
-            Some((u16::from_str_radix(p, 16).ok()?, u16::from_str_radix(u, 16).ok()?))
+            Some((
+                u16::from_str_radix(p, 16).ok()?,
+                u16::from_str_radix(u, 16).ok()?,
+            ))
         })
         .map(|(usage_page, usage)| Interface {
             vendor_id: u.vendor_id,
@@ -617,7 +623,10 @@ mod tests {
             permission_line("HID: any vendor, page ff60, usage 0061"),
             "devices with HID page ff60, any maker"
         );
-        assert_eq!(permission_line("Monitors over DDC/CI"), "Monitors over DDC/CI");
+        assert_eq!(
+            permission_line("Monitors over DDC/CI"),
+            "Monitors over DDC/CI"
+        );
         assert_eq!(permissions_text(&[]), "nothing");
     }
 

@@ -336,7 +336,11 @@ fn reload_devices(first: bool) {
             let mut s = s.borrow_mut();
             let keep = s.settings.as_ref().map(|x| x.0.clone());
             let shown = (s.page == "unknown")
-                .then(|| s.unknown.get(s.current).map(|u| (u.vendor_id, u.product_id)))
+                .then(|| {
+                    s.unknown
+                        .get(s.current)
+                        .map(|u| (u.vendor_id, u.product_id))
+                })
                 .flatten();
             if let Some(usb) = shown {
                 if !unknown.iter().any(|u| (u.vendor_id, u.product_id) == usb) {

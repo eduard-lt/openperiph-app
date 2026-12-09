@@ -84,7 +84,15 @@ struct Keymap {
     backups: Vec<BackupInfo>,
     confirm: String,
     backups_error: String,
+    show_older: bool,
+    show_code: bool,
+    /// The keymap in the backup being confirmed: (backup, keymap or why
+    /// not; `None` while it's read).
+    preview: Option<(String, Option<Peek>)>,
 }
+
+/// A backup's keymap, or why it couldn't be read.
+type Peek = Result<Vec<Vec<u16>>, String>;
 
 #[derive(Default)]
 struct Macros {
@@ -356,6 +364,7 @@ fn keymap_data(e: &Editor) -> KeymapData {
     };
     let Some(spec) = &k.spec else { return d };
     let codes = k.map.get(k.layer).cloned().unwrap_or_default();
+    let backup = preview_map(k).and_then(|m| m.get(k.layer));
     let opened = k.opened.get(k.layer);
     // Keys are named by what they did on layer 0 when the editor opened.
     let base = k.opened.first();
@@ -381,6 +390,7 @@ fn keymap_data(e: &Editor) -> KeymapData {
                 h: key.h,
                 label: ss(label),
                 fit: fit as i32,
+                restore: backup.and_then(|b| b.get(i)).is_some_and(|c| *c != code),
                 name: ss(format!(
                     "Layer {}, {} key, {}",
                     k.layer,
@@ -448,29 +458,138 @@ fn keymap_data(e: &Editor) -> KeymapData {
     d.any_error = ss(&k.any_error);
     d.can_undo = !k.undo.is_empty();
     d.backups_shown = k.backups_shown;
+    let now = now_secs();
+    let (shown, older) = visible_backups(&k.backups, k.show_older);
     d.backups = crate::model_of(
-        k.backups
+        shown
             .iter()
             .map(|b| BackupData {
                 name: ss(&b.name),
                 title: ss(backup_title(b)),
-                when: ss(when(b.taken)),
+                when: ss(when(b.taken, now)),
             })
             .collect(),
     );
+    d.older = older as i32;
+    d.show_older = k.show_older;
     d.confirm = ss(&k.confirm);
     if let Some(b) = k.backups.iter().find(|b| b.name == k.confirm) {
         d.confirm_title = ss(format!(
             "Restore “{}” from {}?",
             backup_title(b),
-            when(b.taken)
+            when(b.taken, now)
         ));
         d.confirm_text = ss(
-            "Keys and macros that differ are written back to the keyboard. The current ones are backed up first.",
+            "Only what differs is written back, macros too. The current keymap is backed up first, so you can undo this.",
         );
+    }
+    d.show_code = k.show_code;
+    match &k.preview {
+        Some((name, None)) if *name == k.confirm => d.preview = ss("loading"),
+        Some((name, Some(Err(e)))) if *name == k.confirm => {
+            d.preview = ss("error");
+            d.preview_text = ss(format!("Couldn't read what it holds: {e}"));
+        }
+        Some((name, Some(Ok(backup)))) if *name == k.confirm => {
+            let changes = differences(&k.map, backup);
+            d.preview = ss("ready");
+            d.preview_text = ss(differences_text(&changes, k.map.len()));
+            d.preview_code = ss(differences_code(k, &changes));
+        }
+        _ => {}
     }
     d.backups_error = ss(&k.backups_error);
     d
+}
+
+/// The keymap of the backup being confirmed, once read.
+fn preview_map(k: &Keymap) -> Option<&Vec<Vec<u16>>> {
+    match &k.preview {
+        Some((name, Some(Ok(m)))) if *name == k.confirm => Some(m),
+        _ => None,
+    }
+}
+
+/// Newest first: the first-found keymap and the ones the user made, and
+/// only the 3 newest "Before editing" copies unless the older ones are
+/// asked for. Also how many were folded away.
+fn visible_backups(all: &[BackupInfo], show_older: bool) -> (Vec<&BackupInfo>, usize) {
+    let mut before = 0;
+    let mut older = 0;
+    let shown = all
+        .iter()
+        .filter(|b| {
+            if b.kind != "before-edit" {
+                return true;
+            }
+            before += 1;
+            if before <= 3 || show_older {
+                true
+            } else {
+                older += 1;
+                false
+            }
+        })
+        .collect();
+    (shown, older)
+}
+
+/// (layer, key, now, in the backup) for each key that would change.
+fn differences(now: &[Vec<u16>], backup: &[Vec<u16>]) -> Vec<(usize, usize, u16, u16)> {
+    let mut out = Vec::new();
+    for (l, layer) in backup.iter().enumerate() {
+        for (i, code) in layer.iter().enumerate() {
+            let cur = now.get(l).and_then(|x| x.get(i)).copied().unwrap_or(*code);
+            if cur != *code {
+                out.push((l, i, cur, *code));
+            }
+        }
+    }
+    out
+}
+
+/// "3 keys go back: 2 on Layer 0, 1 on Layer 1".
+fn differences_text(changes: &[(usize, usize, u16, u16)], layers: usize) -> String {
+    if changes.is_empty() {
+        return "The keymap already matches this backup.".into();
+    }
+    let per: Vec<String> = (0..layers)
+        .filter_map(|l| {
+            let n = changes.iter().filter(|c| c.0 == l).count();
+            (n > 0).then(|| format!("{n} on Layer {l}"))
+        })
+        .collect();
+    let n = changes.len();
+    format!(
+        "{} go back: {}. Changed keys are outlined on the keyboard.",
+        if n == 1 {
+            "1 key".to_owned()
+        } else {
+            format!("{n} keys")
+        },
+        per.join(", ")
+    )
+}
+
+/// A line per key: "Layer 0  Esc: KC_B -> KC_ESC".
+fn differences_code(k: &Keymap, changes: &[(usize, usize, u16, u16)]) -> String {
+    let base = k.opened.first();
+    let name = |c: u16| match k.table {
+        Some(t) => t.format(c),
+        None => format!("0x{c:04X}"),
+    };
+    changes
+        .iter()
+        .take(200)
+        .map(|&(l, i, now, then)| {
+            let key = base
+                .and_then(|b| b.get(i))
+                .map(|c| label_of(k, *c))
+                .unwrap_or_else(|| format!("key {i}"));
+            format!("Layer {l}  {key}: {} -> {}", name(now), name(then))
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn backup_title(b: &BackupInfo) -> &'static str {
@@ -482,15 +601,90 @@ fn backup_title(b: &BackupInfo) -> &'static str {
     }
 }
 
-/// "2026-12-03 14:05 UTC".
-fn when(secs: u64) -> String {
+fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// When a backup was taken, in local time: "Today, 14:05",
+/// "Yesterday, 09:12", "3 Dec, 14:05", "3 Dec 2025, 14:05".
+fn when(secs: u64, now: u64) -> String {
+    let s = when_local(to_local(secs), to_local(now));
+    if cfg!(windows) {
+        s
+    } else {
+        s + " UTC"
+    }
+}
+
+fn when_local(at: u64, now: u64) -> String {
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let t = at % 86400;
+    let clock = format!("{:02}:{:02}", t / 3600, t % 3600 / 60);
+    let (day, today) = (at / 86400, now / 86400);
+    if day == today {
+        return format!("Today, {clock}");
+    }
+    if day + 1 == today {
+        return format!("Yesterday, {clock}");
+    }
+    let (y, m, d) = civil(day);
+    let month = MONTHS[(m as usize).clamp(1, 12) - 1];
+    if y == civil(today).0 {
+        format!("{d} {month}, {clock}")
+    } else {
+        format!("{d} {month} {y}, {clock}")
+    }
+}
+
+/// Seconds since 1970 in UTC → the same moment on the local clock (as if
+/// it were UTC), daylight saving included. UTC where there's no zone.
+#[cfg(windows)]
+fn to_local(secs: u64) -> u64 {
+    use windows_sys::Win32::Foundation::SYSTEMTIME;
+    use windows_sys::Win32::System::Time::SystemTimeToTzSpecificLocalTime;
     let (y, m, d) = civil(secs / 86400);
     let t = secs % 86400;
-    format!(
-        "{y:04}-{m:02}-{d:02} {:02}:{:02} UTC",
-        t / 3600,
-        t % 3600 / 60
-    )
+    let utc = SYSTEMTIME {
+        wYear: y as u16,
+        wMonth: m as u16,
+        wDayOfWeek: 0,
+        wDay: d as u16,
+        wHour: (t / 3600) as u16,
+        wMinute: (t % 3600 / 60) as u16,
+        wSecond: (t % 60) as u16,
+        wMilliseconds: 0,
+    };
+    // SAFETY: plain structs in and out; a null zone means the current one.
+    let mut local: SYSTEMTIME = unsafe { std::mem::zeroed() };
+    if unsafe { SystemTimeToTzSpecificLocalTime(std::ptr::null(), &utc, &mut local) } == 0 {
+        return secs;
+    }
+    let days = days_from_civil(local.wYear.into(), local.wMonth.into(), local.wDay.into());
+    days * 86400
+        + u64::from(local.wHour) * 3600
+        + u64::from(local.wMinute) * 60
+        + u64::from(local.wSecond)
+}
+
+#[cfg(not(windows))]
+fn to_local(secs: u64) -> u64 {
+    secs
+}
+
+/// (year, month, day) → days since 1970-01-01; [`civil`] backwards.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn days_from_civil(y: i64, m: u32, d: u32) -> u64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (i64::from(m) + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + i64::from(d) - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    (era * 146_097 + doe - 719_468).max(0) as u64
 }
 
 /// `YYYY-MM-DD` today, in UTC.
@@ -742,8 +936,39 @@ fn show_backups(show: bool) {
 
 fn restore(name: String, confirmed: bool) {
     if !confirmed {
-        with(|e| e.keymap.confirm = name);
-        return render();
+        // Ask in the row, and read what the backup holds to show it.
+        let device = with(|e| {
+            e.keymap.confirm = name.clone();
+            e.keymap.preview = Some((name.clone(), None));
+            e.device.clone()
+        });
+        render();
+        if let Some(b) = backend() {
+            let n = name.clone();
+            b.call(
+                Request::BackupValue {
+                    device,
+                    name,
+                    id: "keymap".into(),
+                },
+                move |r| {
+                    let got = match r {
+                        Ok(Reply::Value {
+                            value: Value::Keymap(m),
+                        }) => Ok(m),
+                        Ok(_) => Err("the service answered something else".into()),
+                        Err(e) => Err(e),
+                    };
+                    with(|e| {
+                        if e.keymap.preview.as_ref().is_some_and(|p| p.0 == n) {
+                            e.keymap.preview = Some((n, Some(got)));
+                        }
+                    });
+                    render();
+                },
+            );
+        }
+        return;
     }
     let Some(b) = backend() else { return };
     let device = with(|e| {
@@ -1183,7 +1408,18 @@ pub fn wire(ui: &crate::MainWindow) {
     });
     a.on_restore(|name, confirmed| restore(name.to_string(), confirmed));
     a.on_restore_cancel(|| {
-        with(|e| e.keymap.confirm.clear());
+        with(|e| {
+            e.keymap.confirm.clear();
+            e.keymap.preview = None;
+        });
+        render();
+    });
+    a.on_show_older(|show| {
+        with(|e| e.keymap.show_older = show);
+        render();
+    });
+    a.on_show_code(|show| {
+        with(|e| e.keymap.show_code = show);
         render();
     });
     a.on_macro_check(|i, text| macro_check(i.max(0) as usize, &text));
@@ -1232,8 +1468,54 @@ mod tests {
     }
 
     #[test]
-    fn times_in_utc() {
-        assert_eq!(when(0), "1970-01-01 00:00 UTC");
-        assert_eq!(when(1_764_790_000), "2025-12-03 19:26 UTC");
+    fn times_read_as_days() {
+        let now = 1_764_790_000; // 2025-12-03 19:26
+        assert_eq!(when_local(now - 3600, now), "Today, 18:26");
+        assert_eq!(when_local(now - 86400, now), "Yesterday, 19:26");
+        assert_eq!(when_local(now - 5 * 86400, now), "28 Nov, 19:26");
+        assert_eq!(when_local(0, now), "1 Jan 1970, 00:00");
+        for days in [0, 59, 60, 365, 20_425] {
+            let (y, m, d) = civil(days);
+            assert_eq!(days_from_civil(y, m, d), days);
+        }
+    }
+
+    #[test]
+    fn older_copies_before_editing_fold_away() {
+        let b = |kind: &str, name: &str| BackupInfo {
+            name: name.into(),
+            kind: kind.into(),
+            taken: 0,
+        };
+        let all = [
+            b("before-edit", "b5"),
+            b("manual", "m1"),
+            b("before-edit", "b4"),
+            b("before-edit", "b3"),
+            b("before-edit", "b2"),
+            b("before-edit", "b1"),
+            b("original", "original"),
+        ];
+        let (shown, older) = visible_backups(&all, false);
+        let names: Vec<&str> = shown.iter().map(|b| b.name.as_str()).collect();
+        assert_eq!(names, ["b5", "m1", "b4", "b3", "original"]);
+        assert_eq!(older, 2);
+        assert_eq!(visible_backups(&all, true).0.len(), 7);
+    }
+
+    #[test]
+    fn a_restore_says_what_goes_back() {
+        let now = vec![vec![1, 2, 3], vec![4, 5, 6]];
+        let backup = vec![vec![1, 9, 3], vec![7, 5, 8]];
+        let d = differences(&now, &backup);
+        assert_eq!(d, [(0, 1, 2, 9), (1, 0, 4, 7), (1, 2, 6, 8)]);
+        assert_eq!(
+            differences_text(&d, 2),
+            "3 keys go back: 1 on Layer 0, 2 on Layer 1. Changed keys are outlined on the keyboard."
+        );
+        assert_eq!(
+            differences_text(&[], 2),
+            "The keymap already matches this backup."
+        );
     }
 }

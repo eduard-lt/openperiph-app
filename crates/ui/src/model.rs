@@ -1136,7 +1136,10 @@ mod tests {
 
     #[test]
     fn sidebar_names_drop_the_maker() {
-        assert_eq!(short_name("Razer Basilisk V3 Pro", Some("Razer")), "Basilisk V3 Pro");
+        assert_eq!(
+            short_name("Razer Basilisk V3 Pro", Some("Razer")),
+            "Basilisk V3 Pro"
+        );
         assert_eq!(short_name("RAZER Basilisk", Some("Razer")), "Basilisk");
         // Not a word of its own, or nothing left: kept.
         assert_eq!(short_name("Razerblade 15", Some("Razer")), "Razerblade 15");

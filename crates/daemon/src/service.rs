@@ -949,6 +949,9 @@ impl Service {
             Request::RestoreBackup { device, name } => {
                 self.to_worker(&device, reply, |r| Command::Restore(name, r))
             }
+            Request::BackupValue { device, name, id } => {
+                self.to_worker(&device, reply, |r| Command::BackupValue(name, id, r))
+            }
             other => return Some((other, reply)),
         }
         None
@@ -972,7 +975,8 @@ impl Service {
                 | Command::Set(_, _, r)
                 | Command::Backups(r)
                 | Command::Backup(r)
-                | Command::Restore(_, r) => r,
+                | Command::Restore(_, r)
+                | Command::BackupValue(_, _, r) => r,
                 Command::Apply(_) => return,
             };
             reply.err(format!("'{device}' is not available"));
@@ -2786,7 +2790,7 @@ mod tests {
                     proptest::sample::select(&[
                         "GetSettings", "Get", "Set", "UseProfile", "NewProfile", "RenameProfile",
                         "DeleteProfile", "RemoveModule", "InspectModule", "ListBackups", "Backup",
-                        "RestoreBackup", "RemoveDefinition", "ListDevices", "Hello",
+                        "RestoreBackup", "BackupValue", "RemoveDefinition", "ListDevices", "Hello",
                     ][..]),
                     proptest::sample::select(&["m1", "d1", "", "nope", "m1 "][..]),
                     ".{0,8}",

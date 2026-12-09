@@ -544,6 +544,11 @@ pub trait Device: Send {
     fn restore(&mut self, _name: &str) -> Result<()> {
         bail!("this device has nothing to restore")
     }
+    /// One setting as a backup holds it, in the same form [`Device::get`]
+    /// gives (so the window can show what a restore would change).
+    fn backup_value(&mut self, _name: &str, _id: &str) -> Result<Value> {
+        bail!("this device has no backups to look at")
+    }
 }
 
 // ---------------------------------------------------------------------------

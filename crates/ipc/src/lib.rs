@@ -182,6 +182,13 @@ pub enum Request {
         device: String,
         name: String,
     },
+    /// One setting as a backup holds it (answers with a value), to show
+    /// what restoring it would change.
+    BackupValue {
+        device: String,
+        name: String,
+        id: String,
+    },
 }
 
 // ---------------------------------------------------------------------------

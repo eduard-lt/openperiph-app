@@ -636,6 +636,24 @@ fn restoring_the_original_puts_keys_and_macros_back() {
 }
 
 #[test]
+fn a_backup_shows_its_keymap_as_get_gives_it() {
+    let mut rig = Rig::new("peek", Fw::qk75(), Some(QK75));
+    let first = rig.keymap();
+    let mut map = first.clone();
+    let i = rig.key_index(2, 1);
+    map[0][i] = 0x29;
+    rig.kb.set(KEYMAP, Value::Keymap(map.clone())).unwrap();
+    // The original holds the keymap from before the change, in keys order.
+    assert_eq!(
+        rig.kb.backup_value("original", KEYMAP).unwrap(),
+        Value::Keymap(first)
+    );
+    assert_eq!(rig.kb.get(KEYMAP).unwrap(), Value::Keymap(map));
+    assert!(rig.kb.backup_value("original", MACROS).is_err());
+    assert!(rig.kb.backup_value("nope", KEYMAP).is_err());
+}
+
+#[test]
 fn a_backup_from_other_firmware_is_refused() {
     let mut rig = Rig::new("otherfw", Fw::qk75(), Some(QK75));
     rig.kb.backup().unwrap();
