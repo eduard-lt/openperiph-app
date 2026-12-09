@@ -321,6 +321,20 @@ pub struct Service {
     /// False while another user's session has the console: devices are
     /// left to that user's service until this session gets it back.
     active: bool,
+    /// The change the overlay shows now, while it shows.
+    burst: Option<Burst>,
+}
+
+/// Rapid changes made on a device (DPI button pressed three times) show as
+/// one overlay, updated in place: it keeps the setting that started it, and
+/// "was" is the value from before the first press.
+#[derive(Debug)]
+struct Burst {
+    device: String,
+    setting: String,
+    first: Option<Value>,
+    /// The overlay hides at this time unless another change comes.
+    until: Instant,
 }
 
 impl Service {
@@ -346,6 +360,7 @@ impl Service {
             events,
             waker,
             rescan: None,
+            burst: None,
             awaiting_monitors: None,
             next_worker: 0,
             subscribers: HashMap::new(),
@@ -659,7 +674,32 @@ impl Service {
                     .enabled
                     .load(std::sync::atomic::Ordering::Relaxed);
                 if source == ChangeSource::Device && watching {
-                    if let Some(descriptor) = descriptor {
+                    let now = Instant::now();
+                    let shown = self
+                        .burst
+                        .as_ref()
+                        .filter(|b| b.device == device && now < b.until);
+                    let (show, previous) = match shown {
+                        // The next press: same overlay, first "was".
+                        Some(b) if b.setting == setting => (true, b.first.clone()),
+                        // Another watched setting of the same device moved
+                        // with it (the DPI stage with the DPI): the UI hears
+                        // of it, the overlay keeps showing the first.
+                        Some(_) => (false, previous),
+                        None => {
+                            self.burst = Some(Burst {
+                                device: device.clone(),
+                                setting: setting.clone(),
+                                first: previous.clone(),
+                                until: now,
+                            });
+                            (true, previous)
+                        }
+                    };
+                    if let (true, Some(b)) = (show, self.burst.as_mut()) {
+                        b.until = now + crate::osd::CHANGE_HOLD;
+                    }
+                    if let (true, Some(descriptor)) = (show, descriptor) {
                         let alert = Alert::Changed {
                             device: device.clone(),
                             name: e.info.name.clone(),
@@ -1526,7 +1566,13 @@ mod tests {
             self.0.lock().unwrap().push(format!("{title} | {body}"));
         }
         fn overlay(&mut self, alert: &Alert) {
-            let (title, body) = alert.text();
+            let (title, mut body) = alert.text();
+            if let Alert::Changed {
+                previous: Some(p), ..
+            } = alert
+            {
+                body = format!("{body} (was {p})");
+            }
             self.0
                 .lock()
                 .unwrap()
@@ -2107,7 +2153,60 @@ mod tests {
         );
         h.service
             .handle(changed(ChangeSource::Device, Some(Value::Int(1600))));
-        assert_eq!(h.notes(), ["overlay: Device m1: DPI | 2200"]);
+        assert_eq!(h.notes(), ["overlay: Device m1: DPI | 2200 (was 1600)"]);
+    }
+
+    #[test]
+    fn rapid_presses_update_one_overlay_that_says_what_it_was_first() {
+        let mut h = harness(SLOW);
+        h.mice.plug("m1", None);
+        h.service.scan_all();
+        h.service
+            .settings
+            .watch
+            .enabled
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        let worker = h.service.entries[0].worker.id();
+        let changed = |setting: &str, value, previous| Event::SettingChanged {
+            worker,
+            setting: setting.into(),
+            value,
+            source: ChangeSource::Device,
+            previous: Some(previous),
+            descriptor: Some(Box::new(openperiph_ipc::Setting::new(
+                setting,
+                if setting == "dpi" { "DPI" } else { "Current stage" },
+                SettingKind::Toggle,
+            ))),
+        };
+        h.service
+            .handle(changed("dpi", Value::Int(800), Value::Int(400)));
+        // The stage moved with it: not shown over the DPI.
+        h.service.handle(changed(
+            "dpi_stage",
+            Value::Text("2".into()),
+            Value::Text("1".into()),
+        ));
+        h.service
+            .handle(changed("dpi", Value::Int(1600), Value::Int(800)));
+        assert_eq!(
+            h.notes(),
+            [
+                "overlay: Device m1: DPI | 800 (was 400)",
+                "overlay: Device m1: DPI | 1600 (was 400)",
+            ]
+        );
+        // Once the overlay has hidden, the next press starts again.
+        h.service.burst.as_mut().unwrap().until = Instant::now();
+        h.service.handle(changed(
+            "dpi_stage",
+            Value::Text("3".into()),
+            Value::Text("2".into()),
+        ));
+        assert_eq!(
+            h.notes().last().unwrap(),
+            "overlay: Device m1: Current stage | 3 (was 2)"
+        );
     }
 
     #[test]
@@ -2333,6 +2432,7 @@ mod tests {
         let watch = Watch {
             enabled: Arc::new(std::sync::atomic::AtomicBool::new(true)),
             active: Arc::new(|_| true),
+            fast: Duration::from_millis(10),
             every: Duration::from_millis(10),
         };
         let mut h = harness_with(SLOW, watch);
@@ -2359,6 +2459,7 @@ mod tests {
         let watch = Watch {
             enabled: Arc::new(std::sync::atomic::AtomicBool::new(true)),
             active: Arc::new(|_| true),
+            fast: Duration::from_millis(10),
             every: Duration::from_millis(10),
         };
         let mut h = harness_with(SLOW, watch);
@@ -2390,6 +2491,7 @@ mod tests {
         let watch = Watch {
             enabled: enabled.clone(),
             active: Arc::new(move |_| flag.load(Ordering::Relaxed)),
+            fast: Duration::from_millis(10),
             every: Duration::from_millis(10),
         };
         // A poll longer than the 2 s offline check.
