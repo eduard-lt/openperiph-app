@@ -326,6 +326,8 @@ Each `SettingKind` maps to exactly **one** component. Modules choose the kind an
 
 Planned schema fields (Phase 4) and how the UI uses them: `section` → groups rows under a heading, module order kept; `order` → order within a section; `unit` → number field suffix and value text; `description` → caption under the label; `advanced` → hidden under a "More settings" disclosure at the end of the section; `icon` → unused on rows for now (kept for the tray). Proposed addition: **`quick: bool`** — the shell shows quick settings in the tray popup (at most 4 across all devices).
 
+Example, a mouse's **Sensor** section (Razer module, `design/mockups/data.js`): DPI (Range); **DPI stages** (Choice 1–5, "The DPI button steps through these"); **Stage 1…5** (Range, each with `shown_when` on the count, so only the stages in use show); **Current stage** (Choice); Polling rate (Choice). No vendor-specific screen: stages are ordinary rows, and profiles keep them like any setting.
+
 Row states:
 
 - **Live** (default): value read from the device.
@@ -417,7 +419,9 @@ Opens on tray left-click, closes on Esc, focus loss or a second click. Battery d
 
 Mockup: `design/mockups/osd.html`. A small borderless panel (340 px, level 2 flyout surface) centred 24 px above the taskbar, where Windows 11 shows volume and brightness. Two triggers only:
 
-1. **A device changed a setting itself** (the mouse's DPI button, a headset's own sidetone button) and the module reports it as a `SettingChanged` event. Changes made from OpenPeriph's own UI never show it. Rendered by `SettingKind`, like the rows: Range → big tabular value + unit, "was …", a fill bar with min/max; Choice → value + one segment per option; Toggle → On/Off. Hides 1.6 s after the last change; each new change replaces the content and restarts the timer (rapid DPI presses don't stack).
+1. **A device changed a setting itself** (the mouse's DPI button, a headset's own sidetone button) and the module reports it as a `SettingChanged` event. Changes made from OpenPeriph's own UI never show it. Rendered by `SettingKind`, like the rows: Range → big tabular value + unit, "was …", a fill bar with min/max; Choice → value + one segment per option; Toggle → On/Off. Hides 1.6 s after the last change; each new change updates the same panel in place and restarts the timer (rapid DPI presses don't stack). It always shows the newest value; while it stays up, "was …" keeps the value from before the first press, and another setting that moved with it (the DPI stage with the DPI) updates the device page without replacing what the panel shows.
+
+   Devices that can't tell the host (the Razer's DPI button reaches Windows only on collections it keeps to itself) list those settings as *watched*, and the service reads them: every 150 ms while there was keyboard or mouse input in the last 3 s (or a watched setting just changed), every 2 s until 30 s without input, never when the PC is idle. A press shows within about 0.2 s; there is no driver.
 2. **Low battery**, once per discharge with the existing rules (threshold from Settings, re-armed by charging or +5 %). `crit` variant: red-tinted border, percentage in `crit-text`, one sentence. Stays 5 s.
 
 Header: the device's 40 px battery ring, the setting name (caption) and the device name. Hovering keeps it open; clicking opens that device in the main window. It never takes focus or steals keyboard input, and is announced to screen readers (UIA notification event, "Basilisk V3 Pro DPI 2200"). Reduced motion: no rise, just appears. Settings › Notifications: **Show alerts as** On screen / Windows (notification centre), **Show changes made on the device** (on by default).
