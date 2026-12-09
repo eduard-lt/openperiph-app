@@ -1,0 +1,21 @@
+# Filled from a release by scripts/winget-manifest.ps1; not submitted yet.
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.6.0.schema.json
+PackageIdentifier: OpenPeriph.OpenPeriph
+PackageVersion: {{VERSION}}
+InstallerType: wix
+Scope: user
+InstallModes:
+  - interactive
+  - silent
+  - silentWithProgress
+UpgradeBehavior: install
+ReleaseDate: {{RELEASE_DATE}}
+Installers:
+  - Architecture: x64
+    InstallerUrl: https://github.com/eduard-lt/openperiph-app/releases/download/v{{VERSION}}/OpenPeriph-{{VERSION}}-x64.msi
+    InstallerSha256: {{MSI_SHA256}}
+    ProductCode: '{{PRODUCT_CODE}}'
+    AppsAndFeaturesEntries:
+      - UpgradeCode: '{50EB7C81-EF32-4940-AA1A-1E245E1E9753}'
+ManifestType: installer
+ManifestVersion: 1.6.0
