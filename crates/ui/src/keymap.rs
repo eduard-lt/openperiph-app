@@ -287,6 +287,25 @@ fn label_of(k: &Keymap, code: u16) -> String {
     }
 }
 
+/// A key cap's text: a label of two or more words on two lines ("Page
+/// Down" → "Page\nDown"), split where the lines come out most even; and
+/// the characters in its longest line.
+fn cap_label(label: &str) -> (String, usize) {
+    let n = label.chars().count();
+    let best = label
+        .char_indices()
+        .filter(|(_, c)| *c == ' ')
+        .map(|(i, _)| {
+            let left = label[..i].chars().count();
+            (left.max(n - left - 1), i)
+        })
+        .min();
+    match best {
+        Some((longest, i)) if n > 5 => (format!("{}\n{}", &label[..i], &label[i + 1..]), longest),
+        _ => (label.to_owned(), n),
+    }
+}
+
 /// In words: "Space when tapped, layer 1 while held".
 fn explain(k: &Keymap, code: u16) -> String {
     let Some(t) = k.table else {
@@ -354,12 +373,14 @@ fn keymap_data(e: &Editor) -> KeymapData {
                 .and_then(|b| b.get(i))
                 .map(|c| label_of(k, *c))
                 .unwrap_or_default();
+            let (label, fit) = cap_label(&label_of(k, code));
             KeyData {
                 x: key.x,
                 y: key.y,
                 w: key.w,
                 h: key.h,
-                label: ss(label_of(k, code)),
+                label: ss(label),
+                fit: fit as i32,
                 name: ss(format!(
                     "Layer {}, {} key, {}",
                     k.layer,
@@ -381,13 +402,17 @@ fn keymap_data(e: &Editor) -> KeymapData {
             .and_then(|b| b.get(k.selected))
             .map(|c| label_of(k, *c))
             .unwrap_or_default();
+        let does = explain(k, *code);
         d.summary = ss(format!(
-            "{what} key (row {}, column {}) on layer {}: {}",
-            key.row,
-            key.col,
-            k.layer,
-            explain(k, *code)
+            "{what} key (row {}, column {}) on layer {}: {does}",
+            key.row, key.col, k.layer,
         ));
+        d.selected_name = ss(if what.is_empty() {
+            format!("Key at row {}, column {}", key.row, key.col)
+        } else {
+            what
+        });
+        d.selected_does = ss(does);
     }
     d.status = ss(&k.status);
     d.status_text = ss(&k.status_text);
@@ -1183,6 +1208,15 @@ pub fn row_summary(kind: &SettingKind, value: Option<&Value>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn key_caps_put_two_words_on_two_lines() {
+        assert_eq!(cap_label("Page Down"), ("Page\nDown".into(), 4));
+        assert_eq!(cap_label("Right Shift"), ("Right\nShift".into(), 5));
+        assert_eq!(cap_label("Delete"), ("Delete".into(), 6));
+        assert_eq!(cap_label("MO 1"), ("MO 1".into(), 4));
+        assert_eq!(cap_label("Vol Up Big"), ("Vol\nUp Big".into(), 6));
+    }
 
     #[test]
     fn sources_read_as_words() {

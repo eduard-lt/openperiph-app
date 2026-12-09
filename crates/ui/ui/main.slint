@@ -3,7 +3,7 @@
 import { Theme } from "theme.slint";
 import { Icons } from "icons.slint";
 import { SettingData, SectionData, DeviceData, ModuleData, UnknownData, OfferData, PageState, ProfileData, Actions } from "types.slint";
-import { Button, Caption, Chip, Icon, Ring, AppMark, FocusRing, TipArea, TipBubble } from "controls.slint";
+import { Button, Caption, Chip, Icon, Ring, AppMark, FocusRing, Tip, TipArea, TipBubble } from "controls.slint";
 import { SettingRow, Group } from "rows.slint";
 import { DevicePage, UnknownPage, ModulesPage, SettingsPage, CenterState, PageActions } from "pages.slint";
 import { OnboardingWindow, OnbActions, OnbDevice, OnbModule } from "onboarding.slint";
@@ -242,6 +242,8 @@ export component MainWindow inherits Window {
     }
 
     public function go(page: string, index: int) {
+        // A tooltip's control may be gone with the old page.
+        Tip.shown = false;
         root.page = page;
         root.current = index;
         root.navigate(page, index);
@@ -268,7 +270,22 @@ export component MainWindow inherits Window {
                 root.go("settings", 0);
                 return accept;
             }
+            // Keymap and Macros: back to the device page.
+            if ((root.page == "keymap" || root.page == "macros")
+                && (e.text == Key.Escape || (e.modifiers.alt && e.text == Key.LeftArrow))) {
+                KeymapActions.back();
+                return accept;
+            }
             reject
+        }
+        // The mouse's back button, anywhere a control doesn't take it.
+        TouchArea {
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.down && e.button == PointerEventButton.back
+                    && (root.page == "keymap" || root.page == "macros")) {
+                    KeymapActions.back();
+                }
+            }
         }
 
         HorizontalLayout {

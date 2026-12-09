@@ -175,8 +175,11 @@ export struct KeyData {
     y: float,
     w: float,
     h: float,
-    // What the cap shows ("Esc", "MO 1", "▽" for transparent)
+    // What the cap shows ("Esc", "MO 1", "▽" for transparent); two words
+    // go on two lines ("Page / Down")
     label: string,
+    // Characters in its longest line, for fitting the font
+    fit: int,
     // Accessible name: "Layer 1, Caps Lock key, assigned Control"
     name: string,
     transparent: bool,
@@ -215,6 +218,9 @@ export struct KeymapData {
     selected: int,
     // "Caps on layer 0 is Ctrl"
     summary: string,
+    // The selected key's card: "Caps Lock" and what it does now
+    selected-name: string,
+    selected-does: string,
     // "" | "saved" | "error" | "busy"
     status: string,
     status-text: string,
