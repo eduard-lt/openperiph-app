@@ -129,6 +129,7 @@ fn every_message_round_trips() {
             error: None,
         }),
         busy: true,
+        lighting: Vec::new(),
     };
     let requests = [
         Request::ListDevices,

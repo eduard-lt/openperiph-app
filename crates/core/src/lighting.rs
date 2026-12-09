@@ -131,7 +131,7 @@ pub fn common_effect(option: &str) -> Option<Effect> {
 }
 
 /// The option among `options` that names `effect` ([`common_effect`]).
-pub fn option_for<'a>(options: &'a [String], effect: Effect) -> Option<&'a String> {
+pub fn option_for(options: &[String], effect: Effect) -> Option<&String> {
     options.iter().find(|o| common_effect(o) == Some(effect))
 }
 

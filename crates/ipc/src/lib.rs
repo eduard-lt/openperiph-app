@@ -42,7 +42,7 @@ mod server;
 use serde::{Deserialize, Serialize};
 
 pub use client::Client;
-pub use config::{AccentChoice, AlertStyle, Config, ThemeChoice};
+pub use config::{AccentChoice, AlertStyle, AllLighting, Config, ThemeChoice};
 pub use openperiph_core::macros::MacroStep;
 pub use openperiph_core::{
     is_busy_text, parse_color, BackupInfo, Battery, CustomKey, DefinitionStatus, DeviceKind,
@@ -323,6 +323,10 @@ pub struct DeviceSummary {
     /// requests answer with an error; a rescan looks again.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub busy: bool,
+    /// Its lighting settings (those with a lighting role), descriptors
+    /// only: the window's Lighting page writes to them without reading.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lighting: Vec<Setting>,
 }
 
 /// A device's named profiles (PLAN.md Phase 5). Every change to a setting is

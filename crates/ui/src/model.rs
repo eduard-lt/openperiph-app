@@ -234,7 +234,7 @@ pub fn sections(
             order.push(&st.setting.section);
         }
     }
-    order
+    let out = order
         .into_iter()
         .map(|name| {
             let mut items: Vec<&SettingState> = states
@@ -259,9 +259,12 @@ pub fn sections(
                 } else {
                     ss("")
                 },
+                ..Default::default()
             }
         })
-        .collect()
+        .collect();
+    // Several lighting zones become one "Lighting" section.
+    crate::lighting::combine(device, states, out, enabled, rs)
 }
 
 /// The "Active profile" Choice row for a device, or `None` if it has no
@@ -346,6 +349,7 @@ fn section(title: &str, r: Vec<SettingData>) -> SectionData {
         rows: rows(r),
         more: rows(vec![]),
         foot: ss(""),
+        ..Default::default()
     }
 }
 
@@ -734,6 +738,7 @@ mod tests {
             profiles: None,
             definition: None,
             busy: false,
+            lighting: Vec::new(),
         }
     }
 

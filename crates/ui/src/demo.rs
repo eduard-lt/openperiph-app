@@ -237,6 +237,7 @@ fn dev(
         profiles: None,
         definition: None,
         busy: false,
+        lighting: Vec::new(),
     }
 }
 

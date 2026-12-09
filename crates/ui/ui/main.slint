@@ -8,6 +8,7 @@ import { SettingRow, Group } from "rows.slint";
 import { DevicePage, UnknownPage, ModulesPage, SettingsPage, CenterState, PageActions } from "pages.slint";
 import { OnboardingWindow, OnbActions, OnbDevice, OnbModule } from "onboarding.slint";
 import { KeymapPage, MacrosPage, KeymapActions } from "keymap.slint";
+import { LightingPage } from "lighting.slint";
 import { KeymapData, MacrosData, MacroSlot, KeyData, PickData, BackupData } from "types.slint";
 
 export { KeymapActions, KeymapData, MacrosData, MacroSlot, KeyData, PickData, BackupData }
@@ -170,6 +171,11 @@ export component MainWindow inherits Window {
     in property <[UnknownData]> unknown-others;
     // Settings page
     in property <[SectionData]> app-sections;
+    // The "Lighting" page (shown when a device has lighting roles).
+    in property <bool> has-lighting;
+    in property <[SettingData]> lighting-all;
+    in property <[SettingData]> lighting-devices;
+    in property <string> lighting-note;
     // A newer release found by the update check ("" = none): Settings' About
     // row and a quiet "Update" note on the Settings entry.
     in property <string> update-version;
@@ -192,19 +198,24 @@ export component MainWindow inherits Window {
         root.width - (root.narrow ? 64px : Theme.w-sidebar) - (root.narrow ? 40px : 64px));
     changed column => { Theme.row-width = self.column - 2px; }
     init => { Theme.row-width = self.column - 2px; }
-    // Sidebar entries: devices, unknown (if any), modules, settings.
-    property <int> nav-count: root.devices.length + (root.unknown.length > 0 ? 1 : 0) + 2;
+    // Sidebar entries: devices, lighting (if any), unknown (if any),
+    // modules, settings.
+    property <int> nav-lighting: root.has-lighting ? 1 : 0;
+    property <int> nav-count: root.devices.length + root.nav-lighting + (root.unknown.length > 0 ? 1 : 0) + 2;
     property <int> nav-focus: 0;
     property <bool> nav-kb;
     property <bool> device-page: root.page == "device" || root.page == "keymap" || root.page == "macros";
     property <int> nav-current: root.device-page ? root.current
-        : root.page == "unknown" ? root.devices.length
+        : root.page == "lighting" ? root.devices.length
+        : root.page == "unknown" ? root.devices.length + root.nav-lighting
         : root.page == "modules" ? root.nav-count - 2 : root.nav-count - 1;
 
     function open-nav(i: int) {
         if i < root.devices.length {
             root.go("device", i);
-        } else if root.unknown.length > 0 && i == root.devices.length {
+        } else if root.has-lighting && i == root.devices.length {
+            root.go("lighting", 0);
+        } else if root.unknown.length > 0 && i == root.devices.length + root.nav-lighting {
             root.go("unknown", 0);
         } else if i == root.nav-count - 2 {
             root.go("modules", 0);
@@ -314,13 +325,24 @@ export component MainWindow inherits Window {
                             root.go("device", i);
                         }
                     }
+                    if root.has-lighting: NavItem {
+                        icon: Icons.lightbulb;
+                        rail: root.narrow;
+                        name: "Lighting";
+                        current: root.page == "lighting";
+                        focused: sidebar.has-focus && root.nav-kb && root.nav-focus == root.devices.length;
+                        clicked => {
+                            root.nav-kb = false;
+                            root.go("lighting", 0);
+                        }
+                    }
                     if root.unknown.length > 0: NavItem {
                         icon: Icons.circle-help;
                         rail: root.narrow;
                         name: "Unknown devices";
                         count: root.unknown.length;
                         current: root.page == "unknown";
-                        focused: sidebar.has-focus && root.nav-kb && root.nav-focus == root.devices.length;
+                        focused: sidebar.has-focus && root.nav-kb && root.nav-focus == root.devices.length + root.nav-lighting;
                         clicked => {
                             root.nav-kb = false;
                             root.go("unknown", 0);
@@ -432,6 +454,11 @@ export component MainWindow inherits Window {
                                         device: root.unknown[root.current];
                                         identification: root.unknown-sections;
                                         others: root.unknown-others;
+                                    }
+                                    if root.service == "ok" && root.page == "lighting": LightingPage {
+                                        all: root.lighting-all;
+                                        devices: root.lighting-devices;
+                                        note: root.lighting-note;
                                     }
                                     if root.service == "ok" && root.page == "modules": ModulesPage {
                                         modules: root.modules;

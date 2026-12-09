@@ -218,6 +218,8 @@ struct Entry {
     offline: bool,
     /// Descriptors of the device's quick settings (asked once, at open).
     quick: Vec<openperiph_ipc::Setting>,
+    /// Descriptors of its lighting settings (asked once, at open).
+    lighting: Vec<openperiph_ipc::Setting>,
     /// Has settings that can be changed, so it has profiles.
     profiles: bool,
     /// The last apply couldn't finish; try again when the device answers.
@@ -245,6 +247,7 @@ impl Entry {
             },
             definition: self.definition.clone(),
             busy: false,
+            lighting: self.lighting.clone(),
         }
     }
 
@@ -492,6 +495,11 @@ impl Service {
             .filter(|s| s.quick)
             .map(openperiph_ipc::Setting::from)
             .collect();
+        let lighting = descriptors
+            .iter()
+            .filter(|s| s.lighting.is_some())
+            .map(openperiph_ipc::Setting::from)
+            .collect();
         let has_profiles = descriptors
             .iter()
             .any(|s| s.kind != openperiph_core::SettingKind::Info && !s.kind.stored_on_device());
@@ -513,6 +521,7 @@ impl Service {
                     battery: None,
                     offline: false,
                     quick,
+                    lighting,
                     profiles: has_profiles,
                     retry_apply: false,
                     definition,
@@ -1210,6 +1219,7 @@ fn busy_devices(
             profiles: None,
             definition: None,
             busy: true,
+            lighting: Vec::new(),
         });
     }
     out

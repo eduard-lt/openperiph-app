@@ -1,0 +1,155 @@
+// Lighting (DESIGN.md › Lighting). Modules mark their lighting rows with a
+// role (effect, colour, brightness; the zone is the section), so a device
+// with several zones gets one "Lighting" section: "All zones" rows on top,
+// today's per-zone rows under "Customise each zone". The rows themselves
+// are the generic SettingKind rows; nothing here knows a vendor.
+
+import { Theme } from "theme.slint";
+import { Icons } from "icons.slint";
+import { SettingData, SectionData, ZoneData } from "types.slint";
+import { Button, Caption, Icon } from "controls.slint";
+import { Section, Group } from "rows.slint";
+
+component Heading inherits Text {
+    font-size: Theme.fs-body;
+    font-weight: 600;
+    color: Theme.text-1;
+    x: 4px;
+}
+
+// One zone under "Customise each zone": its name and its rows.
+component ZoneBlock {
+    in property <ZoneData> data;
+    accessible-role: groupbox;
+    accessible-label: root.data.title;
+    VerticalLayout {
+        spacing: 6px;
+        Text {
+            x: 4px;
+            text: root.data.title;
+            font-size: Theme.fs-caption;
+            font-weight: 600;
+            color: Theme.text-2;
+            accessible-role: none;
+        }
+        if root.data.rows.length > 0: Group { rows: root.data.rows; }
+        if root.data.more.length > 0: Group { rows: root.data.more; }
+    }
+}
+
+// A device's lighting with several zones.
+export component LightingSection {
+    in property <SectionData> data;
+    // Starts open when the zones differ ("Mixed"), so nothing is hidden.
+    property <bool> open: root.data.zones-open;
+    accessible-role: groupbox;
+    accessible-label: root.data.title;
+    VerticalLayout {
+        spacing: 8px;
+        HorizontalLayout {
+            Heading { text: root.data.title; }
+        }
+        if root.data.rows.length > 0: Group { rows: root.data.rows; }
+        HorizontalLayout {
+            alignment: start;
+            spacing: 8px;
+            Button {
+                kind: "subtle";
+                has-icon: true;
+                icon: root.open ? Icons.chevron-down : Icons.chevron-right;
+                text: "Customise each zone";
+                label: "Customise each zone, " + (root.open ? "expanded" : "collapsed") + ": " + root.data.zones-summary;
+                clicked => { root.open = !root.open; }
+            }
+            if !root.open: Caption {
+                text: root.data.zones-summary;
+                vertical-alignment: center;
+                wrap: no-wrap;
+                overflow: elide;
+                horizontal-stretch: 1;
+                accessible-role: none;
+            }
+        }
+        if root.open: VerticalLayout {
+            spacing: 16px;
+            padding-left: 12px;
+            for z in root.data.zones: ZoneBlock { data: z; }
+        }
+        if root.data.foot != "": HorizontalLayout {
+            padding-left: 4px;
+            padding-right: 4px;
+            spacing: 6px;
+            Icon {
+                source: Icons.info;
+                size: 14px * Theme.text-scale;
+                tint: Theme.text-2;
+            }
+            Caption {
+                text: root.data.foot;
+                horizontal-stretch: 1;
+            }
+        }
+    }
+}
+
+// A device page section: lighting with zones, or an ordinary section.
+export component DeviceSection {
+    in property <SectionData> data;
+    VerticalLayout {
+        if root.data.zones.length == 0: Section { data: root.data; }
+        if root.data.zones.length > 0: LightingSection { data: root.data; }
+    }
+}
+
+// The sidebar's "Lighting" page: one effect and colour for every device
+// that follows it, and a switch per device.
+export component LightingPage {
+    in property <[SettingData]> all;
+    in property <[SettingData]> devices;
+    // Devices that can't show the chosen effect, in words ("" = none).
+    in property <string> note;
+    VerticalLayout {
+        spacing: 28px;
+        VerticalLayout {
+            spacing: 6px;
+            Text {
+                text: "Lighting";
+                font-size: Theme.fs-title;
+                font-weight: 600;
+                color: Theme.text-1;
+                accessible-role: none;
+            }
+            Caption {
+                text: "One effect and colour for every device that follows it. Each change is saved to the device’s active profile.";
+            }
+        }
+        VerticalLayout {
+            spacing: 8px;
+            accessible-role: groupbox;
+            accessible-label: "All devices";
+            Heading { text: "All devices"; }
+            Group { rows: root.all; }
+            if root.note != "": HorizontalLayout {
+                padding-left: 4px;
+                padding-right: 4px;
+                spacing: 6px;
+                Icon {
+                    source: Icons.info;
+                    size: 14px * Theme.text-scale;
+                    tint: Theme.text-2;
+                }
+                Caption {
+                    text: root.note;
+                    horizontal-stretch: 1;
+                }
+            }
+        }
+        VerticalLayout {
+            spacing: 8px;
+            accessible-role: groupbox;
+            accessible-label: "Devices";
+            Heading { text: "Devices"; }
+            Group { rows: root.devices; }
+        }
+    }
+}
