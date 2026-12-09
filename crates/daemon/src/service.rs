@@ -2175,7 +2175,11 @@ mod tests {
             previous: Some(previous),
             descriptor: Some(Box::new(openperiph_ipc::Setting::new(
                 setting,
-                if setting == "dpi" { "DPI" } else { "Current stage" },
+                if setting == "dpi" {
+                    "DPI"
+                } else {
+                    "Current stage"
+                },
                 SettingKind::Toggle,
             ))),
         };

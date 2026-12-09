@@ -186,7 +186,8 @@ impl Default for RazerModule {
             manifest: Manifest {
                 id: "razer",
                 name: "Razer",
-                description: "Razer mice: battery, charging, DPI and DPI stages, polling rate, lighting",
+                description:
+                    "Razer mice: battery, charging, DPI and DPI stages, polling rate, lighting",
                 hid: vec![HidFilter {
                     vendor_id: Some(VENDOR),
                     usage_page: Some(0x0001),
@@ -321,6 +322,25 @@ impl Mouse {
     fn write_stages(&mut self, s: &Stages) -> Result<()> {
         self.command(0x04, 0x06, 0x26, &s.args())?;
         self.stages = s.dpi;
+        Ok(())
+    }
+
+    /// Write the stages without moving the current DPI: the mouse sets it
+    /// to the current stage's on every stage write (checked on the
+    /// Basilisk V3 Pro), and editing stage 4 shouldn't change the pointer
+    /// speed someone set.
+    fn write_stages_keeping_dpi(&mut self, s: &Stages) -> Result<()> {
+        let dpi = self.dpi()?;
+        self.write_stages(s)?;
+        if self.dpi()? != dpi {
+            self.write_dpi(dpi)?;
+        }
+        Ok(())
+    }
+
+    fn write_dpi(&mut self, dpi: u16) -> Result<()> {
+        let [hi, lo] = dpi.to_be_bytes();
+        self.command(0x04, 0x05, 0x07, &[VARSTORE, hi, lo, hi, lo, 0, 0])?;
         Ok(())
     }
 
@@ -549,16 +569,16 @@ impl Device for Mouse {
         }
         match (id, value) {
             ("dpi", Value::Int(v)) => {
-                let [hi, lo] = (v.clamp(100, self.model.dpi_max) as u16).to_be_bytes();
-                self.command(0x04, 0x05, 0x07, &[VARSTORE, hi, lo, hi, lo, 0, 0])?;
+                self.write_dpi(v.clamp(100, self.model.dpi_max) as u16)?;
             }
             ("dpi_stages", v) => {
                 let count = stage_number(&v)?;
                 let mut s = self.read_stages()?;
                 s.count = count;
                 s.current = s.current.min(count);
-                self.write_stages(&s)?;
+                self.write_stages_keeping_dpi(&s)?;
             }
+            // Like the DPI button: DPI becomes that stage's.
             ("dpi_stage", v) => {
                 let current = stage_number(&v)?;
                 let mut s = self.read_stages()?;
@@ -574,7 +594,7 @@ impl Device for Mouse {
                 let mut s = self.read_stages()?;
                 s.dpi[i] = dpi;
                 if i < s.count as usize {
-                    self.write_stages(&s)?;
+                    self.write_stages_keeping_dpi(&s)?;
                 } else {
                     // Not in use: kept for when the count goes up.
                     self.stages[i] = dpi;
@@ -744,6 +764,147 @@ mod tests {
         assert!(m
             .set("polling_rate", Value::Text("8000 Hz".into()))
             .is_err());
+    }
+
+    #[test]
+    fn real_capture_with_dpi_stages() {
+        // `openperiph capture 1532:00ab` (2026-12-09): five stages, the
+        // third current, while DPI was set to 2200 from OpenPeriph. The
+        // first stage read answers busy once.
+        let mut m = mouse(include_str!("../fixtures/basilisk-v3-pro-stages.txt"));
+        m.battery().unwrap();
+        for s in m.settings() {
+            let v = m.get(s.id).unwrap();
+            let want = match s.id {
+                "dpi" => Value::Int(2200),
+                "dpi_stages" => Value::Text("5".into()),
+                "dpi_stage" => Value::Text("3".into()),
+                "dpi_stage_1" => Value::Int(400),
+                "dpi_stage_2" => Value::Int(800),
+                "dpi_stage_3" => Value::Int(1600),
+                "dpi_stage_4" => Value::Int(1800),
+                "dpi_stage_5" => Value::Int(2200),
+                _ => continue,
+            };
+            assert_eq!(v, want, "{}", s.id);
+        }
+    }
+
+    /// The stage read's answer: current stage, then the stages in use.
+    fn stages_reply(current: u8, dpi: &[u16]) -> String {
+        exchange(
+            0x04,
+            0x86,
+            0x26,
+            &[VARSTORE],
+            STATUS_OK,
+            &stage_bytes(current, dpi),
+        )
+    }
+
+    fn stage_bytes(current: u8, dpi: &[u16]) -> Vec<u8> {
+        let mut a = vec![VARSTORE, current, dpi.len() as u8];
+        for (i, d) in dpi.iter().enumerate() {
+            let [hi, lo] = d.to_be_bytes();
+            a.extend_from_slice(&[i as u8 + 1, hi, lo, hi, lo, 0, 0]);
+        }
+        a
+    }
+
+    fn stages_write(current: u8, dpi: &[u16]) -> String {
+        exchange(0x04, 0x06, 0x26, &stage_bytes(current, dpi), STATUS_OK, &[])
+    }
+
+    fn dpi_reply(dpi: u16) -> String {
+        let [hi, lo] = dpi.to_be_bytes();
+        exchange(
+            0x04,
+            0x85,
+            0x07,
+            &[VARSTORE],
+            STATUS_OK,
+            &[VARSTORE, hi, lo, hi, lo],
+        )
+    }
+
+    fn dpi_write(dpi: u16) -> String {
+        let [hi, lo] = dpi.to_be_bytes();
+        exchange(
+            0x04,
+            0x05,
+            0x07,
+            &[VARSTORE, hi, lo, hi, lo, 0, 0],
+            STATUS_OK,
+            &[],
+        )
+    }
+
+    #[test]
+    fn editing_a_stage_keeps_the_current_dpi() {
+        let three = [400, 800, 1600];
+        let mut m = mouse(
+            &[
+                // Stage 2 → 1000 while DPI is 2200 (not a stage): the mouse
+                // jumps to stage 3's 1600, so 2200 goes back.
+                stages_reply(3, &three),
+                dpi_reply(2200),
+                stages_write(3, &[400, 1000, 1600]),
+                dpi_reply(1600),
+                dpi_write(2200),
+                // Picking stage 1 moves DPI, like the button.
+                stages_reply(3, &[400, 1000, 1600]),
+                stages_write(1, &[400, 1000, 1600]),
+            ]
+            .concat(),
+        );
+        m.set("dpi_stage_2", Value::Int(1000)).unwrap();
+        m.set("dpi_stage", Value::Text("1".into())).unwrap();
+    }
+
+    #[test]
+    fn hidden_stages_keep_their_value_for_when_the_count_goes_up() {
+        let mut m = mouse(
+            &[
+                // Stage 4 set while only 3 are used: nothing written.
+                stages_reply(3, &[400, 800, 1600]),
+                // Count 4: stage 4 is the value set, current stage kept.
+                stages_reply(3, &[400, 800, 1600]),
+                dpi_reply(1600),
+                stages_write(3, &[400, 800, 1600, 5000]),
+                dpi_reply(1600),
+                // Count 2: the current stage follows.
+                stages_reply(3, &[400, 800, 1600, 5000]),
+                dpi_reply(1600),
+                stages_write(2, &[400, 800]),
+                dpi_reply(800),
+                dpi_write(1600),
+                // Stage 3 isn't on the mouse any more, but is remembered.
+                stages_reply(2, &[400, 800]),
+            ]
+            .concat(),
+        );
+        m.set("dpi_stage_4", Value::Int(5000)).unwrap();
+        m.set("dpi_stages", Value::Text("4".into())).unwrap();
+        m.set("dpi_stages", Value::Text("2".into())).unwrap();
+        assert_eq!(m.get("dpi_stage_3").unwrap(), Value::Int(1600));
+    }
+
+    #[test]
+    fn stage_rows_show_up_to_the_count() {
+        let m = mouse("");
+        let all = m.settings();
+        let row = |id: &str| all.iter().find(|s| s.id == id).unwrap().clone();
+        assert!(row("dpi_stage_1").shown_when.is_none());
+        let w = row("dpi_stage_3").shown_when.unwrap();
+        assert_eq!((w.setting, w.values), ("dpi_stages", &["3", "4", "5"][..]));
+        assert_eq!(row("dpi_stage_5").shown_when.unwrap().values, ["5"]);
+    }
+
+    #[test]
+    fn a_current_stage_past_the_count_is_refused() {
+        let mut m = mouse(&stages_reply(1, &[400, 800]));
+        let err = m.set("dpi_stage", Value::Text("4".into())).unwrap_err();
+        assert!(err.to_string().contains("2 DPI stages"), "{err}");
     }
 
     /// The effect read's answer, as the Basilisk V3 Pro gives it.
