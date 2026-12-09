@@ -5,7 +5,7 @@ version = "0.1.0"
 authors = ["OpenPeriph contributors"]
 licence = "MIT OR Apache-2.0"
 min_host = "0.1.0"
-description = "Razer mice: battery, charging, DPI, polling rate, lighting"
+description = "Razer mice: battery, charging, DPI and DPI stages, polling rate, lighting"
 ddc = false
 
 [[hid]]
