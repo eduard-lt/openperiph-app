@@ -1,0 +1,21 @@
+# OpenPeriph background service, as a systemd *user* unit (one per logged-in
+# user, like on Windows). Installed to /usr/lib/systemd/user and not enabled
+# by default, matching Windows where "Start at login" is off until chosen.
+# To start it at login:
+#
+#     systemctl --user enable --now openperiphd
+#
+# The window (openperiph-ui) also starts the service when it is not running;
+# a second copy exits at once (single-instance lock), so both can be used.
+[Unit]
+Description=OpenPeriph peripheral service (battery, settings, profiles)
+Documentation=https://github.com/eduard-lt/openperiph-app
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/openperiphd
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

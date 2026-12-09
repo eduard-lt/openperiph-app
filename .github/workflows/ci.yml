@@ -102,3 +102,92 @@ jobs:
           dotnet tool install --global wix --version 5.0.2
           wix extension add -g WixToolset.Util.wixext/5.0.2
           pwsh -NoProfile -File scripts/package-windows.ps1 -NoBuild
+
+  # The .deb and .rpm build, install, run and remove cleanly (PLAN.md
+  # Phase 10; release.yml makes the real ones the same way).
+  linux-packages:
+    runs-on: ubuntu-24.04
+    env:
+      NFPM_VERSION: "2.49.0"
+      NFPM_SHA256: "2afaa5ffb5e3493402e31e7c67a5a1fb42133e3f66fc315ca0051934125561c7"
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y libudev-dev libxkbcommon-dev libfontconfig1-dev libwayland-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release --locked -p openperiph-daemon -p openperiph-ui -p openperiph-cli
+      - name: Linked libraries (keep nfpm.yaml's depends in step)
+        run: |
+          for b in openperiphd openperiph-ui openperiph; do
+            echo "== $b"; ldd target/release/$b
+            objdump -T target/release/$b | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1
+          done
+      - name: Install nfpm
+        run: |
+          curl -fsSLo /tmp/nfpm.tar.gz "https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VERSION}/nfpm_${NFPM_VERSION}_Linux_x86_64.tar.gz"
+          echo "${NFPM_SHA256}  /tmp/nfpm.tar.gz" | sha256sum -c -
+          sudo tar -xzf /tmp/nfpm.tar.gz -C /usr/local/bin nfpm
+      - run: scripts/package-linux.sh --no-build
+      - name: Desktop entry
+        run: |
+          sudo apt-get install -y desktop-file-utils
+          desktop-file-validate packaging/linux/openperiph.desktop
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-packages
+          path: |
+            dist/*.deb
+            dist/*.rpm
+          retention-days: 7
+
+  linux-package-test:
+    needs: linux-packages
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: ubuntu:24.04
+            pattern: "*.deb"
+          - image: debian:trixie
+            pattern: "*.deb"
+          - image: fedora:latest
+            pattern: "*.rpm"
+    name: install ${{ matrix.image }}
+    runs-on: ubuntu-latest
+    container: ${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-packages
+          path: dist
+      - run: sh scripts/test-linux-package.sh dist/${{ matrix.pattern }}
+
+  # The AUR PKGBUILD builds from this checkout (in place of the tag's
+  # tarball), installs and removes with pacman.
+  aur:
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: pacman -Syu --noconfirm --needed base-devel rust
+      - name: makepkg
+        run: |
+          ver=$(sed -n 's/^pkgver=//p' packaging/linux/aur/PKGBUILD)
+          useradd -m builder
+          mkdir /tmp/aur
+          cp packaging/linux/aur/PKGBUILD packaging/linux/aur/openperiph.install /tmp/aur/
+          # The tarball GitHub would serve for the tag, made from this checkout.
+          tar --exclude=./target --exclude=./.git --transform "s|^\.|openperiph-app-$ver|" -czf "/tmp/aur/openperiph-$ver.tar.gz" .
+          chown -R builder /tmp/aur
+          cd /tmp/aur
+          su builder -c 'makepkg --printsrcinfo > .SRCINFO && cat .SRCINFO && makepkg -f --noconfirm'
+      - name: Install, check, remove
+        run: |
+          pacman -U --noconfirm /tmp/aur/openperiph-*.pkg.tar.zst
+          pacman -Ql openperiph
+          for b in openperiphd openperiph-ui openperiph; do ! ldd /usr/bin/$b | grep "not found"; done
+          useradd -m optest
+          su optest -c 'openperiph --local scan'
+          pacman -R --noconfirm openperiph
+          test ! -e /usr/bin/openperiphd && test ! -e /usr/lib/udev/rules.d/70-openperiph.rules
