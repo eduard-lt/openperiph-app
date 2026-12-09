@@ -22,6 +22,7 @@ tracing-appender = "0.2"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std", "registry"] }
 
 [build-dependencies]
+embed-resource = "3"
 resvg = { version = "0.49", default-features = false }
 
 [target.'cfg(windows)'.dependencies]

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=OpenPeriph
+GenericName=Peripheral Settings
+Comment=Battery and settings for mice, headsets, keyboards and monitors
+Exec=openperiph-ui
+Icon=openperiph
+Terminal=false
+Categories=Settings;HardwareSettings;
+Keywords=battery;mouse;headset;keyboard;monitor;DPI;brightness;
+StartupNotify=true

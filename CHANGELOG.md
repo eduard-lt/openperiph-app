@@ -1,0 +1,45 @@
+# Changelog
+
+All notable changes to OpenPeriph. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow
+[Semantic Versioning](https://semver.org/).
+
+To release: move the **Unreleased** entries under a new `## [x.y.z] - date`
+heading, set `version` in `Cargo.toml` to match, and push the tag `vx.y.z`.
+The release workflow uses that section as the release notes.
+
+## [Unreleased]
+
+First release, not tagged yet. Windows and Linux.
+
+### Added
+
+- Background service `openperiphd` with a tray icon: battery and charging for
+  every device, low-battery notifications, start with Windows, an on-screen
+  overlay for DPI and battery changes.
+- Window `openperiph-ui` (runs only while open): device pages built from each
+  device's settings, profiles, lighting, modules, app settings, onboarding.
+- Command line `openperiph`: scan, get and set settings, profiles, and
+  `capture` for recording a device's protocol.
+- Built-in support for QMK/VIA keyboards (layers, keymap editor, macros,
+  lighting), DDC/CI monitors (brightness, contrast) and standard HID battery
+  reporting.
+- Vendor modules (SteelSeries Arctis Nova 7, Razer Basilisk V3 Pro,
+  Logitech HID++ 2.0) as sandboxed WASM, installed from the signed module
+  registry.
+- Profiles per device that come back after replug, sleep and user switching.
+- Notes on running vendor apps (Synapse, G HUB, GG and others) and a
+  "device busy" state when one holds a device.
+- Windows packages: a per-user MSI (no admin rights) and a portable zip;
+  notifications under OpenPeriph's own name when installed by the MSI.
+- Linux packages: `.deb` and `.rpm` (x86_64, glibc 2.39+) and an AUR
+  PKGBUILD, with udev rules giving the logged-in user access to HID devices
+  and I2C buses for DDC/CI, a desktop entry, and a systemd user unit for the
+  service.
+
+### Not yet
+
+- Code signing (SmartScreen warns on first run).
+- macOS packages.
+- Linux: tray, hotplug and the start-at-login toggle (the service runs
+  headless there; start it at login with its systemd user unit).

@@ -13,3 +13,6 @@ anyhow.workspace = true
 openperiph-core = { workspace = true, features = ["hidapi"] }
 openperiph-builtin.workspace = true
 openperiph-ipc.workspace = true
+
+[build-dependencies]
+embed-resource = "3"

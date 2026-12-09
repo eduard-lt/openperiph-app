@@ -7,7 +7,10 @@ use std::path::Path;
 pub const GLYPH: u32 = 48;
 const NAMES: [&str; 6] = ["mouse", "keyboard", "headphones", "monitor", "cpu", "zap"];
 
+include!("../../packaging/windows/winres.rs");
+
 fn main() {
+    windows_resources("openperiphd", "OpenPeriph service");
     let icons = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ui/icons");
     let mut out = Vec::new();
     for name in NAMES {

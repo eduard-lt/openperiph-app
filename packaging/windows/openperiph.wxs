@@ -1,0 +1,118 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  OpenPeriph MSI (WiX Toolset v5). Built by scripts/package-windows.ps1:
+    wix build packaging/windows/openperiph.wxs -arch x64 -ext WixToolset.Util.wixext
+      -d Version=0.1.0 -d BinDir=<release dir> -d RepoDir=<repo root> -o OpenPeriph.msi
+
+  Per-user: installs into %LOCALAPPDATA%\Programs\OpenPeriph without admin
+  rights. User data in %APPDATA%\OpenPeriph and %LOCALAPPDATA%\OpenPeriph
+  (config, profiles, modules, logs) is never touched, also not on uninstall.
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
+  <Package Name="OpenPeriph"
+           Manufacturer="OpenPeriph"
+           Version="$(var.Version)"
+           UpgradeCode="50EB7C81-EF32-4940-AA1A-1E245E1E9753"
+           Scope="perUser"
+           Compressed="yes"
+           Language="1033">
+    <SummaryInformation Description="OpenPeriph: battery and settings for mice, headsets, keyboards and monitors" />
+
+    <!-- Upgrades (also a rebuild of the same version) replace the old copy; a downgrade is refused. -->
+    <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer version of OpenPeriph is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <!-- Apps & features entry. The icon is the app mark (make-icon.py). -->
+    <Icon Id="openperiph.ico" SourceFile="$(var.RepoDir)\packaging\windows\openperiph.ico" />
+    <Property Id="ARPPRODUCTICON" Value="openperiph.ico" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/eduard-lt/openperiph-app" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/eduard-lt/openperiph-app/issues" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+    <Property Id="ARPNOREPAIR" Value="1" />
+
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="ProgramsDir" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="OpenPeriph">
+          <Directory Id="LicensesDir" Name="licenses" />
+        </Directory>
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder" />
+
+    <!--
+      Per-user components keep an HKCU value as their key path (ICE38), so
+      the three exes and the licences share one component each.
+    -->
+    <Component Id="App" Directory="INSTALLFOLDER" Guid="7C0F5D2E-5B7B-4C3A-9B57-0B7E2F6E1A01">
+      <RegistryValue Root="HKCU" Key="Software\OpenPeriph" Name="InstallDir" Type="string" Value="[INSTALLFOLDER]" KeyPath="yes" />
+      <File Id="openperiphd.exe" Source="$(var.BinDir)\openperiphd.exe" />
+      <File Id="openperiph_ui.exe" Source="$(var.BinDir)\openperiph-ui.exe" />
+      <File Id="openperiph.exe" Source="$(var.BinDir)\openperiph.exe" />
+      <RemoveFolder Id="RemoveInstallFolder" Directory="INSTALLFOLDER" On="uninstall" />
+      <!-- %LOCALAPPDATA%\Programs only goes if it is left empty. -->
+      <RemoveFolder Id="RemoveProgramsDir" Directory="ProgramsDir" On="uninstall" />
+    </Component>
+
+    <Component Id="Licenses" Directory="LicensesDir" Guid="7C0F5D2E-5B7B-4C3A-9B57-0B7E2F6E1A02">
+      <RegistryValue Root="HKCU" Key="Software\OpenPeriph" Name="Licenses" Type="integer" Value="1" KeyPath="yes" />
+      <File Id="LICENSE_MIT" Source="$(var.RepoDir)\LICENSE-MIT" Name="LICENSE-MIT.txt" />
+      <File Id="LICENSE_APACHE" Source="$(var.RepoDir)\LICENSE-APACHE" Name="LICENSE-APACHE.txt" />
+      <File Id="LICENSE_Inter" Source="$(var.RepoDir)\crates\ui\fonts\LICENSE-Inter.txt" />
+      <File Id="LICENSE_Lucide" Source="$(var.RepoDir)\crates\ui\icons\LICENSE-Lucide.txt" />
+      <RemoveFolder Id="RemoveLicensesDir" Directory="LicensesDir" On="uninstall" />
+    </Component>
+
+    <Component Id="StartMenu" Directory="ProgramMenuFolder" Guid="7C0F5D2E-5B7B-4C3A-9B57-0B7E2F6E1A03">
+      <RegistryValue Root="HKCU" Key="Software\OpenPeriph" Name="StartMenuShortcut" Type="integer" Value="1" KeyPath="yes" />
+      <!-- The window; it offers to start the service if that is not running. -->
+      <Shortcut Id="OpenPeriphShortcut" Name="OpenPeriph"
+                Description="Battery and settings for your mice, headsets, keyboards and monitors"
+                Target="[INSTALLFOLDER]openperiph-ui.exe" WorkingDirectory="INSTALLFOLDER" />
+    </Component>
+
+    <!--
+      AppUserModelID for toasts (PLAN.md Phase 1): without it, notify-rust
+      shows them under PowerShell's id. The service uses "OpenPeriph" once
+      this key exists (crates/daemon/src/platform/windows/mod.rs).
+    -->
+    <Component Id="AppUserModelId" Directory="INSTALLFOLDER" Guid="7C0F5D2E-5B7B-4C3A-9B57-0B7E2F6E1A04">
+      <RegistryKey Root="HKCU" Key="Software\Classes\AppUserModelId\OpenPeriph">
+        <RegistryValue Name="DisplayName" Type="string" Value="OpenPeriph" KeyPath="yes" />
+      </RegistryKey>
+    </Component>
+
+    <Feature Id="Main" Title="OpenPeriph" AllowAbsent="no">
+      <ComponentRef Id="App" />
+      <ComponentRef Id="Licenses" />
+      <ComponentRef Id="StartMenu" />
+      <ComponentRef Id="AppUserModelId" />
+    </Feature>
+
+    <!--
+      Before files are replaced or removed: close the service and the window
+      (otherwise Windows Installer asks for a restart to swap the in-use exes).
+      Runs hidden; "not running" is not an error.
+    -->
+    <SetProperty Id="WixQuietExecCmdLine" Action="SetStopAppsCmd" Before="StopApps" Sequence="execute"
+                 Value="&quot;[System64Folder]taskkill.exe&quot; /F /IM openperiphd.exe /IM openperiph-ui.exe" />
+    <CustomAction Id="StopApps" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="immediate" Return="ignore" />
+
+    <!--
+      Full uninstall (not the old copy going away during an upgrade): drop
+      the "Start at login" Run value the service writes (autostart.rs).
+    -->
+    <SetProperty Id="WixQuietExecCmdLine" Action="SetRemoveRunCmd" Before="RemoveRunEntry" Sequence="execute"
+                 Value="&quot;[System64Folder]reg.exe&quot; delete HKCU\Software\Microsoft\Windows\CurrentVersion\Run /v OpenPeriph /f" />
+    <CustomAction Id="RemoveRunEntry" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="immediate" Return="ignore" />
+
+    <!-- After install or upgrade: start the service so the tray icon appears. -->
+    <CustomAction Id="LaunchService" FileRef="openperiphd.exe" ExeCommand="" Execute="immediate" Return="asyncNoWait" Impersonate="yes" />
+
+    <InstallExecuteSequence>
+      <Custom Action="StopApps" Before="InstallValidate" />
+      <Custom Action="RemoveRunEntry" After="StopApps" Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+      <Custom Action="LaunchService" After="InstallFinalize" Condition="NOT REMOVE~=&quot;ALL&quot; AND NOT OPENPERIPH_NO_LAUNCH" />
+    </InstallExecuteSequence>
+  </Package>
+</Wix>

@@ -1,0 +1,7 @@
+# Filled from a release by scripts/winget-manifest.ps1; not submitted yet.
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.version.1.6.0.schema.json
+PackageIdentifier: OpenPeriph.OpenPeriph
+PackageVersion: {{VERSION}}
+DefaultLocale: en-US
+ManifestType: version
+ManifestVersion: 1.6.0

@@ -1,0 +1,56 @@
+# AUR template for OpenPeriph (PLAN.md Phase 10). Builds from the tagged
+# source. The release workflow attaches a copy with pkgver set to the tag;
+# before pushing it to the AUR, run `updpkgsums` (fills sha256sums) and
+# `makepkg --printsrcinfo > .SRCINFO`.
+#
+# Maintainer: OpenPeriph contributors <https://github.com/eduard-lt/openperiph-app>
+
+pkgname=openperiph
+pkgver=0.1.0
+pkgrel=1
+# The git tag; differs from pkgver only for a pre-release (v0.1.0-rc.1 vs 0.1.0_rc.1).
+_tag="v$pkgver"
+pkgdesc='Battery and settings for mice, headsets, keyboards and monitors'
+arch=('x86_64' 'aarch64')
+url='https://github.com/eduard-lt/openperiph-app'
+# The app is MIT OR Apache-2.0; the window embeds Inter (OFL-1.1) and
+# Lucide icons (ISC).
+license=('MIT OR Apache-2.0' 'OFL-1.1' 'ISC')
+depends=('glibc' 'gcc-libs' 'systemd-libs' 'fontconfig')
+optdepends=(
+  'wayland: window on Wayland'
+  'libxkbcommon: keyboard input in the window'
+  'libxkbcommon-x11: window on X11'
+)
+makedepends=('cargo' 'pkgconf' 'libxkbcommon' 'wayland')
+options=('!lto' '!debug')
+install=openperiph.install
+source=("$pkgname-${_tag#v}.tar.gz::$url/archive/refs/tags/$_tag.tar.gz")
+sha256sums=('SKIP')
+
+_dir() { echo "$srcdir/openperiph-app-${_tag#v}"; }
+
+prepare() {
+  cd "$(_dir)"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "$(_dir)"
+  export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
+  cargo build --frozen --release -p openperiph-daemon -p openperiph-ui -p openperiph-cli
+}
+
+package() {
+  cd "$(_dir)"
+  local l=packaging/linux
+  install -Dm755 -t "$pkgdir/usr/bin" target/release/openperiphd target/release/openperiph-ui target/release/openperiph
+  install -Dm644 $l/70-openperiph.rules "$pkgdir/usr/lib/udev/rules.d/70-openperiph.rules"
+  install -Dm644 $l/modules-load.conf "$pkgdir/usr/lib/modules-load.d/openperiph.conf"
+  install -Dm644 $l/openperiphd.service "$pkgdir/usr/lib/systemd/user/openperiphd.service"
+  install -Dm644 $l/openperiph.desktop "$pkgdir/usr/share/applications/openperiph.desktop"
+  install -Dm644 crates/ui/icons/app-mark.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/openperiph.svg"
+  install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname" LICENSE-MIT LICENSE-APACHE \
+    crates/ui/fonts/LICENSE-Inter.txt crates/ui/icons/LICENSE-Lucide.txt
+}

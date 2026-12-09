@@ -1,3 +1,4 @@
 /target
 templates/module/target
 templates/module/Cargo.lock
+/dist

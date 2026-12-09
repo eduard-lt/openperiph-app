@@ -1,0 +1,29 @@
+# Filled from a release by scripts/winget-manifest.ps1; not submitted yet.
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.6.0.schema.json
+PackageIdentifier: OpenPeriph.OpenPeriph
+PackageVersion: {{VERSION}}
+PackageLocale: en-US
+Publisher: OpenPeriph
+PublisherUrl: https://github.com/eduard-lt/openperiph-app
+PublisherSupportUrl: https://github.com/eduard-lt/openperiph-app/issues
+PackageName: OpenPeriph
+PackageUrl: https://github.com/eduard-lt/openperiph-app
+License: MIT OR Apache-2.0
+LicenseUrl: https://github.com/eduard-lt/openperiph-app/blob/main/LICENSE-MIT
+ShortDescription: Battery and settings for mice, headsets, keyboards and monitors, in one small open-source app.
+Description: |-
+  OpenPeriph shows the battery of your wireless mice and headsets in the tray and
+  changes their settings (DPI, polling rate, sidetone, monitor brightness, keyboard
+  keymaps) without the vendors' apps. Support for each brand installs as a signed,
+  sandboxed module.
+Moniker: openperiph
+Tags:
+  - battery
+  - headset
+  - keyboard
+  - monitor
+  - mouse
+  - peripherals
+ReleaseNotesUrl: https://github.com/eduard-lt/openperiph-app/releases/tag/v{{VERSION}}
+ManifestType: defaultLocale
+ManifestVersion: 1.6.0

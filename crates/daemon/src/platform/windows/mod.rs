@@ -60,15 +60,45 @@ impl Notifier for WinNotifier {
     }
 
     fn toast(&mut self, title: &str, body: &str) {
-        let r = notify_rust::Notification::new()
-            .appname("OpenPeriph")
-            .summary(title)
-            .body(body)
-            .show();
+        let mut n = notify_rust::Notification::new();
+        n.appname("OpenPeriph").summary(title).body(body);
+        // Toasts under an unregistered app id are dropped, so ours is used
+        // only once the installer has registered it (portable copies keep
+        // PowerShell's).
+        if app_id_registered() {
+            n.app_id(APP_ID);
+        }
+        let r = n.show();
         if let Err(e) = r {
             warn!("notification failed: {e}");
         }
     }
+}
+
+/// The AppUserModelID the MSI registers under
+/// `HKCU\Software\Classes\AppUserModelId` (packaging/windows/openperiph.wxs).
+const APP_ID: &str = "OpenPeriph";
+
+fn app_id_registered() -> bool {
+    use windows_sys::Win32::Foundation::ERROR_SUCCESS;
+    use windows_sys::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_SZ};
+    let key = wide(&format!(r"Software\Classes\AppUserModelId\{APP_ID}"));
+    let value = wide("DisplayName");
+    let mut size = 0u32;
+    // SAFETY: NUL-terminated UTF-16 strings that outlive the call; no data
+    // buffer, so only the size is written.
+    let r = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            key.as_ptr(),
+            value.as_ptr(),
+            RRF_RT_REG_SZ,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut size,
+        )
+    };
+    r == ERROR_SUCCESS
 }
 
 /// Auto-reset event that wakes the loop. Closed on drop.

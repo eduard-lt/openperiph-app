@@ -1,0 +1,17 @@
+# OpenPeriph: device access for the user at the seat (installed to
+# /usr/lib/udev/rules.d by the .deb, .rpm and AUR packages).
+#
+# The `uaccess` tag makes systemd-logind give the user logged in at the
+# local seat read/write access to these nodes (an ACL, added on login and
+# removed on logout or user switch). Remote and other users get nothing.
+# The file sorts before 73-seat-late.rules, which applies the tag.
+
+# HID devices (battery, DPI, sidetone, keyboard settings). All of them, not a
+# vendor list: vendor modules install from the registry at run time and the
+# generic HID battery works on any device.
+SUBSYSTEM=="hidraw", KERNEL=="hidraw*", TAG+="uaccess"
+
+# I2C buses, for DDC/CI monitor brightness and contrast. Needs the i2c-dev
+# kernel module, which the packages load at boot
+# (/usr/lib/modules-load.d/openperiph.conf).
+SUBSYSTEM=="i2c-dev", KERNEL=="i2c-[0-9]*", TAG+="uaccess"
