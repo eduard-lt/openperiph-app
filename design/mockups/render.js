@@ -55,7 +55,7 @@ function renderChoice(s, lid) {
   let ctl;
   if (choiceIsSegmented(opts)) {
     ctl = `<div class="segmented" role="radiogroup" aria-labelledby="${lid}">${opts
-      .map((o) => `<button role="radio" aria-checked="${o === s.value}" tabindex="${o === s.value ? 0 : -1}">${esc(o)}</button>`)
+      .map((o, i) => `<button role="radio" aria-checked="${o === s.value}" tabindex="${o === s.value || (s.value == null && i === 0) ? 0 : -1}">${esc(o)}</button>`)
       .join('')}</div>`;
   } else {
     ctl = `<span class="select"><select aria-labelledby="${lid}">${opts
@@ -77,7 +77,7 @@ function renderColor(s, lid) {
   return `<div class="row" data-kind="Color">${labelBlock(s, lid)}<div class="control" style="position:relative">
     <button class="swatch-btn" aria-haspopup="dialog" aria-expanded="false" aria-labelledby="${lid}"
       aria-description="Current colour ${esc(s.value)}" data-color>
-      <span class="sw" style="background:${esc(s.value)}"></span><span class="hex num">${esc(s.value)}</span>${icon('chevronDown')}</button>
+      <span class="sw${s.mixed ? ' mixed' : ''}" style="background:${s.mixed ? 'transparent' : esc(s.value)}"></span><span class="hex num">${esc(s.value)}</span>${icon('chevronDown')}</button>
   </div></div>`;
 }
 
@@ -123,6 +123,49 @@ function renderProfiles(d, mode = '', opts = {}) {
     <div class="group${opts.disabled ? ' disabled-group' : ''}">${choice}${actions}</div></section>`;
 }
 
+// Lighting (DESIGN.md › Lighting): with two or more zones (sections holding
+// settings with a lighting role), "All zones" rows on top write to every
+// zone; the zones' own rows sit under "Customise each zone", open from the
+// start when the zones differ. `settings` are the shown ones.
+const short = (n) => n.replace(/ lighting$/i, '');
+function allZones(zones) {
+  const rows = [];
+  const of = (role) => zones.flatMap((z) => z.items.filter((s) => s.lighting === role));
+  const same = (list) => list.every((s) => s.value === list[0].value);
+  const eff = of('effect');
+  if (eff.length) {
+    const opts = eff.map((s) => s.kind.Choice).reduce((a, b) => a.filter((o) => b.includes(o)));
+    const mixed = !same(eff);
+    rows.push({ mixed, label: 'Effect', kind: { Choice: opts }, value: mixed ? null : eff[0].value });
+  }
+  const col = of('color');
+  if (col.length) {
+    const mixed = !same(col);
+    rows.push({ mixed, label: 'Colour', kind: { Color: {} }, value: mixed ? 'Mixed' : col[0].value });
+  }
+  const br = of('brightness');
+  if (br.length) rows.push({ mixed: !same(br), label: 'Brightness', kind: br[0].kind, value: br[0].value, unit: br[0].unit });
+  return rows.map((r) => ({ ...r, description: r.mixed ? 'Mixed: the zones differ' : 'All zones' }));
+}
+
+function renderLighting(zones, opts) {
+  const rows = allZones(zones);
+  const open = rows.some((r) => r.mixed);
+  const hid = nextId('sec');
+  const pid = nextId('zones');
+  const names = zones.map((z, i) => (i ? short(z.name).toLowerCase() : short(z.name))).join(', ');
+  const dis = opts.disabled ? ' disabled-group' : '';
+  return `<section class="section" aria-labelledby="${hid}"><h2 id="${hid}">Lighting</h2>
+    <div class="group${dis}">${rows.map(renderSetting).join('')}</div>
+    <div class="disclosure"><button class="btn subtle" aria-expanded="${open}" aria-controls="${pid}" data-disclose>
+      ${icon(open ? 'chevronDown' : 'chevronRight')} Customise each zone</button><span class="desc"${open ? ' hidden' : ''}>${esc(names)}</span></div>
+    <div class="zones" id="${pid}"${open ? '' : ' hidden'}>${zones.map((z) => {
+      const zid = nextId('zone');
+      return `<div class="zone" role="group" aria-labelledby="${zid}"><h3 id="${zid}">${esc(short(z.name))}</h3>
+        <div class="group${dis}">${z.items.map(renderSetting).join('')}</div></div>`;
+    }).join('')}</div></section>`;
+}
+
 // Group settings by `section`, keep module order.
 function renderSections(settings, opts = {}) {
   const sections = [];
@@ -131,8 +174,10 @@ function renderSections(settings, opts = {}) {
     if (!sec) sections.push((sec = { name: s.section, items: [] }));
     sec.items.push(s);
   }
+  const zones = sections.filter((sec) => sec.items.some((s) => s.lighting));
   return sections
     .map((sec) => {
+      if (zones.length > 1 && zones.includes(sec)) return sec === zones[0] ? renderLighting(zones, opts) : '';
       const hid = nextId('sec');
       const foot = opts.foot && opts.foot[sec.name] ? `<p class="foot">${icon('info')}<span>${opts.foot[sec.name]}</span></p>` : '';
       return `<section class="section" aria-labelledby="${hid}"><h2 id="${hid}">${esc(sec.name)}</h2>
@@ -205,6 +250,13 @@ function wire(root) {
       });
     });
   });
+  root.querySelectorAll('[data-disclose]').forEach((b) => b.addEventListener('click', () => {
+    const open = b.getAttribute('aria-expanded') !== 'true';
+    b.setAttribute('aria-expanded', open);
+    b.innerHTML = `${icon(open ? 'chevronDown' : 'chevronRight')} Customise each zone`;
+    document.getElementById(b.getAttribute('aria-controls')).hidden = !open;
+    b.nextElementSibling.hidden = open;
+  }));
   root.querySelectorAll('[data-copy]').forEach((b) => b.addEventListener('click', () => {
     navigator.clipboard?.writeText(b.dataset.copy);
     b.innerHTML = icon('check');

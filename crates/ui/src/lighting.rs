@@ -145,7 +145,13 @@ pub fn all_rows(states: &[SettingState]) -> Vec<AllRow> {
         && colors.iter().any(|c| model::shown(states, c))
         && colors.iter().all(|c| c.setting.kind == SettingKind::Color)
     {
-        let value = uniform(&colors);
+        // Hidden colours (under Off, Spectrum) don't make it "Mixed".
+        let shown: Vec<&SettingState> = colors
+            .iter()
+            .copied()
+            .filter(|c| model::shown(states, c))
+            .collect();
+        let value = uniform(&shown);
         out.push(AllRow {
             mixed: value.is_none(),
             state: synthetic(
@@ -251,6 +257,7 @@ pub fn all_data(
             });
             if r.mixed && d.kind == "color" {
                 d.text = ss("Mixed");
+                d.color = slint::Color::from_argb_u8(0, 0, 0, 0);
             }
             d
         })

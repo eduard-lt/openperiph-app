@@ -111,16 +111,19 @@ export component LightingPage {
     VerticalLayout {
         spacing: 28px;
         VerticalLayout {
-            spacing: 6px;
+            spacing: 2px;
             Text {
                 text: "Lighting";
                 font-size: Theme.fs-title;
                 font-weight: 600;
                 color: Theme.text-1;
-                accessible-role: none;
+                wrap: word-wrap;
             }
-            Caption {
+            Text {
                 text: "One effect and colour for every device that follows it. Each change is saved to the device’s active profile.";
+                color: Theme.text-2;
+                font-size: Theme.fs-body;
+                wrap: word-wrap;
             }
         }
         VerticalLayout {

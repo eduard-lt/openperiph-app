@@ -375,13 +375,31 @@ While the device is busy or off the whole group is disabled like the rows (50 %)
 
 ### Lighting
 
-Lighting has no components of its own (PLAN.md Phase 5b): each lighting zone of a device is an ordinary section, named after the zone ("Logo lighting", "Scroll wheel lighting", "Underglow lighting", "Backlight"), after the device's other sections and before About. Mockup: `app.html#device/basilisk`. A zone has up to three rows, only those the device supports:
+Lighting has no row components of its own (PLAN.md Phase 5b): every lighting control is an ordinary SettingKind row. Modules mark each lighting setting with a **lighting role** (`SettingDescriptor::lighting` in crates/core: effect, colour or brightness); the zone is the setting's section ("Logo lighting", "Scroll wheel lighting", "Underglow lighting", "Backlight"). The window groups by role, never by vendor or by guessing from names. A module without roles (built before them) shows its zones as ordinary sections. A zone has up to three rows, only those the device supports:
 
-1. **Effect**: a ChoiceRow, normally segmented: Off · Static · Breathing · Spectrum (a device may offer fewer).
+1. **Effect**: a ChoiceRow, normally segmented: Off · Static · Breathing · Spectrum (a device may offer fewer, or its own names).
 2. **Colour**: a ColorRow, shown only while the effect uses it (Static, Breathing); under Off and Spectrum the row is hidden, since a control that does nothing reads as broken. Hidden, the colour is kept (and saved in the profile) and comes back with Static or Breathing. The row appears and disappears in place, without moving focus off the Effect row. It never switches the effect by itself. In the schema this is `SettingDescriptor::shown_when` (crates/core): any setting can be shown only for some values of another.
-3. **Brightness**: a RangeRow 0–100 %.
+3. **Brightness**: a RangeRow (0–100 %, or the device's own range).
 
-A white-only device (G610) gets Effect and Brightness, no Colour. A device that can't report its lighting (G610) shows the usual "last set" footnote under each zone. A device with no brightness control (G502 HERO) gets Effect and Colour only. Mockups: `app.html#device/g610`, `#device/g502`.
+**One device, several zones.** A device with two or more zones gets one **Lighting** section where its first zone was, after its other sections and before About. Mockup: `app.html#device/basilisk`.
+
+- On top, one group of **All zones** rows: Effect, Colour, Brightness, each writing the same value to every zone that has it. The description under the label says "All zones".
+  - Effect offers the effects every zone has. Brightness appears only when every zone has the same range. Colour appears while some zone shows its colour.
+  - When the zones differ, the row's description says "Mixed: the zones differ"; Effect then has no option selected and Colour shows an empty swatch and "Mixed". Choosing a value makes them the same. Hidden colours (a zone on Spectrum) don't count.
+- Below, a subtle disclosure button **Customise each zone** (chevron right/down) with the zones' names after it in caption text ("Logo, scroll wheel, underglow"). Open, it shows each zone as a small caption heading ("Logo") over its own group of today's rows, indented 12 px. It **starts open when the zones differ**, so nothing is hidden or overwritten without the user seeing it; otherwise it starts closed. A change in a zone updates the All zones rows in place.
+- A device with **one zone** keeps it as an ordinary section, named after the zone (QwertyKey75: "Backlight").
+
+**One lighting for every device.** When at least one device has lighting roles, the sidebar shows **Lighting** (lightbulb icon) after the devices, before Unknown devices. Mockup: `app.html#lighting`. The page has:
+
+- Title "Lighting" and one sentence: "One effect and colour for every device that follows it. Each change is saved to the device’s active profile."
+- **All devices**: Effect (the common effects Off · Static · Breathing · Spectrum that some device has) and Colour (hidden under Off and Spectrum, like a zone's).
+- **Devices**: one ToggleRow per device with lighting, named after the device, described "Follows all-device lighting" when on and "Own lighting" when off. Turning it on applies the current choice to that device at once.
+
+A change writes the effect and colour to every zone of every device that follows, as ordinary changes, so each lands in that device's active profile; brightness is left to each device. Effects are matched by their common names (Static ↔ Solid, Breathing ↔ Breathe, Spectrum ↔ Cycle all or Rainbow; crates/core `lighting::common_effect`). A following device without the chosen effect keeps its own, and a caption under All devices names it ("QwertyKey75 has no Spectrum effect, so it keeps its own."). **Changing a device's own lighting on its page turns its switch off**, so the two never fight. The choice and the switches live in `config.toml` (`[lighting]`: `effect`, `color`, `follow`); a device not listed follows.
+
+**Accessibility.** The Lighting section and each zone are groups named after their heading. The disclosure is one button whose name includes its state and the zones ("Customise each zone, collapsed: Logo, scroll wheel, underglow"); Enter or Space toggles it, and the zone rows follow it in tab order. All zones rows are read like any row, description included ("Effect, Mixed: the zones differ"). No new colours: headings use `text-2` caption text and rows the usual tokens, so the contrast table above covers them.
+
+A white-only device (G610) gets Effect and Brightness, no Colour. A device that can't report its lighting (G610) shows the usual "last set" footnote, under the Lighting section. A device with no brightness control (G502 HERO) gets Effect and Colour only. Mockups: `app.html#device/g610`, `#device/g502`.
 
 Lighting rows are never quick settings, and the tray popup doesn't show them. Profiles remember them like any setting, so a zone switched off in the "Work" profile comes back off.
 
