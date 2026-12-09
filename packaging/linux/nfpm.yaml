@@ -76,6 +76,11 @@ contents:
     dst: /usr/share/icons/hicolor/scalable/apps/openperiph.svg
     file_info: { mode: 0644 }
 
+  # Owned by the package, so removing it removes the directory (rpm leaves
+  # directories it does not own).
+  - dst: /usr/share/licenses/openperiph
+    type: dir
+    file_info: { mode: 0755 }
   - src: LICENSE-MIT
     dst: /usr/share/licenses/openperiph/LICENSE-MIT
     file_info: { mode: 0644 }
