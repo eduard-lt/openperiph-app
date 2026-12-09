@@ -45,6 +45,94 @@ export component Caption inherits Text {
     wrap: word-wrap;
 }
 
+// Tooltips (DESIGN.md › Components › Tooltip). Slint has none built in, so
+// a control that wants one reports its text and where it is here, and the
+// window draws one bubble on top of everything (`TipBubble`).
+export global Tip {
+    in-out property <string> text;
+    // Centre-bottom of the control, in window coordinates.
+    in-out property <length> x;
+    in-out property <length> y;
+    in-out property <bool> shown;
+    // Which control owns it, so a stale hide doesn't hide another's tip.
+    in-out property <int> owner;
+    in-out property <int> next-id: 1;
+    public function show(id: int, text: string, x: length, y: length) {
+        self.owner = id;
+        self.text = text;
+        self.x = x;
+        self.y = y;
+        self.shown = text != "";
+    }
+    public function hide(id: int) {
+        if self.owner == id { self.shown = false; }
+    }
+}
+
+// Shows a tooltip for its parent after a short hover, or at once on
+// keyboard focus. Put it inside the control (it fills it and lets clicks
+// through: it only watches).
+export component TipArea {
+    in property <string> text;
+    // The control is hovered (its own TouchArea) or has keyboard focus.
+    in property <bool> hovered;
+    in property <bool> focused;
+    property <int> id;
+    init => {
+        self.id = Tip.next-id;
+        Tip.next-id += 1;
+    }
+    function place() {
+        Tip.show(self.id, self.text, self.absolute-position.x + self.width / 2,
+            self.absolute-position.y + self.height + 6px);
+    }
+    changed focused => {
+        if self.focused && self.text != "" { self.place(); } else if !self.hovered { Tip.hide(self.id); }
+    }
+    changed hovered => {
+        if !self.hovered && !self.focused { Tip.hide(self.id); }
+    }
+    changed text => {
+        if Tip.owner == self.id && Tip.shown { self.place(); }
+    }
+    Timer {
+        interval: 500ms;
+        running: root.hovered && root.text != "" && !(Tip.shown && Tip.owner == root.id);
+        triggered => { root.place(); }
+    }
+}
+
+// The one tooltip bubble; each window draws it last, over everything.
+export component TipBubble {
+    in property <length> window-width;
+    property <length> w: min(tip-text.preferred-width + 16px, 320px);
+    x: Math.clamp(Tip.x - self.w / 2, 4px, root.window-width - self.w - 4px);
+    y: Tip.y;
+    width: self.w;
+    height: tip-text.preferred-height + 10px;
+    visible: Tip.shown;
+    accessible-role: none;
+    Rectangle {
+        border-radius: 5px;
+        background: Theme.high-contrast ? Theme.hc-canvas : Theme.text-1;
+        border-width: Theme.high-contrast ? 1px : 0;
+        border-color: Theme.hc-canvas-text;
+        drop-shadow-blur: 8px;
+        drop-shadow-offset-y: 2px;
+        drop-shadow-color: Theme.shadow-flyout;
+    }
+    tip-text := Text {
+        x: 8px;
+        width: root.width - 16px;
+        text: Tip.text;
+        color: Theme.high-contrast ? Theme.hc-canvas-text : Theme.group;
+        font-size: Theme.fs-caption;
+        wrap: word-wrap;
+        vertical-alignment: center;
+        accessible-role: none;
+    }
+}
+
 export component Button {
     in property <string> text;
     in property <image> icon;
@@ -55,21 +143,27 @@ export component Button {
     in property <bool> icon-only;
     // Accessible name when it differs from the text (icon-only buttons).
     in property <string> label;
+    // Tooltip: by default an icon-only button shows its name; a disabled
+    // button can say why it's disabled (`disabled-tip`).
+    in property <string> tip: root.icon-only ? root.label : "";
+    in property <string> disabled-tip;
     callback clicked;
 
     property <bool> kb-focus;
-    property <color> fill: !root.enabled ? Theme.group
-        : root.kind == "primary" ? (ta.pressed ? Theme.accent-pressed : ta.has-hover ? Theme.accent-hover : Theme.accent)
-        : root.kind == "standard" ? (ta.pressed ? Theme.pressed : ta.has-hover ? Theme.group.mix(Theme.text-1, 0.96) : Theme.group)
-        : (ta.pressed ? Theme.pressed : ta.has-hover ? Theme.hover : transparent);
+    property <bool> hot: ta.has-hover && root.enabled;
+    property <color> fill: !root.enabled ? (root.kind == "standard" ? Theme.control : transparent)
+        : root.kind == "primary" ? (ta.pressed ? Theme.accent-pressed : root.hot ? Theme.accent-hover : Theme.accent)
+        : root.kind == "standard" ? (ta.pressed ? Theme.control-pressed : root.hot ? Theme.control-hover : Theme.control)
+        : (ta.pressed ? Theme.pressed : root.hot ? Theme.hover : transparent);
     property <color> ink: root.kind == "primary" ? Theme.on-accent : root.kind == "danger" ? Theme.crit-text : Theme.text-1;
 
     height: Theme.h-control;
     min-width: root.icon-only ? Theme.h-control : 0;
     max-width: root.icon-only ? Theme.h-control : 10000px;
-    opacity: root.enabled ? 1 : 0.45;
+    opacity: root.enabled ? 1 : 0.4;
     accessible-role: button;
     accessible-label: root.label != "" ? root.label : root.text;
+    accessible-description: !root.enabled ? root.disabled-tip : "";
     accessible-enabled: root.enabled;
     accessible-action-default => { root.clicked(); }
     forward-focus: fs;
@@ -87,8 +181,8 @@ export component Button {
         Rectangle {
             border-radius: Theme.r-control;
             background: root.fill;
-            border-width: (root.kind == "standard" || Theme.high-contrast) ? 1px : 0;
-            border-color: Theme.stroke-layer;
+            border-width: (root.kind == "standard" || root.kind == "primary" || Theme.high-contrast) ? 1px : 0;
+            border-color: root.kind == "primary" ? (Theme.high-contrast ? Theme.hc-highlight : root.fill.darker(0.12)) : Theme.control-stroke;
             animate background { duration: Theme.fast; }
             HorizontalLayout {
                 padding-left: root.icon-only ? 0 : 14px;
@@ -109,13 +203,20 @@ export component Button {
                     overflow: elide;
                 }
             }
+            // Enabled even when the button isn't, so a disabled button can
+            // still explain itself on hover.
             ta := TouchArea {
-                enabled: root.enabled;
                 mouse-cursor: default;
                 clicked => {
+                    if !root.enabled { return; }
                     root.kb-focus = false;
                     root.clicked();
                 }
+            }
+            TipArea {
+                text: root.enabled ? root.tip : (root.disabled-tip != "" ? root.disabled-tip : root.tip);
+                hovered: ta.has-hover;
+                focused: fs.has-focus && root.kb-focus;
             }
         }
     }

@@ -4,7 +4,7 @@
 import { Theme } from "theme.slint";
 import { Icons } from "icons.slint";
 import { SettingData, SectionData, Actions } from "types.slint";
-import { Button, Caption, Icon, Switch, Slider, NumberField, Segmented, MenuButton, FocusRing } from "controls.slint";
+import { Button, Caption, Icon, Switch, Slider, NumberField, Segmented, MenuButton, FocusRing, Spinner } from "controls.slint";
 
 component Label {
     in property <SettingData> data;
@@ -12,11 +12,42 @@ component Label {
     horizontal-stretch: 1;
     VerticalLayout {
         alignment: center;
-        Text {
-            text: root.data.label;
-            color: Theme.text-1;
-            font-size: Theme.fs-body;
-            wrap: word-wrap;
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: root.data.label;
+                color: Theme.text-1;
+                font-size: Theme.fs-body;
+                wrap: word-wrap;
+                horizontal-stretch: 0;
+            }
+            // Saving feedback (DESIGN.md › Row states): no Save buttons, so
+            // the row says when the device has taken a change.
+            if root.data.status != "": HorizontalLayout {
+                spacing: 5px;
+                horizontal-stretch: 1;
+                accessible-role: AccessibleRole.text;
+                accessible-label: root.data.label + ": " + root.data.status;
+                if root.data.pending: VerticalLayout {
+                    alignment: center;
+                    Spinner { size: 12px * Theme.text-scale; }
+                }
+                if !root.data.pending: Icon {
+                    source: Icons.check;
+                    size: 14px * Theme.text-scale;
+                    tint: Theme.ok-text;
+                    y: (parent.height - self.height) / 2;
+                }
+                Text {
+                    text: root.data.status;
+                    color: root.data.pending ? Theme.text-3 : Theme.ok-text;
+                    font-size: Theme.fs-caption;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    accessible-role: none;
+                }
+            }
+            if root.data.status == "": Rectangle { horizontal-stretch: 1; }
         }
         if root.data.description != "": Caption {
             text: root.data.description;

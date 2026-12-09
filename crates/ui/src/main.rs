@@ -117,6 +117,11 @@ struct State {
     current: usize,
     /// The device whose settings are shown, and its settings once loaded.
     settings: Option<(String, Option<Loaded>)>,
+    /// Settings last read from each device while the window is open, so a
+    /// page visited again shows them at once while they're read again.
+    cache: HashMap<String, Vec<SettingState>>,
+    /// The shown settings came from `cache` and are being read again.
+    refreshing: bool,
     rows: RowState,
     app_rows: RowState,
     /// The device page's Profile group: editing state and last error.
@@ -436,6 +441,7 @@ fn render_device_page() {
             _ => vec![],
         };
         ui.set_profile(model::profile_data(&d, &s.profile, enabled));
+        ui.set_refreshing(s.refreshing && state.state != "loading");
         ui.set_page_state(state);
         ui.set_sections(model(sections));
         ui.set_about(model(model::about(&d)));
@@ -927,7 +933,14 @@ fn load_device(index: usize) {
     let Some(id) = STATE.with(|s| {
         let mut s = s.borrow_mut();
         let id = s.devices.get(index)?.id.clone();
-        s.settings = Some((id.clone(), None));
+        // Keep what the page showed (with any changes made on it) for the
+        // next visit.
+        if let Some((prev, Some(Ok(states)))) = s.settings.take() {
+            s.cache.insert(prev, states);
+        }
+        let cached = s.cache.get(&id).cloned();
+        s.refreshing = cached.is_some();
+        s.settings = Some((id.clone(), cached.map(Ok)));
         s.rows = RowState::default();
         s.profile = ProfileUi::default();
         s.definition = DefinitionUi::default();
@@ -952,7 +965,10 @@ fn load_device(index: usize) {
             let mut s = s.borrow_mut();
             match &mut s.settings {
                 Some((cur, slot)) if *cur == id => {
+                    // A read that failed after a cached one worked: keep
+                    // showing the error (the values may be stale).
                     *slot = Some(r);
+                    s.refreshing = false;
                     true
                 }
                 _ => false,
@@ -984,10 +1000,10 @@ fn set_value(device: &str, id: &str, value: Value) {
             st.value.replace(value.clone())
         };
         s.rows.failed.remove(id);
+        s.rows.saved.retain(|x| x != id);
         Some(prev)
     });
     let Some(previous) = previous else { return };
-    refresh_row(device, id);
 
     // One write at a time per setting; while one is out, keep only the newest.
     let busy = STATE.with(|s| {
@@ -1004,10 +1020,14 @@ fn set_value(device: &str, id: &str, value: Value) {
             }
         }
     });
+    refresh_row(device, id);
     if !busy {
         send(key, value, previous);
     }
 }
+
+/// How long "Saved to …" stays beside a row after a write.
+const SAVED_FOR: Duration = Duration::from_millis(1500);
 
 fn send(key: (String, String), value: Value, previous: Option<Value>) {
     let Some(b) = backend() else { return };
@@ -1043,11 +1063,38 @@ fn send(key: (String, String), value: Value, previous: Option<Value>) {
                     }
                 }
             }
+            if r.is_ok() && queued.is_none() {
+                let to = s
+                    .devices
+                    .iter()
+                    .find(|d| d.id == key.0)
+                    .and_then(|d| d.profiles.as_ref())
+                    .map(|p| p.active.clone())
+                    .unwrap_or_default();
+                s.rows.saved_to = to;
+                if !s.rows.saved.contains(&key.1) {
+                    s.rows.saved.push(key.1.clone());
+                }
+            }
             queued
         });
         match next {
             Some(v) => send(key, v, previous),
-            None => refresh_row(&key.0, &key.1),
+            None => {
+                refresh_row(&key.0, &key.1);
+                let (device, id) = key;
+                slint::Timer::single_shot(SAVED_FOR, move || {
+                    let gone = STATE.with(|s| {
+                        let mut s = s.borrow_mut();
+                        let before = s.rows.saved.len();
+                        s.rows.saved.retain(|x| *x != id);
+                        before != s.rows.saved.len()
+                    });
+                    if gone {
+                        refresh_row(&device, &id);
+                    }
+                });
+            }
         }
     });
 }
@@ -1100,6 +1147,7 @@ fn on_event(e: Event) {
             // another definition): its settings may differ, so read them.
             STATE.with(|s| {
                 let mut s = s.borrow_mut();
+                s.cache.remove(&device.id);
                 if s.settings.as_ref().is_some_and(|x| x.0 == device.id) {
                     s.settings = None;
                 }

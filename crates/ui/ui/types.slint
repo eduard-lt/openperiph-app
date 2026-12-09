@@ -41,6 +41,8 @@ export struct SettingData {
     enabled: bool,
     // A write is on its way
     pending: bool,
+    // Beside the label: "Applying…", "Saved to Default" or ""
+    status: string,
     // Inline error under the row ("The mouse didn't accept the change.")
     failed: string,
     // Tray: the device's name, shown under the label
@@ -59,6 +61,8 @@ export struct SectionData {
 export struct DeviceData {
     id: string,
     name: string,
+    // The name without the maker in front, for the sidebar
+    short: string,
     maker: string,
     // "Mouse" | "Keyboard" | "Headset" | "Monitor" | "Receiver" | "Other"
     kind: string,

@@ -46,6 +46,8 @@ component SectionTitle inherits Text {
 export component DeviceHeader {
     in property <DeviceData> device;
     in property <bool> stale;
+    // Shown from the last read while it's read again
+    in property <bool> refreshing;
     in property <int> crit-at: 15;
     HorizontalLayout {
         spacing: 20px;
@@ -75,28 +77,10 @@ export component DeviceHeader {
                 wrap: word-wrap;
                 accessible-role: AccessibleRole.text;
             }
-            HorizontalLayout {
-                spacing: 0;
-                alignment: start;
-                Text {
-                    text: (root.device.maker != "" ? root.device.maker + " · " : "") + root.device.kind + " · ";
-                    color: Theme.text-2;
-                    font-size: Theme.fs-body;
-                    vertical-alignment: center;
-                }
-                Text {
-                    text: root.device.module;
-                    color: Theme.text-2;
-                    font-family: Theme.mono;
-                    font-size: Theme.fs-code;
-                    vertical-alignment: center;
-                }
-                Text {
-                    text: " module";
-                    color: Theme.text-2;
-                    font-size: Theme.fs-body;
-                    vertical-alignment: center;
-                }
+            Text {
+                text: (root.device.maker != "" ? root.device.maker + " · " : "") + root.device.kind;
+                color: Theme.text-2;
+                font-size: Theme.fs-body;
             }
             HorizontalLayout {
                 padding-top: 4px;
@@ -137,6 +121,22 @@ export component DeviceHeader {
                     kind: "warn";
                     text: "Battery getting low";
                 }
+                if root.refreshing: HorizontalLayout {
+                    spacing: 6px;
+                    accessible-role: AccessibleRole.text;
+                    accessible-label: "Updating settings";
+                    VerticalLayout {
+                        alignment: center;
+                        Spinner { size: 12px * Theme.text-scale; }
+                    }
+                    Text {
+                        text: "Updating…";
+                        color: Theme.text-3;
+                        font-size: Theme.fs-caption;
+                        vertical-alignment: center;
+                        accessible-role: none;
+                    }
+                }
             }
         }
     }
@@ -147,6 +147,7 @@ export component DeviceHeader {
 // name field or a delete confirmation.
 component ProfileSection {
     in property <ProfileData> data;
+    property <bool> single: !root.data.can-delete;
     accessible-role: groupbox;
     accessible-label: "Profile";
     VerticalLayout {
@@ -160,12 +161,58 @@ component ProfileSection {
             VerticalLayout {
                 padding-top: 1px;
                 padding-bottom: 1px;
-                SettingRow { data: root.data.choice; }
-                Rectangle {
+                // One profile (most people): one row, no picker with a single
+                // choice and no Delete that can't be used.
+                if root.single: HorizontalLayout {
+                    padding-left: 16px;
+                    padding-right: 12px;
+                    padding-top: 10px;
+                    padding-bottom: 10px;
+                    spacing: 12px;
+                    min-height: Theme.h-row;
+                    opacity: root.data.enabled ? 1 : 0.45;
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 1;
+                        Text {
+                            text: "Profile: " + root.data.active;
+                            color: Theme.text-1;
+                            font-size: Theme.fs-body;
+                            wrap: word-wrap;
+                            accessible-role: AccessibleRole.text;
+                        }
+                        Caption { text: root.data.choice.description; }
+                    }
+                    if root.data.mode == "": VerticalLayout {
+                        alignment: center;
+                        HorizontalLayout {
+                            spacing: 4px;
+                            Button {
+                                kind: "subtle";
+                                has-icon: true;
+                                icon: Icons.plus;
+                                text: "New profile";
+                                enabled: root.data.enabled;
+                                clicked => { PageActions.profile-mode(root.data.device, "new"); }
+                            }
+                            Button {
+                                kind: "subtle";
+                                has-icon: true;
+                                icon: Icons.pencil;
+                                icon-only: true;
+                                label: "Rename " + root.data.active;
+                                enabled: root.data.enabled;
+                                clicked => { PageActions.profile-mode(root.data.device, "rename"); }
+                            }
+                        }
+                    }
+                }
+                if !root.single: SettingRow { data: root.data.choice; }
+                if !root.single || root.data.mode != "": Rectangle {
                     height: 1px;
                     background: Theme.stroke-divider;
                 }
-                if root.data.mode == "": HorizontalLayout {
+                if root.data.mode == "" && !root.single: HorizontalLayout {
                     padding: 8px;
                     padding-left: 12px;
                     spacing: 4px;
@@ -193,8 +240,8 @@ component ProfileSection {
                         has-icon: true;
                         icon: Icons.trash-2;
                         text: "Delete";
-                        label: root.data.can-delete ? "Delete " + root.data.active : "Delete (a device always keeps one profile)";
-                        enabled: root.data.enabled && root.data.can-delete;
+                        label: "Delete " + root.data.active;
+                        enabled: root.data.enabled;
                         clicked => { PageActions.profile-mode(root.data.device, "delete"); }
                     }
                 }
@@ -340,6 +387,7 @@ component SkeletonRow {
 
 export component DevicePage {
     in property <DeviceData> device;
+    in property <bool> refreshing;
     in property <[SectionData]> sections;
     in property <PageState> state;
     in property <[SectionData]> about;
@@ -354,6 +402,7 @@ export component DevicePage {
         spacing: 28px;
         DeviceHeader {
             device: root.device;
+            refreshing: root.refreshing;
             stale: root.state.state == "error";
             crit-at: root.crit-at;
         }

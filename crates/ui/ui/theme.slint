@@ -44,6 +44,13 @@ export global Theme {
     out property <color> hover: high-contrast ? transparent : dark ? #ffffff0f : #1a1c220d;
     out property <color> pressed: high-contrast ? transparent : dark ? #ffffff1a : #1a1c2217;
     out property <color> selected: high-contrast ? hc-canvas : dark ? #30344A : #E3E6F7;
+    // Standard buttons and fields (Windows 11 control fill): a step lighter
+    // than the group they sit on in dark, a soft edge in light, so they read
+    // as controls on any surface.
+    out property <color> control: high-contrast ? hc-canvas : dark ? #343843 : #FFFFFF;
+    out property <color> control-hover: high-contrast ? hc-canvas : dark ? #3C404C : #F3F4F8;
+    out property <color> control-pressed: high-contrast ? hc-canvas : dark ? #2F323B : #EAECF1;
+    out property <color> control-stroke: high-contrast ? hc-button-text : dark ? #4A4E5A : #D3D6DF;
     out property <color> segment-on: high-contrast ? hc-canvas : dark ? #3A3E49 : #FFFFFF;
     out property <color> stroke-layer: high-contrast ? hc-canvas-text : dark ? #31343D : #E1E4EC;
     out property <color> stroke-divider: high-contrast ? hc-canvas-text : dark ? #353843 : #ECEEF3;
