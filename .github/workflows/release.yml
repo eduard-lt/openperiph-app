@@ -110,9 +110,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $tag = "${{ github.ref_name }}"
-          $notes = "Windows: MSI (per-user, no admin) and portable zip. Unsigned for now: SmartScreen warns on first run.`n`nThe winget manifest for this version is attached; it is not submitted yet."
+          $version = "${{ steps.version.outputs.version }}"
+          # This version's CHANGELOG.md section, if there is one.
+          $changelog = Get-Content CHANGELOG.md -Raw
+          $section = if ($changelog -match "(?ms)^## \[$([regex]::Escape($version))\][^\n]*\n(.*?)(?=^## \[|\z)") { $Matches[1].Trim() }
+          if (-not $section) { "::warning::CHANGELOG.md has no [$version] section" }
+          $notes = "$section`n`n---`nWindows: MSI (per-user, no admin) and portable zip. Unsigned for now: SmartScreen warns on first run. The winget manifest for this version is attached; it is not submitted yet.".Trim()
           $ghArgs = @($tag, "--draft", "--title", "OpenPeriph $tag", "--notes", $notes)
           if ($tag -match '-') { $ghArgs += "--prerelease" }
           $ghArgs += (Get-ChildItem dist/*.msi, dist/*.zip, dist/SHA256SUMS.txt).FullName
-          gh release create @args
+          gh release create @ghArgs
           if ($LASTEXITCODE) { throw "gh release create failed" }

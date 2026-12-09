@@ -253,11 +253,11 @@ Measured 2026-12-04 (release): service binary 7.83 MB of its 8 MB budget (7.81 b
 - [x] Release workflow (`.github/workflows/release.yml`): a `v*` tag checks it against the Cargo.toml version, builds the release binaries, MSI, zip, checksums and winget manifest, and attaches them to a **draft** GitHub release; `workflow_dispatch` builds them as an artifact only. CI's Windows job builds the packages too
 - [x] `scripts/install-local.ps1`: dev install (build release, stop the running service, copy the exes to the MSI's folder, start it)
 - [ ] Code signing (SignPath, free for open source): waits for the SignPath application; marked as disabled TODO steps in `release.yml` (exes before packaging, then the MSI)
-- [ ] Installer and exe icon: there is no `.ico` yet (Open questions 2), so the shortcut and Apps & features show the default icon
+- [x] App icon: the app mark as `packaging/windows/openperiph.ico` (drawn by `make-icon.py`), in the three exes with version info (`packaging/windows/winres.rs`, +30 KB on the service) and in Apps & features. A final icon is still Open questions 2
 - [ ] Linux: `.deb`, `.rpm`, AUR; ship udev rules for hidraw access; Flatpak later (hidraw access is difficult there)
 - [ ] macOS: `.dmg`, notarisation (needs an Apple developer account), Input Monitoring permission prompt
 - [ ] Optional update check (off by default): compares GitHub release version, never downloads silently
-- [ ] Release process: changelog, semver, signed artifacts (semver tags and the draft release are done; changelog and signing are not)
+- [ ] Release process: changelog, semver, signed artifacts. `CHANGELOG.md` (Keep a Changelog) gives the tag's release notes, tags are checked against the Cargo.toml version; signing is not done
 
 **Done when:** v1.0 installs on all three OSes from official packages.
 

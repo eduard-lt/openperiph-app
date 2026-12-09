@@ -23,7 +23,9 @@
     <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer version of OpenPeriph is already installed." />
     <MediaTemplate EmbedCab="yes" />
 
-    <!-- Apps & features entry. -->
+    <!-- Apps & features entry. The icon is the app mark (make-icon.py). -->
+    <Icon Id="openperiph.ico" SourceFile="$(var.RepoDir)\packaging\windows\openperiph.ico" />
+    <Property Id="ARPPRODUCTICON" Value="openperiph.ico" />
     <Property Id="ARPURLINFOABOUT" Value="https://github.com/eduard-lt/openperiph-app" />
     <Property Id="ARPHELPLINK" Value="https://github.com/eduard-lt/openperiph-app/issues" />
     <Property Id="ARPNOMODIFY" Value="1" />
