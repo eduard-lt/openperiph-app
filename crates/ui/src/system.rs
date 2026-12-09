@@ -46,10 +46,25 @@ pub fn color(c: [u8; 3]) -> slint::Color {
 
 /// Where the service keeps its logs (same rules as the service's `Paths`).
 pub fn logs_dir() -> Option<PathBuf> {
+    local_dir().map(|d| d.join("logs"))
+}
+
+/// Machine-local state (the service's `Paths::local_dir`): `OPENPERIPH_HOME`,
+/// else the platform's local data folder + `OpenPeriph`.
+pub fn local_dir() -> Option<PathBuf> {
     if let Some(home) = std::env::var_os("OPENPERIPH_HOME") {
-        return Some(PathBuf::from(home).join("logs"));
+        return Some(PathBuf::from(home));
     }
-    std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("OpenPeriph").join("logs"))
+    let base = if cfg!(windows) {
+        std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
+    } else if cfg!(target_os = "macos") {
+        std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Library/Application Support"))
+    } else {
+        std::env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
+    };
+    base.map(|b| b.join("OpenPeriph"))
 }
 
 /// A sibling executable (`openperiphd.exe`, `openperiph-ui.exe`).

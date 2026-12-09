@@ -22,6 +22,7 @@ mod modules;
 mod onboarding;
 mod popup;
 mod system;
+mod update;
 mod vendors;
 
 use std::cell::RefCell;
@@ -302,9 +303,11 @@ fn connected(backend: Backend, version: String) {
     }
     backend.call(Request::GetConfig, |r| {
         if let Ok(Reply::Config { config }) = r {
+            let check = config.check_updates;
             STATE.with(|s| s.borrow_mut().config = config);
             apply_appearance();
             render_app();
+            update::set_enabled(check, render_update);
         }
     });
     reload_devices(true);
@@ -636,6 +639,14 @@ fn render_app() {
         let s = s.borrow();
         ui.set_app_sections(model(model::app_sections(&s.config, &s.app_rows)));
     });
+}
+
+/// The update notice: Settings' row and the sidebar's "Update" note.
+fn render_update() {
+    let Some(ui) = window() else { return };
+    let r = update::available();
+    ui.set_update_version(ss(r.as_ref().map_or("", |r| r.version.as_str())));
+    ui.set_update_url(ss(r.as_ref().map_or("", |r| r.url.as_str())));
 }
 
 fn render_unknown(index: usize) {
@@ -1069,6 +1080,12 @@ fn set_app(id: &str, value: Value) {
         }
         refresh_row(APP, &id);
         render_sidebar();
+        if id == "check_updates" {
+            update::set_enabled(
+                STATE.with(|s| s.borrow().config.check_updates),
+                render_update,
+            );
+        }
     });
 }
 
@@ -1140,10 +1157,12 @@ fn on_event(e: Event) {
             }
         }
         Event::ConfigChanged { config } => {
+            let check = config.check_updates;
             STATE.with(|s| s.borrow_mut().config = config);
             apply_appearance();
             render_app();
             render_sidebar();
+            update::set_enabled(check, render_update);
         }
         Event::ProfilesChanged { device, profiles } => {
             let current = STATE.with(|s| {

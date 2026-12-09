@@ -517,13 +517,12 @@ pub fn app_sections(c: &Config, rs: &RowState) -> Vec<SectionData> {
         error: None,
     };
     let row = |s: SettingState| setting_data(APP, &s, true, rs);
-    let mut updates = row(toggle(
+    let updates = row(toggle(
         "check_updates",
         "Check for updates",
-        Some("Off by default. OpenPeriph never downloads anything by itself; update checks come with the first release."),
+        Some("Off by default. When on, compares versions with GitHub once a day. Never downloads by itself."),
         c.check_updates,
     ));
-    updates.enabled = false;
     vec![
         section(
             "General",

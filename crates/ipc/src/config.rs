@@ -22,8 +22,8 @@ pub struct Config {
     pub alert_style: AlertStyle,
     /// Show the overlay when a device changes a setting itself (DPI button).
     pub show_device_changes: bool,
-    /// Compare versions with GitHub once a day. Off by default (PLAN.md D9);
-    /// nothing checks yet (Phase 10).
+    /// Compare versions with GitHub once a day. Off by default (PLAN.md D9).
+    /// The UI checks (never the service) and never downloads anything.
     pub check_updates: bool,
     /// First-run setup (onboarding) was shown. Until it is, the service
     /// opens it when it starts.

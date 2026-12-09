@@ -13,6 +13,7 @@ path = "src/main.rs"
 anyhow.workspace = true
 openperiph-ipc.workspace = true
 openperiph-registry = { workspace = true, features = ["fetch"] }
+serde_json.workspace = true
 interprocess = "2"
 slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software", "accessibility", "raw-window-handle-06"] }
 raw-window-handle = "0.6"

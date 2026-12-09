@@ -1078,6 +1078,9 @@ export component SettingsPage {
     in property <[SectionData]> sections;
     in property <string> version;
     in property <bool> low;
+    // A newer release (Settings › Updates on and a check found one; "" = none)
+    in property <string> update-version;
+    in property <string> update-url;
     VerticalLayout {
         spacing: 28px;
         Title { text: "Settings"; }
@@ -1122,6 +1125,38 @@ export component SettingsPage {
                             Caption { text: "MIT or Apache-2.0. Inter (OFL) and Lucide icons (ISC) are bundled."; }
                         }
                     }
+                    if root.update-version != "": Rectangle {
+                        height: 1px;
+                        background: Theme.stroke-divider;
+                    }
+                    if root.update-version != "": HorizontalLayout {
+                        padding: 16px;
+                        padding-top: 10px;
+                        padding-bottom: 10px;
+                        spacing: 16px;
+                        min-height: Theme.h-row;
+                        VerticalLayout {
+                            alignment: center;
+                            horizontal-stretch: 1;
+                            Text {
+                                text: "OpenPeriph " + root.update-version + " is available";
+                                color: Theme.text-1;
+                                font-size: Theme.fs-body;
+                                wrap: word-wrap;
+                            }
+                            Caption { text: "Nothing was downloaded. Get it from the release page when you want it."; }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            Button {
+                                text: "Release page";
+                                label: "Open the OpenPeriph " + root.update-version + " release page";
+                                has-icon: true;
+                                icon: Icons.external-link;
+                                clicked => { Actions.open-url(root.update-url); }
+                            }
+                        }
+                    }
                     Rectangle {
                         height: 1px;
                         background: Theme.stroke-divider;
@@ -1138,7 +1173,7 @@ export component SettingsPage {
                                 color: Theme.text-1;
                                 font-size: Theme.fs-body;
                             }
-                            Caption { text: "No telemetry and no account. Nothing leaves this PC."; }
+                            Caption { text: "No telemetry and no account. Nothing leaves this PC unless you check for updates or open the module list."; }
                         }
                     }
                 }

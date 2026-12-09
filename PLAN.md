@@ -250,7 +250,7 @@ Measured 2026-12-04 (release): service binary 7.83 MB of its 8 MB budget (7.81 b
 - [ ] Windows: MSI (cargo-wix) + winget manifest + portable zip; code signing (SignPath free for open source)
 - [ ] Linux: `.deb`, `.rpm`, AUR; ship udev rules for hidraw access; Flatpak later (hidraw access is difficult there)
 - [ ] macOS: `.dmg`, notarisation (needs an Apple developer account), Input Monitoring permission prompt
-- [ ] Optional update check (off by default): compares GitHub release version, never downloads silently
+- [x] Optional update check (off by default): compares GitHub release version, never downloads silently. Settings › Updates › **Check for updates** (`check_updates`, off). Only the UI process asks (`crates/ui/src/update.rs`), never the service: when the window opens, at most once a day (`update-check.txt` next to the logs; a failed try counts too), GitHub's latest published release (drafts and pre-releases left out), compared by semver with the running version. A newer one shows "Update" on the Settings entry and an About row "OpenPeriph X is available" with **Release page**; nothing is downloaded. Off sends nothing. `OPENPERIPH_RELEASES` points it at another release URL for testing. Checked on the dev machine 2026-12-09: on (found a newer test release), cached on reopening, quiet with no release published yet (404), off (no request)
 - [ ] Release process: changelog, semver, signed artifacts
 
 **Done when:** v1.0 installs on all three OSes from official packages.
