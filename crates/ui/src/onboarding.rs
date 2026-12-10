@@ -46,6 +46,10 @@ struct State {
     installing: bool,
     finished: bool,
     service: &'static str,
+    /// The user flipped "Start with Windows" / "Low-battery alerts" on the
+    /// last step: kept even if the window is closed instead of finished.
+    login_chosen: bool,
+    alerts_chosen: bool,
 }
 
 thread_local! {
@@ -84,8 +88,24 @@ pub fn run(opts: Options) {
         render();
     });
     a.on_retry(scan);
-    a.on_set_login(|v| STATE.with(|s| s.borrow_mut().config.start_at_login = v));
-    a.on_set_alerts(|v| STATE.with(|s| s.borrow_mut().config.notifications = v));
+    // The switches show what `render` sets, so render after each change or
+    // they never move.
+    a.on_set_login(|v| {
+        STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            s.config.start_at_login = v;
+            s.login_chosen = true;
+        });
+        render();
+    });
+    a.on_set_alerts(|v| {
+        STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            s.config.notifications = v;
+            s.alerts_chosen = true;
+        });
+        render();
+    });
     STATE.with(|s| s.borrow_mut().config.notifications = true);
     render();
     scan();
@@ -98,12 +118,26 @@ pub fn run(opts: Options) {
         crate::system::style_window(ui.window(), dark, bg, fg);
         let _ = ui.run();
     }
-    // Closed (finished or not): don't open again at every start.
-    let (client, finished) = STATE.with(|s| (s.borrow().client.clone(), s.borrow().finished));
+    // Closed (finished or not): don't open again at every start, and keep
+    // the switches the user flipped.
+    let (client, finished, chosen) = STATE.with(|s| {
+        let s = s.borrow();
+        let login = s.login_chosen.then_some(s.config.start_at_login);
+        let alerts = s.alerts_chosen.then_some(s.config.notifications);
+        (s.client.clone(), s.finished, (login, alerts))
+    });
     if let (Some(c), false) = (client, finished) {
         if let Ok(mut config) = c.get_config() {
             config.onboarded = true;
-            let _ = c.set_config(config);
+            if let Some(v) = chosen.0 {
+                config.start_at_login = v;
+            }
+            if let Some(v) = chosen.1 {
+                config.notifications = v;
+            }
+            if let Err(e) = c.set_config(config) {
+                eprintln!("openperiph-ui: saving the setup choices: {e:#}");
+            }
         }
     }
     std::process::exit(0);
@@ -182,9 +216,12 @@ fn scanned(scan: Scan) {
         s.client = Some(client);
         s.service = "";
         if let Some(c) = scan.config {
-            let alerts = s.config.notifications;
+            let (alerts, login) = (s.config.notifications, s.config.start_at_login);
             s.config = c;
             s.config.notifications = s.config.notifications && alerts;
+            if s.login_chosen {
+                s.config.start_at_login = login;
+            }
         }
         s.devices = scan.devices;
         s.unknown = scan.unknown;
@@ -447,7 +484,9 @@ fn finish() {
     });
     config.onboarded = true;
     if let Some(c) = client {
-        let _ = c.set_config(config);
+        if let Err(e) = c.set_config(config) {
+            eprintln!("openperiph-ui: saving the setup choices: {e:#}");
+        }
     }
     if let Some(exe) = crate::system::sibling("openperiph-ui") {
         crate::system::allow_foreground();
