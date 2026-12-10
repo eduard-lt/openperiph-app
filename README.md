@@ -4,21 +4,43 @@ One small, open app for your mice, keyboards, headsets and monitors, from any br
 
 Vendor apps (G HUB, Synapse, GG, monitor utilities) use hundreds of MB to show a battery level and change a DPI value. OpenPeriph is a tiny background service written in Rust, with a UI that only runs while its window is open. You install support only for the hardware you own.
 
-> **Status: early development (Phase 1).** A background service with a tray icon (Windows) and a CLI. No settings window yet. See [PLAN.md](PLAN.md).
+> **Status: first release, v0.1.0 (Windows and Linux).** A background service with a tray icon, a settings window that runs only while open, and a CLI. macOS, code signing and the contributor guide come before v1.0. See [CHANGELOG.md](CHANGELOG.md) and [PLAN.md](PLAN.md).
+
+## Install
+
+Download from the [latest release](https://github.com/eduard-lt/openperiph-app/releases/latest):
+
+- **Windows (x64):** the `.msi` (installs for your user, no admin rights) or the portable `.zip`.
+- **Linux (x86_64):** the `.deb` (Ubuntu 24.04+, Debian 13+) or `.rpm` (Fedora), or build the attached AUR `PKGBUILD`. Start the service at login with `systemctl --user enable --now openperiphd`.
+
+### Windows SmartScreen warning
+
+The Windows builds are **not code-signed yet** (signing through [SignPath](https://signpath.org/), free for open source, is pending). Until then Windows doesn't know the publisher, so:
+
+- Your browser may say the file "isn't commonly downloaded". Choose **Keep** (in Edge: **…** › **Keep** › **Show more** › **Keep anyway**).
+- Running the MSI, or `openperiphd.exe` from the zip, shows "Windows protected your PC". Click **More info**, check that the file is the one you downloaded, then **Run anyway**. For the zip you can instead right-click it before extracting, **Properties** › tick **Unblock** › **OK**.
+
+To be sure the file is the one this repository built, compare its hash with `SHA256SUMS.txt` from the same release:
+
+```powershell
+Get-FileHash .\OpenPeriph-0.1.0-x64.msi   # the SHA256 must match the line in SHA256SUMS.txt
+```
+
+Every release file is built by the [release workflow](.github/workflows/release.yml) from the tagged source; nothing is built by hand.
 
 ## What works today
 
 | Device type | How | Status |
 |---|---|---|
-| QMK keyboards with VIA (any brand) | Raw HID, VIA protocol | Detect, protocol version, layers; lighting brightness on VIA v3 firmware |
+| QMK keyboards with VIA (any brand) | Raw HID, VIA protocol | Layers, keymap editor, macros, lighting (VIA v3 firmware) |
 | External monitors (any brand) | DDC/CI | Brightness, contrast |
 | Devices with standard HID battery reporting | HID Battery Strength / Battery System usages | Battery level and charging in the tray |
 | SteelSeries Arctis Nova 7 | Vendor protocol | Battery, charging, sidetone, mic volume, auto-off |
-| Razer Basilisk V3 Pro | Vendor protocol | Battery, charging, DPI, polling rate |
-| Logitech HID++ 2.0 devices (receivers and wired) | Vendor protocol | Name, battery, DPI; tested on a wired G502 HERO and G610 |
+| Razer Basilisk V3 Pro | Vendor protocol | Battery, charging, DPI and DPI stages, polling rate, lighting |
+| Logitech HID++ 2.0 devices (receivers and wired) | Vendor protocol | Name, battery, DPI, lighting; tested on a wired G502 HERO and G610 |
 | Corsair, HyperX, others | Vendor modules | Detected and suggested by `scan`; modules planned |
 
-## Try it
+## Build from source
 
 Requires a Rust toolchain (stable) with the WASM target, which the vendor modules are built for. On Linux, install `libudev-dev` first.
 

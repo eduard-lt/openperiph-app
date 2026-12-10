@@ -204,7 +204,7 @@ jobs:
           $section
 
           ---
-          Windows: MSI (per-user, no admin) and portable zip. Unsigned for now: SmartScreen warns on first run. The winget manifest for this version is attached; it is not submitted yet.
+          Windows: MSI (per-user, no admin) and portable zip. Unsigned for now (SignPath signing is pending): SmartScreen warns on first run. Click **More info** › **Run anyway**, and check the file against ``SHA256SUMS.txt``; the README's Install section has the steps. The winget manifest for this version is attached; it is not submitted yet.
 
           Linux: .deb (Ubuntu 24.04+, Debian 13+) and .rpm (Fedora), x86_64. They install udev rules giving the logged-in user access to HID devices and I2C (DDC/CI). Start the service at login with ``systemctl --user enable --now openperiphd``. The AUR PKGBUILD for this version is attached; it is not on the AUR yet.
           "@.Trim()

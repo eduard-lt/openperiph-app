@@ -84,6 +84,11 @@ tray menu, quit, and delete this folder.
 Notifications show under PowerShell's name in the portable copy; the MSI
 registers OpenPeriph's own.
 
+This build is not code-signed yet, so SmartScreen may say "Windows protected
+your PC" on first run: click More info, then Run anyway. To avoid it, right-
+click the zip before extracting, Properties, tick Unblock. Check the zip
+against SHA256SUMS.txt from the release page first.
+
 https://github.com/eduard-lt/openperiph-app
 "@ | Set-Content -Encoding utf8 (Join-Path $root "README.txt")
     $zip = Join-Path $Out "$name.zip"
