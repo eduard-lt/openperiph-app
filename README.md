@@ -59,7 +59,12 @@ Device support comes from **modules**. The UI never contains brand-specific code
 
 ## Contributing
 
-The project is very early. The most useful thing right now: run `openperiph scan` and open an issue with the output for devices you'd like supported.
+The most useful thing right now: run `openperiph scan` and open a [Support my device](https://github.com/eduard-lt/openperiph-app/issues/new?template=support-my-device.yml) issue for devices you'd like supported.
+
+- [CONTRIBUTING.md](CONTRIBUTING.md): how to set up, test and send a change
+- [Write a module](docs/writing-a-module.md): add a device, from capture to the module registry
+- [Protocol notes](docs/protocols/): what we know about each vendor's protocol
+- [Code of conduct](CODE_OF_CONDUCT.md)
 
 ## Licence
 

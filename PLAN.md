@@ -266,10 +266,10 @@ Measured 2026-12-04 (release): service binary 7.83 MB of its 8 MB budget (7.81 b
 ### Phase 11 — Community
 
 - [ ] `README.md` with screenshots, supported device list (generated from `index.json`)
-- [ ] `CONTRIBUTING.md`, code of conduct
-- [ ] "Write a module" guide: capture → decode → module → fixture tests → submit
-- [ ] Issue templates: "Support my device" (asks for `openperiph scan` output and a capture), bug report
-- [ ] Protocol notes folder (`docs/protocols/`) per vendor, written in our own words
+- [x] `CONTRIBUTING.md`, code of conduct
+- [x] "Write a module" guide: capture → decode → module → fixture tests → submit ([docs/writing-a-module.md](docs/writing-a-module.md))
+- [x] Issue templates: "Support my device" (asks for `openperiph scan` output and a capture), bug report. The Unknown device page's "Open on GitHub" opens the Support my device form
+- [x] Protocol notes folder (`docs/protocols/`) per vendor, written in our own words: Razer, SteelSeries, Logitech HID++
 
 **Done when:** an outside contributor can add a device by following the guide alone.
 
