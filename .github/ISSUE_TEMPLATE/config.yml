@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Write a module yourself
+    url: https://github.com/eduard-lt/openperiph-app/blob/main/docs/writing-a-module.md
+    about: From capture to a module in the registry, step by step.
+  - name: Report a security problem
+    url: https://github.com/eduard-lt/openperiph-app/security/advisories/new
+    about: A way around the module sandbox or signatures. Please report it privately.

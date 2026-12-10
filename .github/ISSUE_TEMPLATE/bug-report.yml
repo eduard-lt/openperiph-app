@@ -1,0 +1,78 @@
+name: Bug report
+description: Something in OpenPeriph doesn't work as it should.
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open the window
+        2. Change DPI on the Basilisk to 1600
+        3. Unplug and replug the receiver
+    validations:
+      required: true
+
+  - type: dropdown
+    id: part
+    attributes:
+      label: Where?
+      options:
+        - Tray icon or popup
+        - Settings window
+        - Command line (openperiph)
+        - Onboarding or Modules page (installing, updating)
+        - Installer or updates
+        - Background service (battery, profiles, notifications)
+        - Something else
+    validations:
+      required: true
+
+  - type: input
+    id: devices
+    attributes:
+      label: Devices involved
+      description: Model and USB id (`openperiph scan` shows it), and the module if you know it.
+      placeholder: Razer Basilisk V3 Pro, 1532:00ab, razer module 0.1.0
+
+  - type: input
+    id: version
+    attributes:
+      label: OpenPeriph version
+      description: Settings › About, or the installer you used.
+      placeholder: "0.1.0"
+    validations:
+      required: true
+
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      placeholder: Windows 11 24H2
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: vendor-apps
+    attributes:
+      label: Vendor apps
+      description: Vendor apps can change device settings behind OpenPeriph's back.
+      options:
+        - label: A vendor app (G HUB, Synapse, GG, iCUE…) was running at the time
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: |
+        Windows: `%LOCALAPPDATA%\OpenPeriph\logs`. Set `OPENPERIPH_LOG=info` and restart the
+        service for more detail. Check for serial numbers before pasting.
+      render: text

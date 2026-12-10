@@ -1,0 +1,110 @@
+name: Support my device
+description: Ask for a mouse, keyboard, headset or other device to be supported, and share what it says.
+title: "Support my device: "
+labels: ["device support"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks! The more of this you fill in, the sooner someone can write support for it.
+        Everything below only **reads** from your device; none of it changes a setting.
+        Quit the vendor app (G HUB, Synapse, GG…) before running the commands.
+
+  - type: input
+    id: device
+    attributes:
+      label: Device
+      description: Brand and model, as printed on the box. Say if it's wired, on a receiver or Bluetooth.
+      placeholder: Razer DeathAdder V3 Pro, on its 2.4 GHz receiver
+    validations:
+      required: true
+
+  - type: input
+    id: usb-id
+    attributes:
+      label: USB id (VID:PID)
+      description: From the app's Unknown device page, or the first column of `openperiph scan`.
+      placeholder: "1532:00b6"
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: wanted
+    attributes:
+      label: What would you like to control?
+      options:
+        - label: Battery level and charging
+        - label: DPI / sensitivity
+        - label: Polling rate
+        - label: Lighting
+        - label: Headset settings (sidetone, mic volume, auto-off, equaliser)
+        - label: Buttons or keys
+    validations:
+      required: false
+
+  - type: textarea
+    id: other-settings
+    attributes:
+      label: Anything else?
+      description: Other settings the vendor app has that you'd want.
+
+  - type: textarea
+    id: scan
+    attributes:
+      label: "`openperiph scan` output"
+      description: |
+        Run `openperiph scan` in a terminal and paste the lines for your device (or all of it).
+        This lists the device's HID interfaces, which is what a module talks to.
+      render: text
+      placeholder: |
+        1532:00b6 Razer DeathAdder V3 Pro  -> module 'razer' (installed)
+            if0 0001/0002, if1 0001/0006, if2 000c/0001
+    validations:
+      required: true
+
+  - type: textarea
+    id: capture
+    attributes:
+      label: Capture files
+      description: |
+        Run `openperiph capture <vid:pid> capture/` (the Unknown device page has the command to copy).
+        It records what OpenPeriph's modules read from the device and saves plain-text files.
+        If it says "No module talked to…", no module knows this device yet: that's fine, say so here.
+        **Open the files first and replace any serial number with zeros**, then drag them in here.
+        Useful extra: run it once on battery and once charging (or headset on and off).
+    validations:
+      required: false
+
+  - type: textarea
+    id: listen
+    attributes:
+      label: "`openperiph listen` output (optional)"
+      description: |
+        Run `openperiph listen <vid:pid> 30`, then within 30 seconds press the device's own buttons
+        (DPI, profile), turn it off and on, plug the cable in and out. Paste what it prints.
+      render: text
+
+  - type: textarea
+    id: usb-capture
+    attributes:
+      label: USB capture of the vendor app (optional, very helpful)
+      description: |
+        For devices nobody has decoded yet. Record the vendor app changing **one** setting at a time with
+        USBPcap + Wireshark (Windows) and attach the `.pcapng` files, named after what you changed
+        (for example `dpi-800-to-1600.pcapng`). See docs/writing-a-module.md, step 2.
+
+  - type: input
+    id: os
+    attributes:
+      label: Operating system and OpenPeriph version
+      placeholder: Windows 11 24H2, OpenPeriph 0.1.0
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Can you help?
+      options:
+        - label: I can test builds on this device
+        - label: I'd like to try writing the module myself (see docs/writing-a-module.md)
