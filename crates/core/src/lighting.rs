@@ -176,6 +176,56 @@ pub fn settings(zone: Zone, effects: &[Effect], brightness: bool) -> Vec<Setting
     out
 }
 
+/// Roles for a module that predates them (no `lighting` export): in each
+/// section, a Choice that offers at least two common effects (one of them
+/// Off or Static) is the Effect; that section's Colour settings are its
+/// Color and its first 0–100 Range is its Brightness. Sections without
+/// such a Choice get none.
+pub fn infer_roles(settings: &[SettingDescriptor]) -> Vec<(&'static str, LightingRole)> {
+    let is_effect = |d: &SettingDescriptor| match &d.kind {
+        SettingKind::Choice(o) => {
+            let known: Vec<Effect> = o.iter().filter_map(|x| common_effect(x)).collect();
+            known.len() >= 2
+                && known
+                    .iter()
+                    .any(|e| matches!(e, Effect::Off | Effect::Static))
+        }
+        _ => false,
+    };
+    let mut out = Vec::new();
+    let mut sections: Vec<&str> = Vec::new();
+    for d in settings.iter().filter(|d| is_effect(d)) {
+        if sections.contains(&d.section) {
+            continue;
+        }
+        sections.push(d.section);
+        out.push((d.id, LightingRole::Effect));
+        let same = settings
+            .iter()
+            .filter(|x| x.section == d.section && x.id != d.id);
+        for x in same
+            .clone()
+            .filter(|x| matches!(x.kind, SettingKind::Color))
+        {
+            out.push((x.id, LightingRole::Color));
+        }
+        let mut same = same;
+        if let Some(x) = same.find(|x| {
+            matches!(
+                x.kind,
+                SettingKind::Range {
+                    min: 0,
+                    max: 100,
+                    ..
+                }
+            )
+        }) {
+            out.push((x.id, LightingRole::Brightness));
+        }
+    }
+    out
+}
+
 /// A device brightness byte (0–255) as a percentage.
 pub fn byte_to_percent(b: u8) -> i64 {
     (b as i64 * 100 + 127) / 255
@@ -189,6 +239,64 @@ pub fn percent_to_byte(p: i64) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn roles_are_inferred_for_modules_without_them() {
+        let zone = |section: &'static str, effect, color, bright| Zone {
+            section,
+            effect,
+            color,
+            brightness: bright,
+        };
+        let effects = [
+            Effect::Off,
+            Effect::Static,
+            Effect::Breathing,
+            Effect::Spectrum,
+        ];
+        let mut all: Vec<SettingDescriptor> = Vec::new();
+        for z in [
+            zone(
+                "Logo lighting",
+                "logo_effect",
+                "logo_color",
+                "logo_brightness",
+            ),
+            zone(
+                "Underglow lighting",
+                "ug_effect",
+                "ug_color",
+                "ug_brightness",
+            ),
+        ] {
+            all.extend(settings(z, &effects, true));
+        }
+        let want: Vec<(&str, LightingRole)> =
+            all.iter().map(|d| (d.id, d.lighting.unwrap())).collect();
+        for d in &mut all {
+            d.lighting = None;
+        }
+        // Not lighting: a choice of sizes, a range elsewhere.
+        all.push(SettingDescriptor::new(
+            "polling",
+            "Polling rate",
+            SettingKind::Choice(vec!["125 Hz".into(), "1000 Hz".into()]),
+        ));
+        all.push(SettingDescriptor::new(
+            "volume",
+            "Volume",
+            SettingKind::Range {
+                min: 0,
+                max: 100,
+                step: 1,
+            },
+        ));
+        let mut got = infer_roles(&all);
+        got.sort_by_key(|x| x.0);
+        let mut want = want;
+        want.sort_by_key(|x| x.0);
+        assert_eq!(got, want);
+    }
 
     #[test]
     fn brightness_round_trips_every_percentage() {
