@@ -56,6 +56,10 @@
   --bg-selected: #E3E6F7;      /* sidebar selection */
   --stroke-layer: #E1E4EC;     /* layer + group outline */
   --stroke-divider: #ECEEF3;   /* between rows */
+  --control: #FFFFFF;          /* standard button fill, neutral counts */
+  --control-hover: #F3F4F8;
+  --control-pressed: #EAECF1;
+  --control-stroke: #D3D6DF;
   --stroke-control: #7E8496;   /* 3:1 boundary for inputs/switch off */
   --track: #D5D9E3;            /* slider track (thumb carries the 3:1) */
 
@@ -97,6 +101,10 @@
   --bg-selected: #30344A;
   --stroke-layer: #31343D;
   --stroke-divider: #353843;
+  --control: #343843;
+  --control-hover: #3C404C;
+  --control-pressed: #2F323B;
+  --control-stroke: #4A4E5A;
   --stroke-control: #7A7F8F;
   --track: #454956;
 

@@ -3,7 +3,7 @@
 
 import { Theme } from "theme.slint";
 import { Icons } from "icons.slint";
-import { Button, Caption, Chip, Banner, Icon, AppMark, Spinner, Switch, FocusRing } from "controls.slint";
+import { Button, Caption, Chip, Banner, Icon, AppMark, Spinner, Switch, FocusRing, TipBubble } from "controls.slint";
 
 export struct OnbDevice {
     name: string,
@@ -138,6 +138,7 @@ export component OnboardingWindow inherits Window {
     in property <[OnbDevice]> ready;
     in property <[OnbModule]> needs;
     in property <[OnbDevice]> unsupported;
+    property <bool> show-unsupported;
     // The registry couldn't be read (devices still listed)
     in property <string> registry-error;
     // "" | "connecting" | "down"
@@ -229,8 +230,11 @@ export component OnboardingWindow inherits Window {
                         if root.step == 1: VerticalLayout {
                             spacing: 20px;
                             Text {
-                                text: root.ready.length + root.needs.length + root.unsupported.length == 1 ? "We found 1 device"
-                                    : "We found " + (root.ready.length + root.needs.length + root.unsupported.length) + " devices";
+                                // Only devices OpenPeriph can work with; the rest
+                                // (virtual and vendor HIDs too) are folded below.
+                                text: root.ready.length + root.needs.length == 0 ? "No supported devices yet"
+                                    : root.ready.length + root.needs.length == 1 ? "We found 1 device"
+                                    : "We found " + (root.ready.length + root.needs.length) + " devices";
                                 font-size: Theme.fs-display;
                                 font-weight: 700;
                                 color: Theme.text-1;
@@ -275,8 +279,48 @@ export component OnboardingWindow inherits Window {
                             }
                             if root.unsupported.length > 0: VerticalLayout {
                                 spacing: 8px;
-                                GroupTitle { text: "No module yet"; }
-                                Group {
+                                other-toggle := Rectangle {
+                                    height: 32px;
+                                    border-radius: 4px;
+                                    background: other-ta.has-hover ? Theme.hover : transparent;
+                                    accessible-role: button;
+                                    accessible-label: (root.unsupported.length == 1 ? "1 other device has" : root.unsupported.length + " other devices have") + " no module yet";
+                                    accessible-description: root.show-unsupported ? "Shown" : "Hidden";
+                                    accessible-action-default => { root.show-unsupported = !root.show-unsupported; }
+                                    forward-focus: other-fs;
+                                    other-fs := FocusScope {
+                                        key-pressed(e) => {
+                                            if (e.text == " " || e.text == "\n") {
+                                                root.show-unsupported = !root.show-unsupported;
+                                                return accept;
+                                            }
+                                            reject
+                                        }
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        padding-left: 4px;
+                                        Icon {
+                                            source: root.show-unsupported ? Icons.chevron-down : Icons.chevron-right;
+                                            tint: Theme.text-2;
+                                            size: 16px;
+                                            y: (parent.height - self.height) / 2;
+                                        }
+                                        Text {
+                                            text: (root.unsupported.length == 1 ? "1 other device has" : root.unsupported.length + " other devices have") + " no module yet";
+                                            color: Theme.text-2;
+                                            font-size: Theme.fs-body;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                    other-ta := TouchArea {
+                                        clicked => {
+                                            root.show-unsupported = !root.show-unsupported;
+                                        }
+                                    }
+                                    if other-fs.has-focus: FocusRing { }
+                                }
+                                if root.show-unsupported: Group {
                                     VerticalLayout {
                                         for d[i] in root.unsupported: DeviceLine { device: d; divider: i > 0; }
                                     }
@@ -530,4 +574,5 @@ export component OnboardingWindow inherits Window {
             }
         }
     }
+    TipBubble { window-width: root.width; }
 }

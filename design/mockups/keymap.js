@@ -145,7 +145,7 @@ function pageKeymap(r) {
     ? `<p class="err" role="alert">${icon('alertCircle')}The keyboard didn’t keep the change to Del on layer 1, so it was put back. The keymap shown is what the keyboard has.</p>`
     : `<p class="saved" role="status">${icon('check')} Saved to the keyboard</p>`;
   let body = `<header class="page-header"><div class="titles">
-      <span class="sub crumbs"><a href="#device/qk75">${esc(d.name)}</a> ›</span><h1 class="title">Keymap</h1></div>
+      <a class="btn subtle back" href="#device/qk75" aria-label="Back to ${esc(d.name)}" title="Back (Esc)">${icon('chevronLeft')} ${esc(d.name)}</a><h1 class="title">Keymap</h1></div>
       <button class="btn subtle" title="Undo (Ctrl+Z)">${icon('undo')} Undo</button>
       <a class="btn" href="#keymap/qk75/backups">${icon('history')} Backups…</a></header>
     <div class="segmented layers" role="radiogroup" aria-label="Layer">${[0, 1, 2, 3].map((n) =>
@@ -206,7 +206,7 @@ function pageMacros(r) {
     <input class="textfield mono" type="text" value="${esc(m)}" placeholder="Empty" aria-label="Macro M${i}"${bad && i === 3 ? ' aria-invalid="true" aria-describedby="m-err"' : ''}>
     ${bad && i === 3 ? `<p class="err" id="m-err" role="alert">${icon('alertCircle')}A { isn’t closed. Write \\{ for a literal brace.</p>` : ''}</div>`).join('');
   return `<header class="page-header"><div class="titles">
-      <span class="sub crumbs"><a href="#device/qk75">${esc(d.name)}</a> ›</span><h1 class="title">Macros</h1>
+      <a class="btn subtle back" href="#device/qk75" aria-label="Back to ${esc(d.name)}" title="Back (Esc)">${icon('chevronLeft')} ${esc(d.name)}</a><h1 class="title">Macros</h1>
       <span class="sub">A macro types text or presses keys when you press its key (assign M0–M15 in the keymap).</span></div></header>
     <div class="meter-row"><span>142 of 1,024 bytes</span><div class="meter" role="meter" aria-valuemin="0" aria-valuemax="1024" aria-valuenow="142" aria-label="Macro memory used"><i style="width:14%"></i></div></div>
     <div class="group">${rows}</div>

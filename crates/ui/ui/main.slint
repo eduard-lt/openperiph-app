@@ -2,8 +2,8 @@
 
 import { Theme } from "theme.slint";
 import { Icons } from "icons.slint";
-import { SettingData, SectionData, DeviceData, ModuleData, UnknownData, PageState, ProfileData, Actions } from "types.slint";
-import { Button, Caption, Chip, Icon, Ring, AppMark, FocusRing } from "controls.slint";
+import { SettingData, SectionData, DeviceData, ModuleData, UnknownData, OfferData, PageState, ProfileData, Actions } from "types.slint";
+import { Button, Caption, Chip, Icon, Ring, AppMark, FocusRing, Tip, TipArea, TipBubble } from "controls.slint";
 import { SettingRow, Group } from "rows.slint";
 import { DevicePage, UnknownPage, ModulesPage, SettingsPage, CenterState, PageActions } from "pages.slint";
 import { OnboardingWindow, OnbActions, OnbDevice, OnbModule } from "onboarding.slint";
@@ -11,7 +11,7 @@ import { KeymapPage, MacrosPage, KeymapActions } from "keymap.slint";
 import { KeymapData, MacrosData, MacroSlot, KeyData, PickData, BackupData } from "types.slint";
 
 export { KeymapActions, KeymapData, MacrosData, MacroSlot, KeyData, PickData, BackupData }
-export { OnboardingWindow, OnbActions, OnbDevice, OnbModule, Theme, Actions, PageActions, SettingData, SectionData, DeviceData, ModuleData, UnknownData, PageState, ProfileData }
+export { OnboardingWindow, OnbActions, OnbDevice, OnbModule, Theme, Actions, PageActions, SettingData, SectionData, DeviceData, ModuleData, UnknownData, OfferData, PageState, ProfileData }
 
 // One sidebar entry: a battery ring (devices) or an icon (pages).
 component NavItem {
@@ -25,12 +25,25 @@ component NavItem {
     in property <DeviceData> device;
     in property <image> icon;
     in property <int> crit-at: 15;
+    // Accessible name and tooltip: the full name and the battery in words
+    // (the sidebar shows a short name, the rail none).
+    in property <string> full;
     callback clicked;
+
+    pure function battery-words() -> string {
+        if !root.is-device || !root.device.has-battery { return ""; }
+        if root.device.offline { return "off"; }
+        return root.device.percent + " %"
+            + (root.device.charging ? ", charging" : root.device.percent <= root.crit-at ? ", low battery" : "");
+    }
+    property <string> spoken: (root.full != "" ? root.full : root.name)
+        + (root.battery-words() != "" ? ", " + root.battery-words() : root.meta != "" ? ", " + root.meta : "")
+        + (root.count >= 0 ? ", " + root.count : "");
 
     min-height: 40px * Theme.text-scale;
     vertical-stretch: 0;
     accessible-role: list-item;
-    accessible-label: root.name + (root.meta != "" ? ", " + root.meta : "") + (root.count >= 0 ? ", " + root.count : "");
+    accessible-label: root.spoken;
     accessible-item-selected: root.current;
     accessible-action-default => { root.clicked(); }
 
@@ -93,13 +106,16 @@ component NavItem {
                     min-width: 20px * Theme.text-scale;
                     height: 20px * Theme.text-scale;
                     border-radius: self.height / 2;
-                    background: Theme.accent-subtle;
+                    // Neutral: a count, not an alert.
+                    background: Theme.control;
+                    border-width: 1px;
+                    border-color: Theme.control-stroke;
                     HorizontalLayout {
                         padding-left: 6px;
                         padding-right: 6px;
                         Text {
                             text: root.count;
-                            color: Theme.accent-text;
+                            color: Theme.text-2;
                             font-size: Theme.fs-caption;
                             font-weight: 600;
                             horizontal-alignment: center;
@@ -115,16 +131,25 @@ component NavItem {
             width: 16px;
             height: 16px;
             border-radius: 8px;
-            background: Theme.accent-subtle;
+            background: Theme.control;
+            border-width: 1px;
+            border-color: Theme.control-stroke;
             Text {
                 text: root.count;
-                color: Theme.accent-text;
+                color: Theme.text-2;
                 font-size: 11px;
                 font-weight: 600;
             }
         }
         ta := TouchArea {
             clicked => { root.clicked(); }
+        }
+        // In the rail the tooltip is the only name; in the full sidebar it
+        // shows the full name when the short one leaves something out.
+        TipArea {
+            text: root.rail || (root.full != "" && root.full != root.name) ? root.spoken : "";
+            hovered: ta.has-hover;
+            focused: root.focused;
         }
     }
     if root.focused: FocusRing { width: 100%; height: 100%; }
@@ -156,6 +181,8 @@ export component MainWindow inherits Window {
     in property <[SectionData]> sections;
     in property <[SectionData]> about;
     in property <PageState> page-state;
+    // The device page shows its last read while reading again
+    in property <bool> refreshing;
     in property <ProfileData> profile;
     // Device page: the keyboard-definition banner
     in property <bool> definition-busy;
@@ -165,9 +192,10 @@ export component MainWindow inherits Window {
     in property <KeymapData> keymap;
     in property <MacrosData> macros;
     in property <[MacroSlot]> macro-slots;
-    // Unknown device page: identification rows.
+    // Other devices page (no module yet): identification rows.
     in property <[SectionData]> unknown-sections;
     in property <[UnknownData]> unknown-others;
+    in property <OfferData> unknown-offer;
     // Settings page
     in property <[SectionData]> app-sections;
     // A newer release found by the update check ("" = none): Settings' About
@@ -214,6 +242,8 @@ export component MainWindow inherits Window {
     }
 
     public function go(page: string, index: int) {
+        // A tooltip's control may be gone with the old page.
+        Tip.shown = false;
         root.page = page;
         root.current = index;
         root.navigate(page, index);
@@ -240,7 +270,22 @@ export component MainWindow inherits Window {
                 root.go("settings", 0);
                 return accept;
             }
+            // Keymap and Macros: back to the device page.
+            if ((root.page == "keymap" || root.page == "macros")
+                && (e.text == Key.Escape || (e.modifiers.alt && e.text == Key.LeftArrow))) {
+                KeymapActions.back();
+                return accept;
+            }
             reject
+        }
+        // The mouse's back button, anywhere a control doesn't take it.
+        TouchArea {
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.down && e.button == PointerEventButton.back
+                    && (root.page == "keymap" || root.page == "macros")) {
+                    KeymapActions.back();
+                }
+            }
         }
 
         HorizontalLayout {
@@ -304,7 +349,8 @@ export component MainWindow inherits Window {
                         is-device: true;
                         device: d;
                         rail: root.narrow;
-                        name: d.name;
+                        name: d.short;
+                        full: d.name;
                         meta: d.has-battery && !d.offline ? d.percent + " %" : "";
                         current: root.device-page && root.current == i;
                         focused: sidebar.has-focus && root.nav-kb && root.nav-focus == i;
@@ -315,9 +361,9 @@ export component MainWindow inherits Window {
                         }
                     }
                     if root.unknown.length > 0: NavItem {
-                        icon: Icons.circle-help;
+                        icon: Icons.cpu;
                         rail: root.narrow;
-                        name: "Unknown devices";
+                        name: "Other devices";
                         count: root.unknown.length;
                         current: root.page == "unknown";
                         focused: sidebar.has-focus && root.nav-kb && root.nav-focus == root.devices.length;
@@ -412,6 +458,7 @@ export component MainWindow inherits Window {
                                     }
                                     if root.service == "ok" && root.page == "device" && root.current < root.devices.length: DevicePage {
                                         device: root.devices[root.current];
+                                        refreshing: root.refreshing;
                                         sections: root.sections;
                                         state: root.page-state;
                                         about: root.about;
@@ -432,6 +479,7 @@ export component MainWindow inherits Window {
                                         device: root.unknown[root.current];
                                         identification: root.unknown-sections;
                                         others: root.unknown-others;
+                                        offer: root.unknown-offer;
                                     }
                                     if root.service == "ok" && root.page == "modules": ModulesPage {
                                         modules: root.modules;
@@ -488,6 +536,7 @@ export component MainWindow inherits Window {
             }
         }
     }
+    TipBubble { window-width: root.width; }
 }
 
 // The tray popup (DESIGN.md › Tray popup): battery rings, quick settings,
@@ -769,4 +818,5 @@ export component TrayPopup inherits Window {
             }
         }
     }
+    TipBubble { window-width: root.width; }
 }

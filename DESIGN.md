@@ -10,6 +10,10 @@ colors:
   selected: "#E3E6F7"
   stroke-layer: "#E1E4EC"
   stroke-divider: "#ECEEF3"
+  control: "#FFFFFF"
+  control-hover: "#F3F4F8"
+  control-pressed: "#EAECF1"
+  control-stroke: "#D3D6DF"
   stroke-control: "#7E8496"
   track: "#D5D9E3"
   text-1: "#1A1C22"
@@ -40,6 +44,10 @@ colors:
   dark-selected: "#30344A"
   dark-stroke-layer: "#31343D"
   dark-stroke-divider: "#353843"
+  dark-control: "#343843"
+  dark-control-hover: "#3C404C"
+  dark-control-pressed: "#2F323B"
+  dark-control-stroke: "#4A4E5A"
   dark-stroke-control: "#7A7F8F"
   dark-track: "#454956"
   dark-text-1: "#F2F3F7"
@@ -213,6 +221,9 @@ Strategy: **restrained**. Cool-tinted neutrals (hue ≈ 230°) plus one accent. 
 | `selected` | `#E3E6F7` | `#30344A` | Selected sidebar item |
 | `stroke-layer` | `#E1E4EC` | `#31343D` | Outline of layers, groups, flyouts |
 | `stroke-divider` | `#ECEEF3` | `#353843` | Between rows |
+| `control` | `#FFFFFF` | `#343843` | Standard button fill, neutral counts; a step above `group` in dark so a button reads as a button |
+| `control-hover` / `control-pressed` | `#F3F4F8` / `#EAECF1` | `#3C404C` / `#2F323B` | Standard button hover and press |
+| `control-stroke` | `#D3D6DF` | `#4A4E5A` | Standard button and count edge (decorative: the label identifies the button) |
 | `stroke-control` | `#7E8496` | `#7A7F8F` | Boundaries that identify a control (switch off, slider thumb, field underline): ≥ 3:1 |
 | `text-1` | `#1A1C22` | `#F2F3F7` | Primary text |
 | `text-2` | `#5A5F6E` | `#B4B8C5` | Secondary text, descriptions |
@@ -243,6 +254,8 @@ Strategy: **restrained**. Cool-tinted neutrals (hue ≈ 230°) plus one accent. 
 | accent-text on accent-subtle | 5.8:1 | — |
 | ok-text / warn-text / crit-text on group | 5.4 / 5.4 / 5.9:1 | 7.1 / 7.4 / 5.5:1 |
 | stroke-control on group (UI boundary) | 3.7:1 | 3.5:1 |
+| text-1 on control (button label) | 17.0:1 | 10.6:1 |
+| text-2 on control (neutral count) | 6.4:1 | 5.9:1 |
 | warn ring / crit ring on group | 3.8:1 / 4.6:1 | 7.4:1 / 5.5:1 |
 
 Disabled content (busy, off) is exempt but stays readable at 50 % opacity and is still announced by screen readers.
@@ -275,8 +288,8 @@ All type tokens multiply by `text-scale` = Windows **Settings › Accessibility 
 - **4 px grid.** Spacing tokens 4, 8, 12, 16, 20, 24, 32, 40, 48.
 - **Main window:** default 1040 × 680, minimum 600 × 460, resizable. Title bar 40 px (Windows caption buttons 46 × 40, close hover `#C42B1C`). Sidebar 248 px on `mica`; content layer on `layer` with an 8 px top-left radius. Page content max 720 px wide, centred, padding 28/32.
 - **Narrow window (< 860 px):** the sidebar collapses to a 64 px rail of battery rings and icons; names move to tooltips and accessible names. The Windows "hide/show navigation" convention: no separate toggle needed.
-- **Sidebar order:** Devices (in discovery order, battery devices first is not enforced), then Unknown devices directly under the list, then a spacer, then Modules and Settings at the bottom (Windows NavigationView convention; nothing critical lives there).
-- **Device page:** header (72 px ring, name, maker · kind · module, battery %, state chip) → banner if any → **Profile** (devices with settings; see Profiles) → one section per schema `section`, in module order → "About this device" (module, device ID, USB ID, all copyable). 28 px between sections, 8 px between a section heading and its group.
+- **Sidebar order:** Devices (in discovery order, battery devices first is not enforced; names without the maker, "Basilisk V3 Pro", the full name in the tooltip and accessible name), then **Other devices** (devices with no module yet, with a neutral count) directly under the list, then a spacer, then Modules and Settings at the bottom (Windows NavigationView convention; nothing critical lives there).
+- **Device page:** header (72 px ring, name, maker · kind, battery %, state chip; the module is in About) → banner if any → **Profile** (devices with settings; see Profiles) → one section per schema `section`, in module order → "About this device" (module, device ID, USB ID, all copyable). 28 px between sections, 8 px between a section heading and its group.
 - **Setting row:** min 56 px, padding 10 × 16, label + optional description on the left, control right-aligned. Range rows stack: label and number field on the first line, slider full width below.
 - **Tray popup:** 360 px wide, anchored 12 px above the taskbar's right end, max height = screen − 72 px with internal scrolling and a sticky footer. Order: Battery (rings 40 px) → Profiles (only devices with two or more) → Quick settings → Also connected → footer (Open OpenPeriph).
 - **Onboarding:** its own 760 × 600 window, stepper (Scan · Devices · Modules · Permissions · Done), content column padding 24/64, footer with Back / primary on the right.
@@ -334,6 +347,8 @@ Row states:
 - **Last set:** when the device can't report a setting (the Arctis Nova 7's auto-off), its section gets the footnote "This headset can't report this setting, so it shows the value OpenPeriph last set. It's set again whenever the headset connects." Values are never presented as read. The value comes from the device's profile, so it survives restarts.
 - **Disabled:** device busy or off. Rows stay visible at 50 % opacity and are disabled (not removed), so screen readers still read the values; the banner above explains why.
 - **Write failed:** the control returns to its previous value and an inline caption in `crit-text` says what happened ("The mouse didn't accept the change. Try again.").
+- **Saving:** right after the label, while a change is on its way: a 12 px spinner and "Applying…" (`text-3`); when the device has it, a check and "Saved to Game" (`ok-text`, the active profile; "Saved" without profiles) for 1.5 s, then nothing. It sits on the label's line so the row doesn't move. Screen readers get it in the row's name ("Polling rate: Saved to Game").
+- **Updating:** a device page opened before shows its last values at once and reads the device again in the background; the header's chip row says "Updating…" with a spinner until the new values arrive. Only a first visit shows skeleton rows.
 
 ### Battery ring
 
@@ -341,7 +356,11 @@ Stroke 2.25 / 3 / 4 px at 28 / 40 / 72 px; the 28 and 40 px rings scale with tex
 
 ### Buttons
 
-Standard (group fill, 1 px stroke), primary (accent fill; one per view, the action that moves forward), subtle (transparent, hover fill), icon-only (32 × 32, always with an accessible name and tooltip), danger (subtle with `crit-text`; always followed by a confirmation). Height 32 (× text scale), padding 0 14, 8 px icon gap, label in sentence case.
+Standard (`control` fill, 1 px `control-stroke`, `control-hover` / `control-pressed`), primary (accent fill with a 1 px darker edge; one per view, the action that moves forward), subtle (transparent, hover fill), icon-only (32 × 32, always with an accessible name and tooltip), danger (subtle with `crit-text`; always followed by a confirmation). Height 32 (× text scale), padding 0 14, 8 px icon gap, label in sentence case. Disabled: 40 % opacity; when there's a reason ("A device always keeps one profile") it's the tooltip and the accessible description, and the button still shows it on hover.
+
+### Tooltips
+
+One bubble per window, drawn last: `text-1` fill, `group`-coloured caption text, 6 px radius, centred under its control and kept inside the window. It appears after 500 ms of hover, or at once on keyboard focus, and goes with the pointer, the focus or the page. Used for icon-only buttons (their name), disabled buttons with a reason, and the sidebar when it's a rail or a name is shortened (the full name and battery in words). Never the only place something is said.
 
 ### Banners
 
@@ -351,6 +370,7 @@ Full-width inside the page, 10 px radius, icon + bold title + one or two sentenc
 
 | State | Where | Pattern |
 |---|---|---|
+| Setup (first run, or Settings › Devices › **Run setup again**) | Own window | "We found 3 devices" counts only devices OpenPeriph can work with (ready, or a module fits); "2 other devices have no module yet" is a closed disclosure under them |
 | Empty (no devices) | Main window | Centred mark, "No devices found", one sentence, **Scan again** (primary) + Browse modules |
 | No settings | Device page | Inline empty card: "No settings yet" + why (module knows the device, no settings described) |
 | Loading | Device page | Header shows at once; banner with spinner "Reading settings…" + reason (DDC/CI is slow); skeleton rows matching the expected count, pulsing gently (opacity 1 → 0.55, 1.6 s; static with reduced motion) |
@@ -358,7 +378,7 @@ Full-width inside the page, 10 px radius, icon + bold title + one or two sentenc
 | Device busy | Device page | Warn banner "<Vendor app> is using this mouse" + how to stop it (tray icon, Task Manager › Startup apps) + Try again; settings disabled. "Another app is using this mouse" when no known vendor app runs. Try again asks the service to look for it again (it never retries by itself) |
 | Vendor app running | Device page | Info banner "Razer Synapse is running" + "It may change this mouse's settings too, so yours may not stick." + that app's way to stop it; after the state banners, and the page works as usual. Only for apps that drive this device's brand (USB vendor id, or the monitor's maker) |
 | Device off | Device page | Neutral banner "The headset is off"; settings disabled; ring shows track only |
-| Unknown device | Own page | USB ID with copy, usage page, capture command with copy, "Open on GitHub" for a Support my device issue; matching community module offered |
+| Device without a module | Own page, under **Other devices** in the sidebar (a neutral count, not an alert) | Header "MSI · No module yet". An info banner **Look for a module** reads the module registry when pressed (D9); then either "“Razer” supports this device" + "Verified module. It will be able to talk to Razer devices (USB 1532), and nothing else." + **Install Razer** (primary; "Installing…", errors in the banner), or "No module supports it yet" (neutral). Installed, the device's own page opens. Below: USB ID with copy, usage page, capture command with copy, "Open on GitHub" for a Support my device issue |
 
 ### Profiles
 
@@ -370,6 +390,8 @@ Every device with a setting that can change has profiles (PLAN.md Phase 5): name
 2. **Actions row** (48 px, padding 8 × 12): subtle buttons **New profile** (`plus`), **Rename** (`pencil`), **Delete** (`trash-2`, `crit-text`; disabled with one profile, tooltip "A device always keeps one profile"). The row changes in place, nothing else on the page moves:
    - *New / Rename*: a text field (accessible name "Name of the new profile" / "New name for Game", 32 characters max) + **Create** / **Rename** (primary) + **Cancel** (subtle). Enter confirms, Esc cancels. A new profile starts as a copy of the active one and becomes active. Errors appear under the field in `crit-text` with `circle-alert` ("There's already a profile called “Work”."); names are unique ignoring case.
    - *Delete*: "Delete “Game”?" (body-strong) + "Its saved settings are removed and the mouse switches to “Default”." (caption) + **Cancel** (standard, focused) + **Delete** (`crit-text`). Esc cancels. This is the one destructive confirmation done in place rather than as a dialog: what's deleted is small, visible right there, and recreated in two clicks.
+
+With only one profile the group is a single row: "Profile: Default" + the same description, with **New profile** (subtle, `plus`) and an icon-only **Rename** (`pencil`) on the right; there's nothing to choose between and nothing to delete yet, so neither the segmented control nor Delete shows. The second profile brings the full group back.
 
 While the device is busy or off the whole group is disabled like the rows (50 %).
 
@@ -395,19 +417,19 @@ A keyboard that speaks VIA (PLAN.md Phase 8) can be remapped without the VIA web
 
 **Device page.** The keymap and macros are one section, **Keys**, of two rows (KeymapRow, MacroRow), followed by the lighting the definition describes, as ordinary rows (§ Lighting; a lighting control appears only for the effects that use it, like Colour). Keymaps and macros are stored on the keyboard itself, so profiles don’t include them; lighting rows are in profiles as usual.
 
-**Keymap page** (breadcrumb "QwertyKey75 ›", title "Keymap"; same page width as every page):
+**Keymap page** (a back button "← QwertyKey75" above the title "Keymap"; Esc, Alt+← and the mouse's back button do the same; same page width as every page):
 
 1. Header actions: **Undo** (subtle, Ctrl+Z, the last 50 changes of this visit, each written back like any change) and **Backups…**.
 2. **Layer** segmented control (Layer 0 … n−1).
-3. The keyboard, drawn from the definition’s layout and scaled to fit the page: keys are 4 px-radius buttons on `bg-mica` with the keycode’s short label in caption size; a transparent key (falls through to the layer below) shows ▽ in `text-3`; the selected key gets the accent ring and `accent-subtle` fill; a key changed since the page opened carries a 5 px accent dot, so changes are visible at a glance. Only the layout options the keyboard reports are drawn.
-4. A status line: "**Caps** on layer 0 is **Ctrl**" on the left; on the right "Saved to the keyboard" (`ok-text`, check icon) after a write, or the error in `crit-text`.
-5. The **keycode picker**: a search field, then category tabs (Basic, Modifiers, Media, Mouse, Layers, Lighting, Macros, Keyboard, Special, Any; Lighting, Macros and Keyboard only when the keyboard has them) over a grid of keycode buttons. *Keyboard* lists the definition’s own keycodes. *Layers* asks for the kind (MO, TG, TO, OSL, TT, DF, described under it) and the layer (segmented controls), then **Assign**; LT (layer while held, a key when tapped) is typed in *Any*. *Any* takes a QMK name (`LCTL(KC_C)`, `LT(1,KC_SPC)`) or a hex code, explained as it’s typed ("Space when tapped, layer 1 while held"). Keys that restart the keyboard into its bootloader, or reset its memory, are never offered and are refused when typed.
+3. The keyboard, drawn from the definition’s layout and scaled to fit the page: keys are 4 px-radius buttons on `bg-mica` with the keycode’s short label in caption size (two words go on two lines, "Page / Down"; long labels shrink to 8 px); a transparent key (falls through to the layer below) shows ▽ in `text-3`; the selected key gets the accent ring and `accent-subtle` fill; a key changed since the page opened carries a 5 px accent dot, so changes are visible at a glance. Only the layout options the keyboard reports are drawn.
+4. The **selected key** card: "Selected key · Layer 0" (caption), the key's name (subtitle), "Now: Esc (KC_ESC)", and what to do: "Choose what it should do below, or click another key." On the right "Saved on the keyboard" (`ok-text`, check icon) after a write, or the error in `crit-text`.
+5. The **keycode picker**: a search field, then a fixed-height panel (280 px × text size) with the categories down its left (Basic, Modifiers, Media, Mouse, Layers, Lighting, Macros, Keyboard, Special, Any; Lighting, Macros and Keyboard only when the keyboard has them; selected = `hover` fill and a 3 px accent bar) and the keycode buttons (76 × 40, labels on up to two lines) scrolling on their own beside them, so the keyboard and the card stay in view. *Keyboard* lists the definition’s own keycodes. *Layers* asks for the kind (MO, TG, TO, OSL, TT, DF, described under it) and the layer (segmented controls), then **Assign**; LT (layer while held, a key when tapped) is typed in *Any*. *Any* takes a QMK name (`LCTL(KC_C)`, `LT(1,KC_SPC)`) or a hex code, explained as it’s typed ("Space when tapped, layer 1 while held"). Keys that restart the keyboard into its bootloader, or reset its memory, are never offered and are refused when typed.
 
 Picking a keycode writes it at once, as everywhere in OpenPeriph (no Save button), then moves the selection to the next key. Every write is read back: if the keyboard didn’t keep it, the old keycode is put back and the status line says so ("The keyboard didn’t keep the change to Del on layer 1, so it was put back.").
 
-**Backups** (a panel that opens under the header, so the keyboard stays in view): OpenPeriph keeps the keymap and macros it first found (**Original**, never overwritten), a copy before each editing session (the last 10) and copies made with **Back up now**. Each has **Restore…**; restoring is destructive, so it asks first, in the backup’s own row (title as a question, "Restore the original keymap?" + what changes back, "The current keymap is backed up first"), then writes only the keys that differ.
+**Backups** (a panel that opens under the header, so the keyboard stays in view): OpenPeriph keeps the keymap and macros it first found (**Original**, never overwritten), a copy before each editing session (the last 10) and copies made with **Back up now**. Times are local and read as days: "Today, 14:05", "Yesterday, 09:12", "3 Dec, 14:05". Only the three newest "Before editing" copies show; the rest fold behind **Show 7 older copies from before editing**. Each has **Restore…**; restoring is destructive, so it asks first, in the backup’s own row: the title as a question ("Restore “As first found” from Today, 14:05?"), then what would change, read from the backup before anything is written ("3 keys go back: 1 on Layer 0, 2 on Layer 1"), with those keys outlined on the keyboard above (2 px `text-1`), and **Show as code** for a line per key ("Layer 0  Esc: KC_B -> KC_ESC"). Then **Restore** writes only what differs; the current keymap is backed up first.
 
-**Macros page** (breadcrumb, title "Macros", one sentence): a meter of the keyboard’s macro memory ("142 of 1,024 bytes", 4 px bar) and one row per slot, M0 … M15, each a monospaced text field in VIA’s own macro syntax, explained in a footnote: text types as is, `{KC_F5}` taps a key, `{KC_LCTL,KC_C}` presses keys together, `{+KC_LSFT}` / `{-KC_LSFT}` hold and release, `{100}` waits 100 ms. A change is checked as it’s typed and saved on Enter or when the field loses focus; a mistake is shown under the field (`crit-text`, "A { isn’t closed. Write `\{` for a literal brace.") and nothing is written. A macro that wouldn’t fit in memory is refused the same way.
+**Macros page** (the same back button, title "Macros", one sentence): a meter of the keyboard’s macro memory ("142 of 1,024 bytes", 4 px bar) and one row per slot, M0 … M15, each a monospaced text field in VIA’s own macro syntax, explained in a footnote: text types as is, `{KC_F5}` taps a key, `{KC_LCTL,KC_C}` presses keys together, `{+KC_LSFT}` / `{-KC_LSFT}` hold and release, `{100}` waits 100 ms. A change is checked as it’s typed and saved on Enter or when the field loses focus; a mistake is shown under the field (`crit-text`, "A { isn’t closed. Write `\{` for a literal brace.") and nothing is written. A macro that wouldn’t fit in memory is refused the same way.
 
 **Keyboard and screen readers.** The keyboard is one tab stop; arrow keys move between keys by position, Enter moves to the picker, Esc back to the key. Each key is a button named "Layer 1, Caps Lock key, assigned Control" (plus ", changed"). Picker categories are tabs (one tab stop, arrows move); the grid is a listbox. The status line is a live region.
 
@@ -447,7 +469,7 @@ One moment of character: the ring sweep. Reduced motion (Windows **Animation eff
 - Tab order: sidebar (one tab stop; Up/Down/Home/End move, Enter opens) → page content top to bottom → footer actions. **F6** jumps between sidebar and page.
 - Segmented controls and tabs: one tab stop, arrows move. Sliders: arrows step, Page Up/Down ×10, Home/End min/max. Number fields: Up/Down step.
 - Two-tone focus ring on everything: 2 px `text-1` outside + 1 px `group` inside (inverted in dark), offset 1 px.
-- Ctrl+, opens Settings; Esc closes popovers, dialogs and the tray popup.
+- Ctrl+, opens Settings; Esc closes popovers, dialogs and the tray popup, and goes back from the Keymap and Macros pages (so do Alt+← and the mouse's back button).
 
 ## Do's and Don'ts
 

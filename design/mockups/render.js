@@ -111,8 +111,16 @@ function renderProfiles(d, mode = '', opts = {}) {
       <span class="ask"><strong id="del-q">Delete “${esc(p.active)}”?</strong>
         <span>Its saved settings are removed and the ${word} switches to “${esc(next)}”.</span></span>
       <button class="btn" autofocus>Cancel</button><button class="btn danger">${icon('trash')} Delete</button></div>`;
+  } else if (p.names.length < 2) {
+    // Nothing to choose between or delete yet: one row.
+    const hid = nextId('sec');
+    return `<section class="section" aria-labelledby="${hid}"><h2 id="${hid}">Profile</h2>
+      <div class="group${opts.disabled ? ' disabled-group' : ''}"><div class="row"><div class="label"><span>Profile: ${esc(p.active)}</span>
+        <span class="desc">Changes are saved to it and put back when the ${word} reconnects</span></div>
+        <div class="control"><button class="btn subtle">${icon('plus')} New profile</button>
+        <button class="btn subtle icon-btn" aria-label="Rename ${esc(p.active)}" title="Rename ${esc(p.active)}">${icon('pencil')}</button></div></div></div></section>`;
   } else {
-    const one = p.names.length < 2;
+    const one = false;
     actions = `<div class="row profile-actions">
       <button class="btn subtle">${icon('plus')} New profile</button>
       <button class="btn subtle">${icon('pencil')} Rename</button>

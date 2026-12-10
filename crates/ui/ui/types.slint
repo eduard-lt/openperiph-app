@@ -41,6 +41,8 @@ export struct SettingData {
     enabled: bool,
     // A write is on its way
     pending: bool,
+    // Beside the label: "Applying…", "Saved to Default" or ""
+    status: string,
     // Inline error under the row ("The mouse didn't accept the change.")
     failed: string,
     // Tray: the device's name, shown under the label
@@ -59,6 +61,8 @@ export struct SectionData {
 export struct DeviceData {
     id: string,
     name: string,
+    // The name without the maker in front, for the sidebar
+    short: string,
     maker: string,
     // "Mouse" | "Keyboard" | "Headset" | "Monitor" | "Receiver" | "Other"
     kind: string,
@@ -101,6 +105,23 @@ export struct ModuleData {
     error: string,
     // Remove was pressed: ask in the row
     confirm: bool,
+}
+
+// The unknown device page's "Install a module" offer (DESIGN.md › Unknown
+// devices).
+export struct OfferData {
+    // "ask" (registry not looked at yet) | "loading" | "found" | "none" |
+    // "error" | "installed"
+    state: string,
+    id: string,
+    name: string,
+    // "Verified" | "Community"
+    tier: string,
+    // "Razer devices (USB 1532)"
+    access: string,
+    // "Installing…" ("" = idle)
+    busy: string,
+    error: string,
 }
 
 export struct UnknownData {
@@ -154,8 +175,13 @@ export struct KeyData {
     y: float,
     w: float,
     h: float,
-    // What the cap shows ("Esc", "MO 1", "▽" for transparent)
+    // What the cap shows ("Esc", "MO 1", "▽" for transparent); two words
+    // go on two lines ("Page / Down")
     label: string,
+    // Characters in its longest line, for fitting the font
+    fit: int,
+    // The backup being looked at would change this key
+    restore: bool,
     // Accessible name: "Layer 1, Caps Lock key, assigned Control"
     name: string,
     transparent: bool,
@@ -175,6 +201,7 @@ export struct PickData {
 export struct BackupData {
     name: string,
     title: string,
+    // "Today, 14:05" (local time)
     when: string,
 }
 
@@ -194,6 +221,9 @@ export struct KeymapData {
     selected: int,
     // "Caps on layer 0 is Ctrl"
     summary: string,
+    // The selected key's card: "Caps Lock" and what it does now
+    selected-name: string,
+    selected-does: string,
     // "" | "saved" | "error" | "busy"
     status: string,
     status-text: string,
@@ -220,6 +250,17 @@ export struct KeymapData {
     confirm-title: string,
     confirm-text: string,
     backups-error: string,
+    // Older "Before editing" copies folded away (0 = none), and shown
+    older: int,
+    show-older: bool,
+    // What restoring the backup in `confirm` would change:
+    // "" | "loading" | "ready" | "error"
+    preview: string,
+    // "3 keys go back: 2 on Layer 0, 1 on Layer 1"
+    preview-text: string,
+    // The same as code, a line per key
+    preview-code: string,
+    show-code: bool,
 }
 
 // The Macros page.
