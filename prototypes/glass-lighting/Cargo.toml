@@ -1,0 +1,25 @@
+[package]
+name = "openperiph-glass"
+version = "0.0.1"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "Prototype: the Lighting page drawn with rust-glass, in a Clear and a Glass look. Not part of the shipped app."
+
+# Its own workspace, so the main build and CI don't pull in wgpu.
+[workspace]
+
+[[bin]]
+name = "openperiph-glass"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+openperiph-ipc = { path = "../../crates/ipc" }
+rust-glass = "=0.4.0"
+
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+opt-level = 3

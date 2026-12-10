@@ -2,3 +2,4 @@
 templates/module/target
 templates/module/Cargo.lock
 /dist
+prototypes/glass-lighting/target
