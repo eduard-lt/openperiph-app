@@ -15,6 +15,7 @@ mod hid;
 pub mod intern;
 pub mod keycodes;
 pub mod lighting;
+pub use lighting::LightingRole;
 pub mod macros;
 pub mod testing;
 
@@ -202,6 +203,10 @@ pub struct SettingDescriptor {
     /// values (a lighting colour only for effects that use one). Hidden,
     /// it keeps its value and is still saved and applied.
     pub shown_when: Option<ShownWhen>,
+    /// What this setting does for its lighting zone (the zone is its
+    /// `section`). `None` for everything that isn't lighting.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lighting: Option<lighting::LightingRole>,
 }
 
 /// See [`SettingDescriptor::shown_when`].
@@ -229,7 +234,15 @@ impl SettingDescriptor {
             write_only: false,
             live: false,
             shown_when: None,
+            lighting: None,
         }
+    }
+
+    /// Mark a lighting setting: effect, colour or brightness of the zone
+    /// named by its section.
+    pub fn lighting(mut self, role: lighting::LightingRole) -> Self {
+        self.lighting = Some(role);
+        self
     }
 
     /// Show only while `setting` is one of `values`.

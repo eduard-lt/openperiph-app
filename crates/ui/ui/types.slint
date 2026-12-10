@@ -49,6 +49,13 @@ export struct SettingData {
     context: string,
 }
 
+// One lighting zone under "Customise each zone".
+export struct ZoneData {
+    title: string,
+    rows: [SettingData],
+    more: [SettingData],
+}
+
 export struct SectionData {
     title: string,
     rows: [SettingData],
@@ -56,6 +63,12 @@ export struct SectionData {
     more: [SettingData],
     // Footnote (write-only devices)
     foot: string,
+    // Lighting with several zones (DESIGN.md › Lighting): `rows` are the
+    // "All zones" rows, `zones` today's per-zone rows under "Customise each
+    // zone", open from the start when the zones differ.
+    zones: [ZoneData],
+    zones-open: bool,
+    zones-summary: string,
 }
 
 export struct DeviceData {

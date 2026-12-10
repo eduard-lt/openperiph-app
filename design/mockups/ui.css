@@ -136,6 +136,13 @@ a { color: var(--accent-text); text-underline-offset: 3px; }
 .section > .foot { font-size: var(--fs-caption); line-height: var(--lh-caption); color: var(--text-2); padding: 2px 4px 0;
   display: flex; gap: 6px; align-items: flex-start; }
 .section > .foot .icon { width: calc(14px * var(--text-scale)); height: calc(14px * var(--text-scale)); margin-top: 1px; }
+.section > .disclosure { display: flex; align-items: center; gap: 8px; }
+.section > .disclosure .desc { font-size: var(--fs-caption); color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.section > .zones { display: flex; flex-direction: column; gap: 16px; padding-left: 12px; }
+.section > .zones[hidden] { display: none; }
+.zone { display: flex; flex-direction: column; gap: 6px; }
+.zone > h3 { font-size: var(--fs-caption); font-weight: var(--fw-semibold); color: var(--text-2); padding: 0 4px; }
+.sw.mixed { background: transparent !important; }
 .group { background: var(--bg-group); border: 1px solid var(--stroke-layer); border-radius: var(--r-group); }
 .row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; min-height: var(--h-row); padding: 10px 16px; }
 .row + .row { border-top: 1px solid var(--stroke-divider); }

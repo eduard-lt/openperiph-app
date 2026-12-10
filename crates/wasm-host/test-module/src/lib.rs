@@ -5,8 +5,8 @@
 mod wasm {
     use anyhow::{bail, Result};
     use openperiph_core::{
-        Device, DeviceInfo, DeviceKind, HidFilter, HidHost, Manifest, Module, SettingDescriptor,
-        SettingKind, Value,
+        Device, DeviceInfo, DeviceKind, HidFilter, HidHost, LightingRole, Manifest, Module,
+        SettingDescriptor, SettingKind, Value,
     };
     use openperiph_module_sdk::bindings::openperiph::module::hid;
 
@@ -71,7 +71,12 @@ mod wasm {
             &self.info
         }
         fn settings(&self) -> Vec<SettingDescriptor> {
-            vec![SettingDescriptor::new("seen", "Seen", SettingKind::Info)]
+            vec![
+                SettingDescriptor::new("seen", "Seen", SettingKind::Info),
+                SettingDescriptor::new("glow", "Colour", SettingKind::Color)
+                    .section("Glow lighting")
+                    .lighting(LightingRole::Color),
+            ]
         }
         fn get(&mut self, id: &str) -> Result<Value> {
             Ok(Value::Text(match id {

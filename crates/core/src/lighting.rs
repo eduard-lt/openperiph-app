@@ -7,10 +7,14 @@
 //! - `<zone>_color`: Color, used by the effects that take one;
 //! - `<zone>_brightness`: Range 0–100 %.
 //!
-//! The UI has no lighting-specific code: these are ordinary rows, and
-//! profiles remember them like any other setting.
+//! Each of these carries a [`LightingRole`] (`SettingDescriptor::lighting`),
+//! and the zone is its section. The window uses the roles to offer one
+//! "All zones" Effect / Colour / Brightness per device and one lighting for
+//! every device (DESIGN.md › Lighting); the rows themselves are ordinary
+//! rows, and profiles remember them like any other setting.
 
 use anyhow::{bail, Result};
+use serde::{Deserialize, Serialize};
 
 use crate::{SettingDescriptor, SettingKind, Value};
 
@@ -39,12 +43,22 @@ impl Zone {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Part {
+/// What a lighting setting does for its zone (the zone is its section).
+/// Modules set it with [`SettingDescriptor::lighting`]; settings without
+/// one are ordinary rows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LightingRole {
+    /// A Choice of effects.
     Effect,
+    /// A Color.
     Color,
+    /// A Range.
     Brightness,
 }
+
+/// The old name of [`LightingRole`], kept for module code.
+pub type Part = LightingRole;
 
 /// A zone with the usual ids: `zone!("logo", "Logo lighting")`.
 #[macro_export]
@@ -99,6 +113,28 @@ impl Effect {
     }
 }
 
+/// The common effect an effect option names, for lighting several devices
+/// at once: "Static", "Solid", "Solid color" are [`Effect::Static`],
+/// "Breathe" is [`Effect::Breathing`], "Cycle all" and "Rainbow" are
+/// [`Effect::Spectrum`], "None" and "All off" are [`Effect::Off`]. Anything
+/// else is the device's own effect (`None`).
+pub fn common_effect(option: &str) -> Option<Effect> {
+    let o = option.trim().to_ascii_lowercase().replace(['_', '-'], " ");
+    Some(match o.as_str() {
+        "off" | "none" | "all off" | "disabled" => Effect::Off,
+        "static" | "solid" | "solid color" | "solid colour" | "fixed" => Effect::Static,
+        "breathing" | "breathe" | "breath" => Effect::Breathing,
+        "spectrum" | "spectrum cycling" | "cycle all" | "rainbow" | "colour cycle"
+        | "color cycle" => Effect::Spectrum,
+        _ => return None,
+    })
+}
+
+/// The option among `options` that names `effect` ([`common_effect`]).
+pub fn option_for(options: &[String], effect: Effect) -> Option<&String> {
+    options.iter().find(|o| common_effect(o) == Some(effect))
+}
+
 /// The settings of one zone. `effects` lists what the device supports; a
 /// zone without [`Effect::Static`] or [`Effect::Breathing`] gets no colour,
 /// and `brightness: false` leaves brightness out.
@@ -109,13 +145,15 @@ pub fn settings(zone: Zone, effects: &[Effect], brightness: bool) -> Vec<Setting
         SettingKind::Choice(effects.iter().map(|e| e.name().to_string()).collect()),
     )
     .section(zone.section)
-    .icon("zap")];
+    .icon("zap")
+    .lighting(LightingRole::Effect)];
     if effects.iter().any(|e| e.uses_color()) {
         out.push(
             SettingDescriptor::new(zone.color, "Colour", SettingKind::Color)
                 .section(zone.section)
                 .icon("contrast")
-                .shown_when(zone.effect, COLOR_EFFECTS),
+                .shown_when(zone.effect, COLOR_EFFECTS)
+                .lighting(LightingRole::Color),
         );
     }
     if brightness {
@@ -131,7 +169,8 @@ pub fn settings(zone: Zone, effects: &[Effect], brightness: bool) -> Vec<Setting
             )
             .section(zone.section)
             .unit("%")
-            .icon("sun"),
+            .icon("sun")
+            .lighting(LightingRole::Brightness),
         );
     }
     out
@@ -203,6 +242,40 @@ mod tests {
         let s = settings(zone!("logo", "Logo lighting"), &all, false);
         let w = s[1].shown_when.as_ref().unwrap();
         assert_eq!((w.setting, w.values), ("logo_effect", COLOR_EFFECTS));
+    }
+
+    #[test]
+    fn zone_settings_carry_their_lighting_role() {
+        let all = [Effect::Off, Effect::Static, Effect::Spectrum];
+        let s = settings(zone!("logo", "Logo lighting"), &all, true);
+        let roles: Vec<_> = s.iter().map(|s| s.lighting).collect();
+        assert_eq!(
+            roles,
+            [
+                Some(LightingRole::Effect),
+                Some(LightingRole::Color),
+                Some(LightingRole::Brightness)
+            ]
+        );
+        assert!(SettingDescriptor::new("dpi", "DPI", SettingKind::Toggle)
+            .lighting
+            .is_none());
+    }
+
+    #[test]
+    fn common_effects_match_the_usual_names() {
+        assert_eq!(common_effect("Solid"), Some(Effect::Static));
+        assert_eq!(common_effect("SOLID_COLOR"), Some(Effect::Static));
+        assert_eq!(common_effect("Breathe"), Some(Effect::Breathing));
+        assert_eq!(common_effect("Cycle all"), Some(Effect::Spectrum));
+        assert_eq!(common_effect("Off"), Some(Effect::Off));
+        assert_eq!(common_effect("Wave"), None);
+        let opts: Vec<String> = ["Off", "Wave", "Breathe", "Solid"].map(String::from).into();
+        assert_eq!(
+            option_for(&opts, Effect::Static).map(String::as_str),
+            Some("Solid")
+        );
+        assert_eq!(option_for(&opts, Effect::Spectrum), None);
     }
 
     #[test]

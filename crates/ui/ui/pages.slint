@@ -5,6 +5,7 @@ import { Icons } from "icons.slint";
 import { SettingData, SectionData, DeviceData, ModuleData, UnknownData, OfferData, PageState, ProfileData, Actions } from "types.slint";
 import { Button, Caption, Chip, Banner, Icon, Ring, Skeleton, AppMark, FocusRing, Spinner, TextField } from "controls.slint";
 import { Section, Group, InfoRow, SettingRow } from "rows.slint";
+import { DeviceSection } from "lighting.slint";
 
 export global PageActions {
     callback retry();
@@ -533,7 +534,7 @@ export component DevicePage {
         }
         if root.state.state != "loading" && root.state.state != "error": VerticalLayout {
             spacing: 28px;
-            for section in root.sections: Section { data: section; }
+            for section in root.sections: DeviceSection { data: section; }
         }
         if root.state.state == "empty": Rectangle {
             border-radius: Theme.r-group;

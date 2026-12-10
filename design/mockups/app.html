@@ -57,6 +57,10 @@ function renderSidebar(r) {
     html += navItem(`device/${d.slug}`, `${ring(dd, 28)}<span class="name">${esc(d.name)}</span>${meta}`, cur,
       `${d.name}, ${batteryText(dd)}`);
   }
+  // Lighting: only when a device has lighting roles (DESIGN.md › Lighting).
+  if (devs.some((d) => (d.settings || []).some((s) => s.lighting))) {
+    html += navItem('lighting', `${icon('lightbulb', 'icon-20')}<span class="name">Lighting</span>`, r.kind === 'lighting');
+  }
   if (!empty) html += navItem(`unknown/${UNKNOWN[0].slug}`,
     `${icon('cpu', 'icon-20')}<span class="name">Other devices</span><span class="count neutral num" aria-hidden="true">${UNKNOWN.length}</span>`,
     r.kind === 'unknown', `Other devices, ${UNKNOWN.length}`);
@@ -274,6 +278,25 @@ function pageSettings() {
     </div></section>`;
 }
 
+// One lighting for every device (DESIGN.md › Lighting). Effects are the
+// common ones some device has; a device without the chosen one is named.
+function pageLighting() {
+  const lit = DEVICES.filter((d) => (d.settings || []).some((s) => s.lighting));
+  const L = ALL_LIGHTING;
+  const rows = [
+    { label: 'Effect', kind: { Choice: ['Off', 'Static', 'Breathing', 'Spectrum'] }, value: L.effect },
+    { label: 'Colour', kind: { Color: {} }, value: L.color },
+  ];
+  const devs = lit.map((d) => ({ label: d.name, kind: 'Toggle', value: L.follow[d.slug] !== false,
+    description: L.follow[d.slug] !== false ? 'Follows all-device lighting' : 'Own lighting' }));
+  const hid = nextId('sec');
+  const did = nextId('sec');
+  return `<header class="page-header"><div class="titles"><h1 class="title">Lighting</h1>
+      <span class="sub">One effect and colour for every device that follows it. Each change is saved to the device’s active profile.</span></div></header>
+    <section class="section" aria-labelledby="${hid}"><h2 id="${hid}">All devices</h2><div class="group">${rows.map(renderSetting).join('')}</div></section>
+    <section class="section" aria-labelledby="${did}"><h2 id="${did}">Devices</h2><div class="group">${devs.map(renderSetting).join('')}</div></section>`;
+}
+
 function pageEmpty() {
   return `<div class="empty" style="padding-top:120px"><div class="mark">${icon('search', 'icon-24')}</div>
     <h2>No devices found</h2>
@@ -282,7 +305,7 @@ function pageEmpty() {
     <a class="btn" href="#modules/available">Browse modules</a></div></div>`;
 }
 
-const PAGES = { unknown: pageUnknown, modules: pageModules, settings: pageSettings, empty: pageEmpty };
+const PAGES = { lighting: pageLighting, unknown: pageUnknown, modules: pageModules, settings: pageSettings, empty: pageEmpty };
 function render() {
   const r = route();
   renderSidebar(r.kind === 'keymap' || r.kind === 'macros' ? { kind: 'device', slug: r.slug } : r);

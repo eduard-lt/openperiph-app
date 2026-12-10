@@ -17,6 +17,7 @@
 
 mod demo;
 mod keymap;
+mod lighting;
 mod model;
 mod modules;
 mod onboarding;
@@ -417,7 +418,11 @@ fn render_sidebar() {
         let threshold = s.config.low_battery_percent;
         ui.set_crit_at(if threshold == 0 { 15 } else { threshold as i32 });
         ui.set_low_battery(model::any_low(&s.devices, threshold));
+        ui.set_has_lighting(!lighting::lit(&s.devices).is_empty());
     });
+    if window().is_some_and(|ui| ui.get_page() == "lighting") {
+        render_lighting();
+    }
 }
 
 /// Battery changes: the sidebar and header, without touching the rows.
@@ -593,7 +598,7 @@ fn refresh_row(device: &str, id: &str) {
     });
     let Some(row) = row else { return };
     for sec in sections.iter() {
-        for m in [sec.rows, sec.more] {
+        for m in section_models(&sec) {
             for i in 0..m.row_count() {
                 if m.row_data(i).is_some_and(|r| r.id == row.id) {
                     m.set_row_data(i, row.clone());
@@ -603,7 +608,18 @@ fn refresh_row(device: &str, id: &str) {
     }
     if device != APP {
         show_dependent_rows(device, id, &sections);
+        sync_all_zones(device, &sections);
     }
+}
+
+/// A section's row lists, the zones of a Lighting section included.
+fn section_models(sec: &SectionData) -> Vec<ModelRc<SettingData>> {
+    let mut v = vec![sec.rows.clone(), sec.more.clone()];
+    for z in sec.zones.iter() {
+        v.push(z.rows);
+        v.push(z.more);
+    }
+    v
 }
 
 /// Show or hide the rows that depend on setting `id` (`shown_when`), such
@@ -631,6 +647,12 @@ fn show_dependent_rows(device: &str, id: &str, current: &ModelRc<SectionData>) {
         };
         sync_rows(&sec.rows, &new.rows);
         sync_rows(&sec.more, &new.more);
+        for z in sec.zones.iter() {
+            if let Some(nz) = new.zones.iter().find(|n| n.title == z.title) {
+                sync_rows(&z.rows, &nz.rows);
+                sync_rows(&z.more, &nz.more);
+            }
+        }
     }
 }
 
@@ -928,6 +950,15 @@ fn wire(ui: &MainWindow) {
 }
 
 fn choice_option(device: &str, id: &str, index: usize) -> Option<String> {
+    if device == lighting::ALL_DEVICES {
+        return STATE.with(|s| lighting::page_choice(&s.borrow().devices, index));
+    }
+    if lighting::all_role(id).is_some() {
+        return STATE.with(|s| match &s.borrow().settings {
+            Some((_, Some(Ok(states)))) => lighting::all_choice(states, id, index),
+            _ => None,
+        });
+    }
     if device == APP {
         return model::app_choice_options(id)
             .get(index)
@@ -962,6 +993,7 @@ fn navigate(page: SharedString, index: i32) {
         }
         "modules" => modules::reload(),
         "settings" => render_app(),
+        "lighting" => render_lighting(),
         _ => {}
     }
 }
@@ -1022,6 +1054,20 @@ fn load_device(index: usize) {
 fn set_value(device: &str, id: &str, value: Value) {
     if device == APP {
         return set_app(id, value);
+    }
+    if device == lighting::ALL_DEVICES {
+        return set_all_lighting(id, value);
+    }
+    if lighting_change(device, id) {
+        // "All zones": the same value to every zone.
+        let targets = STATE.with(|s| match &s.borrow().settings {
+            Some((_, Some(Ok(states)))) => lighting::targets(states, id),
+            _ => vec![],
+        });
+        for t in targets {
+            set_value(device, &t, value.clone());
+        }
+        return;
     }
     let key = (device.to_owned(), id.to_owned());
     let previous = STATE.with(|s| {
@@ -1134,6 +1180,130 @@ fn send(key: (String, String), value: Value, previous: Option<Value>) {
             }
         }
     });
+}
+
+// ---------------------------------------------------------------------------
+// Lighting (DESIGN.md › Lighting; the logic is in lighting.rs)
+// ---------------------------------------------------------------------------
+
+/// A change to a device's own lighting: the device stops following the
+/// Lighting page. Returns whether `id` is an "All zones" row (which writes
+/// to every zone instead).
+fn lighting_change(device: &str, id: &str) -> bool {
+    let changed = STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        let lit = match &s.settings {
+            Some((cur, Some(Ok(states)))) if cur == device => lighting::is_lighting(states, id),
+            _ => false,
+        };
+        lit && lighting::own_change(&mut s.config.lighting, device)
+    });
+    if changed {
+        save_config();
+    }
+    lighting::all_role(id).is_some()
+}
+
+/// Send the app config to the service (it owns config.toml).
+fn save_config() {
+    let Some(b) = backend() else { return };
+    let config = STATE.with(|s| s.borrow().config.clone());
+    b.call(Request::SetConfig { config }, |r| {
+        if let Err(e) = r {
+            eprintln!("saving the lighting choice failed: {e}");
+        }
+    });
+}
+
+/// A change on the Lighting page: remember it, then write it to each
+/// device that follows (or the one just switched on). Each write is an
+/// ordinary `Set`, so it lands in the device's active profile.
+fn set_all_lighting(id: &str, value: Value) {
+    let (to, devices, chosen) = STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        let devices = s.devices.clone();
+        let to = lighting::change(&mut s.config.lighting, &devices, id, &value);
+        for d in &to {
+            s.app_rows.failed.remove(d);
+        }
+        (to, devices, s.config.lighting.clone())
+    });
+    save_config();
+    render_lighting();
+    let Some(b) = backend() else { return };
+    for id in to {
+        let Some(d) = devices.iter().find(|d| d.id == id && !d.offline) else {
+            continue;
+        };
+        let word = model::kind_word(d.kind);
+        for req in lighting::requests(&d.id, lighting::writes(&chosen, d)) {
+            let (device, word) = (d.id.clone(), word);
+            b.call(req, move |r| {
+                if r.is_err() {
+                    STATE.with(|s| {
+                        s.borrow_mut().app_rows.failed.insert(
+                            device,
+                            format!("The {word} didn't accept the lighting. Try again."),
+                        )
+                    });
+                    render_lighting();
+                }
+            });
+        }
+    }
+}
+
+/// The Lighting page, updated in place (keeps keyboard focus).
+fn render_lighting() {
+    let Some(ui) = window() else { return };
+    let (all, rows, note) = STATE.with(|s| {
+        let s = s.borrow();
+        lighting::page(&s.config.lighting, &s.devices, &s.app_rows)
+    });
+    update_rows(&ui.get_lighting_all(), all, |m| ui.set_lighting_all(m));
+    update_rows(&ui.get_lighting_devices(), rows, |m| {
+        ui.set_lighting_devices(m)
+    });
+    ui.set_lighting_note(ss(note));
+}
+
+/// A device page's "All zones" rows, after a zone changed.
+fn sync_all_zones(device: &str, sections: &ModelRc<SectionData>) {
+    let fresh = STATE.with(|s| {
+        let s = s.borrow();
+        let d = s.devices.iter().find(|d| d.id == device)?;
+        let (_, Some(Ok(states))) = s.settings.as_ref()? else {
+            return None;
+        };
+        Some(lighting::all_data(device, states, !d.offline, &s.rows))
+    });
+    let Some(fresh) = fresh else { return };
+    for sec in sections.iter() {
+        if sec.zones.row_count() > 0 {
+            update_rows(&sec.rows, fresh.clone(), |_| {});
+        }
+    }
+}
+
+/// Make `m` show `new`: rows added and removed in place, changed rows
+/// replaced. `replace` gets a new model when `m` isn't a `VecModel` yet.
+fn update_rows(
+    m: &ModelRc<SettingData>,
+    new: Vec<SettingData>,
+    replace: impl FnOnce(ModelRc<SettingData>),
+) {
+    if m.as_any().downcast_ref::<VecModel<SettingData>>().is_none() {
+        return replace(model(new));
+    }
+    sync_rows(m, &model(new.clone()));
+    for i in 0..m.row_count() {
+        let Some(r) = m.row_data(i) else { continue };
+        if let Some(n) = new.iter().find(|n| n.id == r.id) {
+            if *n != r {
+                m.set_row_data(i, n.clone());
+            }
+        }
+    }
 }
 
 fn set_app(id: &str, value: Value) {

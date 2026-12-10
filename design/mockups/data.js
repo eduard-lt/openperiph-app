@@ -6,11 +6,13 @@
 
 // Phase 5b: a lighting zone is a normal section of three rows (DESIGN.md › Lighting).
 // The Colour row shows only while the effect uses it (Static, Breathing).
+// `lighting` is the schema's lighting role (SettingDescriptor::lighting): with
+// two or more zones the window shows one "Lighting" section (render.js).
 function lightingZone(key, section, effect, color, brightness) {
   return [
-    { id: `${key}_effect`, label: 'Effect', section, kind: { Choice: ['Off', 'Static', 'Breathing', 'Spectrum'] }, value: effect },
-    { id: `${key}_color`, label: 'Colour', section, kind: { Color: {} }, value: color, shownWhen: { setting: `${key}_effect`, values: ['Static', 'Breathing'] } },
-    { id: `${key}_brightness`, label: 'Brightness', section, kind: { Range: { min: 0, max: 100, step: 1 } }, value: brightness, unit: '%' },
+    { id: `${key}_effect`, label: 'Effect', section, lighting: 'effect', kind: { Choice: ['Off', 'Static', 'Breathing', 'Spectrum'] }, value: effect },
+    { id: `${key}_color`, label: 'Colour', section, lighting: 'color', kind: { Color: {} }, value: color, shownWhen: { setting: `${key}_effect`, values: ['Static', 'Breathing'] } },
+    { id: `${key}_brightness`, label: 'Brightness', section, lighting: 'brightness', kind: { Range: { min: 0, max: 100, step: 1 } }, value: brightness, unit: '%' },
   ];
 }
 
@@ -126,3 +128,7 @@ const MODULES = {
     { id: 'corsair', name: 'Corsair', version: '0.1.0', tier: 'Community', perm: 'Corsair devices (1b1c)' },
   ],
 };
+
+// The sidebar's Lighting page (DESIGN.md › Lighting › One lighting for every
+// device): the choice and who follows it, as config.toml keeps them.
+const ALL_LIGHTING = { effect: 'Static', color: '#BF5AF2', follow: { basilisk: true, g502: true, g610: false, qk75: true } };

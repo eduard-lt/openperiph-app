@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use anyhow::{anyhow, bail, Context, Result};
 use openperiph_core::{
     Battery, Device, DeviceEvent, DeviceInfo, DeviceKind, HidCandidate, HidHost, HidTransport,
-    Manifest, Module, SettingDescriptor, SettingKind, ShownWhen, Value,
+    LightingRole, Manifest, Module, SettingDescriptor, SettingKind, ShownWhen, Value,
 };
 use tracing::{debug, info, warn};
 use wasmtime::component::{HasSelf, Linker, Resource, ResourceAny, ResourceTable};
@@ -28,11 +28,23 @@ use openperiph_registry::ModuleToml;
 
 wasmtime::component::bindgen!({
     path: "../../wit",
-    world: "periph-module",
+    world: "periph-module-base",
     with: {
         "openperiph:module/hid.device-handle": HidHandle,
     },
 });
+type PeriphModule = PeriphModuleBase;
+type PeriphModulePre<T> = PeriphModuleBasePre<T>;
+
+/// The optional `lighting` export (wit/openperiph.wit), looked up on its own
+/// so modules built before it keep loading.
+mod lighting_ext {
+    wasmtime::component::bindgen!({
+        path: "../../wit",
+        world: "lighting-roles",
+    });
+}
+use lighting_ext::exports::openperiph::module::lighting::Role as WitRole;
 
 use exports::openperiph::module::module as exp;
 
@@ -232,6 +244,8 @@ impl openperiph::module::storage::Host for Ctx {
 /// The compiled module, shared by its stores.
 struct Loaded {
     pre: PeriphModulePre<Ctx>,
+    /// The module exports lighting roles.
+    lighting: Option<lighting_ext::LightingRolesIndices>,
 }
 
 /// A module installed as `module.toml` + `module.wasm`.
@@ -332,8 +346,9 @@ impl WasmModule {
         // called: no files, environment, clocks or network.
         linker.define_unknown_imports_as_traps(&component)?;
         let pre = PeriphModulePre::new(linker.instantiate_pre(&component)?)?;
+        let lighting = lighting_ext::LightingRolesIndices::new(pre.instance_pre()).ok();
         info!(module = %self.toml.id, ms = t.elapsed().as_millis() as u64, "module loaded");
-        let l = Arc::new(Loaded { pre });
+        let l = Arc::new(Loaded { pre, lighting });
         *slot = Arc::downgrade(&l);
         Ok(l)
     }
@@ -380,6 +395,7 @@ impl WasmModule {
         let mut group_store = Group {
             store,
             inst: None,
+            lighting: None,
             loaded,
             dead: None,
         };
@@ -387,7 +403,12 @@ impl WasmModule {
             let g = &mut group_store;
             begin_call(&mut g.store);
             let _running = Running::start();
-            g.loaded.pre.instantiate(&mut g.store)?
+            let raw = g.loaded.pre.instance_pre().instantiate(&mut g.store)?;
+            g.lighting = match &g.loaded.lighting {
+                Some(ix) => Some(ix.load(&mut g.store, &raw)?),
+                None => None,
+            };
+            PeriphModule::new(&mut g.store, &raw)?
         };
         group_store.inst = Some(instance);
 
@@ -511,6 +532,8 @@ impl Module for WasmModule {
 struct Group {
     store: Store<Ctx>,
     inst: Option<PeriphModule>,
+    /// The optional lighting export, if the module has it.
+    lighting: Option<lighting_ext::LightingRoles>,
     /// Keeps the compiled module while this store lives.
     loaded: Arc<Loaded>,
     /// Why the store stopped (a trap); every later call fails with it.
@@ -547,6 +570,28 @@ impl Group {
             self.dead = Some(why);
             anyhow::Error::from(e)
         })
+    }
+}
+
+impl Group {
+    /// Lighting roles by setting id; empty for modules without them.
+    fn lighting_roles(&mut self) -> Result<Vec<(String, LightingRole)>> {
+        let Some(l) = self.lighting.take() else {
+            return Ok(Vec::new());
+        };
+        let r = self.call(|s, _| l.openperiph_module_lighting().call_roles(s));
+        self.lighting = Some(l);
+        Ok(r?
+            .into_iter()
+            .map(|(id, r)| {
+                let role = match r {
+                    WitRole::Effect => LightingRole::Effect,
+                    WitRole::Color => LightingRole::Color,
+                    WitRole::Brightness => LightingRole::Brightness,
+                };
+                (id, role)
+            })
+            .collect())
     }
 }
 
@@ -724,9 +769,19 @@ impl Device for WasmDevice {
 
     fn settings(&self) -> Vec<SettingDescriptor> {
         let r = self.call(|s, d, r| d.call_settings(s, r)).and_then(|list| {
-            list.into_iter()
+            let mut out = list
+                .into_iter()
                 .map(|s| setting_from(self.module, s))
-                .collect::<Result<Vec<_>>>()
+                .collect::<Result<Vec<_>>>()?;
+            let roles = self
+                .group
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .lighting_roles()?;
+            for d in &mut out {
+                d.lighting = roles.iter().find(|(id, _)| id == d.id).map(|r| r.1);
+            }
+            Ok(out)
         });
         match r {
             Ok(v) => v,

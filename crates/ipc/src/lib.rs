@@ -42,14 +42,14 @@ mod server;
 use serde::{Deserialize, Serialize};
 
 pub use client::Client;
-pub use config::{AccentChoice, AlertStyle, Config, ThemeChoice};
+pub use config::{AccentChoice, AlertStyle, AllLighting, Config, ThemeChoice};
 pub use openperiph_core::macros::MacroStep;
 pub use openperiph_core::{
     is_busy_text, parse_color, BackupInfo, Battery, CustomKey, DefinitionStatus, DeviceKind,
     KeyAction, KeySpec, KeycodeSet, KeymapSpec, MacroSpec, SettingKind, Value,
 };
 /// QMK keycode tables and VIA macro text, for the keymap and macro editors.
-pub use openperiph_core::{keycodes, macros};
+pub use openperiph_core::{keycodes, lighting, macros, LightingRole};
 pub use server::{bind, Connection, Listener};
 
 /// 2: setting kinds `Keymap` and `Macro` (PLAN.md Phase 8), which a
@@ -330,6 +330,10 @@ pub struct DeviceSummary {
     /// requests answer with an error; a rescan looks again.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub busy: bool,
+    /// Its lighting settings (those with a lighting role), descriptors
+    /// only: the window's Lighting page writes to them without reading.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lighting: Vec<Setting>,
 }
 
 /// A device's named profiles (PLAN.md Phase 5). Every change to a setting is
@@ -392,6 +396,10 @@ pub struct Setting {
     pub live: bool,
     #[serde(default)]
     pub shown_when: Option<ShownWhen>,
+    /// Lighting role in its zone (the section); absent for other settings
+    /// and from services that predate it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lighting: Option<LightingRole>,
 }
 
 /// Owned copy of [`openperiph_core::ShownWhen`].
@@ -448,6 +456,7 @@ impl From<&openperiph_core::SettingDescriptor> for Setting {
                 setting: w.setting.to_owned(),
                 values: w.values.iter().map(|v| (*v).to_owned()).collect(),
             }),
+            lighting: d.lighting,
         }
     }
 }
