@@ -60,6 +60,9 @@ First release. Windows and Linux.
 - Keymap: a back button (also Esc, Alt+← and the mouse's back button), a
   card for the selected key, and a roomier key picker. Restoring a backup
   first shows which keys would change.
+- Start with Windows: the switch in setup takes effect (also when setup is
+  closed with the window's X), and turning it on in OpenPeriph clears an
+  earlier "Disabled" in Windows' Startup apps.
 
 ### Not yet
 
