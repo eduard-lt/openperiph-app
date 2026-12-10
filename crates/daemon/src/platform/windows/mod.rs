@@ -377,7 +377,7 @@ fn redraw(tray: &mut Tray, service: &Service, config: &Config) {
 
 fn toggle_start_at_login(service: &mut Service, config: &mut Config, paths: &Paths) {
     let enabled = !config.start_at_login;
-    if let Err(e) = autostart::apply(enabled) {
+    if let Err(e) = set_start_at_login(enabled) {
         warn!("start at login: {e:#}");
         return;
     }
@@ -388,8 +388,16 @@ fn toggle_start_at_login(service: &mut Service, config: &mut Config, paths: &Pat
     service.config_changed(config);
 }
 
+/// The user switched it (tray or Settings). Unlike the check at startup,
+/// turning it on also overrides an earlier "Disabled" in Windows' Startup apps.
 pub fn set_start_at_login(enabled: bool) -> Result<()> {
-    autostart::apply(enabled)
+    autostart::apply(enabled)?;
+    if enabled {
+        if let Err(e) = autostart::allow() {
+            warn!("start at login: {e:#}");
+        }
+    }
+    Ok(())
 }
 
 /// The tray popup is `openperiph-ui --popup`, a process of its own, so no
