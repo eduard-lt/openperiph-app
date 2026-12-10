@@ -45,7 +45,12 @@ public static extern int GetThreadDescription(IntPtr thread, out IntPtr descript
 [DllImport("kernel32.dll")]
 public static extern IntPtr LocalFree(IntPtr mem);
 '@
-$cpuHz = (Get-ItemProperty "HKLM:\HARDWARE\DESCRIPTION\System\CentralProcessor\0")."~MHz" * 1e6
+# Read with the .NET API: Get-ItemProperty fails on this key on some machines
+# (a binary value it can't convert).
+$mhz = [Microsoft.Win32.Registry]::GetValue("HKEY_LOCAL_MACHINE\HARDWARE\DESCRIPTION\System\CentralProcessor\0", "~MHz", 0)
+if (-not $mhz) { $mhz = (Get-CimInstance Win32_Processor | Select-Object -First 1).MaxClockSpeed }
+if (-not $mhz) { throw "processor frequency unknown" }
+$cpuHz = [double]$mhz * 1e6
 
 function ProcessCycles($p) {
     [uint64]$c = 0
