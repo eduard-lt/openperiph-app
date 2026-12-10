@@ -3,7 +3,7 @@
 
 import { Theme } from "theme.slint";
 import { Icons } from "icons.slint";
-import { Button, Caption, Chip, Banner, Icon, AppMark, Spinner, Switch, FocusRing } from "controls.slint";
+import { Button, Caption, Chip, Banner, Icon, AppMark, Spinner, Switch, FocusRing, TipBubble } from "controls.slint";
 
 export struct OnbDevice {
     name: string,
@@ -574,4 +574,5 @@ export component OnboardingWindow inherits Window {
             }
         }
     }
+    TipBubble { window-width: root.width; }
 }
