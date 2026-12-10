@@ -47,34 +47,53 @@ export global Theme {
     out property <bool> glass: look-glass && !high-contrast;
 
     // ---------- Surfaces ----------
-    out property <color> mica: high-contrast ? hc-canvas : dark ? #1B1D23 : #EEF0F5;
+    // Values from the approved mockups (Clear and Glass themes canvas):
+    // Clear is solid, Glass is see-through panels over a coloured glow.
+    // Window background: Clear's sidebar sits on it; Glass's glow is drawn over it.
+    out property <color> mica: high-contrast ? hc-canvas : glass ? (dark ? #16181D : #E6E9F1) : dark ? #1B1D23 : #EEF0F5;
+    // The page layer beside the sidebar (Clear only; Glass has none).
     out property <color> layer: high-contrast ? hc-canvas : glass ? transparent : dark ? #202329 : #F7F8FB;
-    out property <color> group: high-contrast ? hc-canvas : glass ? (dark ? #ffffff0f : #ffffff99) : dark ? #2A2D35 : #FFFFFF;
-    // Glass: the floating sidebar panel and the rim on glass surfaces.
-    out property <color> glass-panel: dark ? #23262ecc : #f7f8fbcc;
-    out property <color> glass-rim: dark ? #ffffff1f : #ffffffd9;
-    out property <color> glass-shadow: dark ? #00000059 : #1a1c2214;
-    out property <color> flyout: high-contrast ? hc-canvas : dark ? #2A2D35 : #FBFBFD;
-    out property <color> hover: high-contrast ? transparent : dark ? #ffffff0f : #1a1c220d;
-    out property <color> pressed: high-contrast ? transparent : dark ? #ffffff1a : #1a1c2217;
-    out property <color> selected: high-contrast ? hc-canvas : glass ? (dark ? #ffffff1a : #ffffffb3) : dark ? #30344A : #E3E6F7;
-    // Standard buttons and fields (Windows 11 control fill): a step lighter
-    // than the group they sit on in dark, a soft edge in light, so they read
-    // as controls on any surface.
-    out property <color> control: high-contrast ? hc-canvas : glass ? (dark ? #ffffff14 : #ffffffcc) : dark ? #343843 : #FFFFFF;
-    out property <color> control-hover: high-contrast ? hc-canvas : glass ? (dark ? #ffffff1f : #ffffffee) : dark ? #3C404C : #F3F4F8;
-    out property <color> control-pressed: high-contrast ? hc-canvas : dark ? #2F323B : #EAECF1;
-    out property <color> control-stroke: high-contrast ? hc-button-text : dark ? #4A4E5A : #D3D6DF;
-    out property <color> segment-on: high-contrast ? hc-canvas : glass ? (dark ? #ffffff2e : #FFFFFF) : dark ? #3A3E49 : #FFFFFF;
+    // Grouped rows.
+    out property <color> group: high-contrast ? hc-canvas : glass ? (dark ? #22242B94 : #FFFFFFA6) : dark ? #2A2D35 : #FFFFFF;
+    // Glass: the floating sidebar, the rim and top highlight on glass.
+    out property <color> glass-panel: dark ? #1E20268C : #FFFFFF99;
+    out property <color> glass-rim: dark ? #FFFFFF1A : #FFFFFFCC;
+    out property <color> glass-highlight: dark ? #FFFFFF38 : #FFFFFFF2;
+    out property <color> glass-shadow: dark ? #0000004D : #1A1C221F;
+    out property <color> flyout: high-contrast ? hc-canvas : dark ? #2A2D35 : #FFFFFF;
+    out property <color> hover: high-contrast ? transparent : dark ? #FFFFFF0F : #1A1C220D;
+    out property <color> pressed: high-contrast ? transparent : dark ? #FFFFFF1A : #1A1C2217;
+    // Sidebar: the shown page.
+    out property <color> selected: high-contrast ? hc-canvas : glass ? (dark ? #FFFFFF24 : #FFFFFFCC) : dark ? #30344A : #E3E6F7;
+    // Buttons, pop-up buttons, colour wells.
+    out property <color> control: high-contrast ? hc-canvas : glass ? (dark ? #FFFFFF1F : #FFFFFFCC) : dark ? #343843 : #FFFFFF;
+    out property <color> control-hover: high-contrast ? hc-canvas : glass ? (dark ? #FFFFFF2B : #FFFFFFEE) : dark ? #3C404C : #F3F4F8;
+    out property <color> control-pressed: high-contrast ? hc-canvas : glass ? (dark ? #FFFFFF17 : #FFFFFFB0) : dark ? #2F323B : #EAECF1;
+    out property <color> control-stroke: high-contrast ? hc-button-text : glass ? (dark ? #FFFFFF1A : #1A1C2214) : dark ? #4A4E5A : #D3D6DF;
+    // Segmented controls: a pill track and a lifted pill for the choice.
+    out property <color> segment-track: high-contrast ? hc-canvas : glass ? (dark ? #FFFFFF14 : #1A1C220F) : dark ? #1B1D23 : #E8EAF0;
+    out property <color> segment-track-stroke: high-contrast ? hc-canvas-text : glass ? (dark ? #FFFFFF0F : #FFFFFF80) : transparent;
+    out property <color> segment-on: high-contrast ? hc-canvas : glass ? (dark ? #FFFFFF33 : #FFFFFFF2) : dark ? #3C404C : #FFFFFF;
+    out property <color> segment-on-stroke: high-contrast ? hc-highlight : glass ? (dark ? #FFFFFF1A : #FFFFFF) : dark ? #4A4E5A : #D3D6DF;
+    // Key caps on the keymap and in the keycode picker.
+    out property <color> keycap: high-contrast ? hc-canvas : glass ? (dark ? #FFFFFF12 : #FFFFFFB3) : dark ? #1B1D23 : #F1F2F6;
+    out property <color> keycap-stroke: high-contrast ? hc-canvas-text : glass ? (dark ? #FFFFFF0A : #1A1C220F) : dark ? #1B1D23 : #E1E4EC;
+    // Search field (sunken pill).
+    out property <color> field: high-contrast ? hc-canvas : glass ? (dark ? #00000038 : #FFFFFF99) : dark ? #1B1D23 : #FFFFFF;
     out property <color> stroke-layer: high-contrast ? hc-canvas-text : glass ? glass-rim : dark ? #31343D : #E1E4EC;
-    out property <color> stroke-divider: high-contrast ? hc-canvas-text : glass ? (dark ? #ffffff14 : #1a1c2212) : dark ? #353843 : #ECEEF3;
+    out property <color> stroke-divider: high-contrast ? hc-canvas-text : glass ? (dark ? #FFFFFF14 : #1A1C2212) : dark ? #353843 : #ECEEF3;
     out property <color> stroke-control: high-contrast ? hc-button-text : dark ? #7A7F8F : #7E8496;
-    out property <color> track: high-contrast ? hc-gray-text : dark ? #454956 : #D5D9E3;
-    out property <color> ring-track: high-contrast ? hc-gray-text : dark ? #3B3F4A : #DADDE6;
+    // Slider track (6 px) and the capsule thumb.
+    out property <color> track: high-contrast ? hc-gray-text : glass ? (dark ? #FFFFFF29 : #1A1C221F) : dark ? #4A4E5A : #D5D9E3;
+    out property <color> thumb: high-contrast ? hc-canvas-text : #F4F5F8;
+    out property <color> ring-track: high-contrast ? hc-gray-text : glass ? (dark ? #FFFFFF24 : #1A1C221A) : dark ? #3B3F4A : #DADDE6;
+    // Switches: green when on, as on Apple platforms.
+    out property <color> switch-on: high-contrast ? hc-highlight : dark ? #30D158 : #34C759;
+    out property <color> switch-off: high-contrast ? hc-canvas : glass ? (dark ? #FFFFFF2E : #1A1C2224) : dark ? #454956 : #D5D9E3;
 
     // ---------- Text ----------
     out property <color> text-1: high-contrast ? hc-canvas-text : dark ? #F2F3F7 : #1A1C22;
-    out property <color> text-2: high-contrast ? hc-canvas-text : dark ? #B4B8C5 : #5A5F6E;
+    out property <color> text-2: high-contrast ? hc-canvas-text : dark ? (glass ? #C3C6D0 : #B4B8C5) : #5A5F6E;
     out property <color> text-3: high-contrast ? hc-canvas-text : dark ? #9499A8 : #656A7A;
     out property <color> text-disabled: high-contrast ? hc-gray-text : dark ? #5E6270 : #A3A8B5;
 
@@ -97,7 +116,7 @@ export global Theme {
     // ---------- Status (battery and banners only) ----------
     out property <color> ok: high-contrast ? hc-highlight : dark ? #5BD08A : #278A4F;
     out property <color> ok-text: high-contrast ? hc-canvas-text : dark ? #6FD898 : #1F7A45;
-    out property <color> ok-subtle: high-contrast ? hc-canvas : dark ? #213A2D : #E3F3E9;
+    out property <color> ok-subtle: high-contrast ? hc-canvas : glass ? (dark ? #5BD08A2E : #278A4F1F) : dark ? #213A2D : #E3F3E9;
     out property <color> warn: high-contrast ? hc-highlight : dark ? #F0B44C : #C07800;
     out property <color> warn-text: high-contrast ? hc-canvas-text : dark ? #F3BE62 : #9A5B00;
     out property <color> warn-subtle: high-contrast ? hc-canvas : dark ? #3D3221 : #FBF0DC;
@@ -118,6 +137,8 @@ export global Theme {
     in property <string> mono: "Consolas";
     out property <length> fs-caption: 12px * text-scale;
     out property <length> fs-body: 14px * text-scale;
+    // Text in buttons, segments and pop-up buttons.
+    out property <length> fs-control: 13px * text-scale;
     out property <length> fs-code: 13px * text-scale;
     out property <length> fs-subtitle: 16px * text-scale;
     out property <length> fs-title: 20px * text-scale;
@@ -125,7 +146,8 @@ export global Theme {
     out property <length> fs-osd: 40px * text-scale;
 
     // ---------- Sizes ----------
-    out property <length> h-control: 32px * text-scale;
+    // Buttons and pop-up buttons: 36 px pills.
+    out property <length> h-control: 36px * text-scale;
     // Rows: min 64, padding 12 × 20 (design/rules › Skeleton).
     out property <length> h-row: 64px * text-scale;
     out property <length> pad-row-x: 20px;
@@ -133,15 +155,18 @@ export global Theme {
     // Between sections, and from a section heading to its group.
     out property <length> gap-section: 36px;
     out property <length> gap-heading: 12px;
-    out property <length> h-segment: 26px * text-scale;
+    // One segment (the track adds 3 px around).
+    out property <length> h-segment: 28px * text-scale;
     out property <float> ring-scale: min(text-scale, 1.5);
     out property <length> w-sidebar: 248px * min(text-scale, 1.4);
 
     // ---------- Radii ----------
-    out property <length> r-segment: 4px;
-    out property <length> r-control: 6px;
+    out property <length> r-segment: 999px;
+    out property <length> r-control: 8px;
     out property <length> r-window: 8px;
-    out property <length> r-group: glass ? 14px : 10px;
+    out property <length> r-group: glass ? 20px : 12px;
+    // Sidebar entries.
+    out property <length> r-nav: glass ? 14px : 8px;
 
     // Width of a settings row, set by the window (the page column) and the
     // tray popup. Rows use it to choose segmented vs menu without measuring

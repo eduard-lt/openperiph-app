@@ -41,7 +41,8 @@ component NavItem {
         + (root.battery-words() != "" ? ", " + root.battery-words() : root.meta != "" ? ", " + root.meta : "")
         + (root.count >= 0 ? ", " + root.count : "");
 
-    min-height: 40px * Theme.text-scale;
+    // Devices: 48 px, name over status; pages: 40 px.
+    min-height: (root.is-device && !root.rail ? 48px : 40px) * Theme.text-scale;
     vertical-stretch: 0;
     accessible-role: list-item;
     accessible-label: root.spoken;
@@ -49,30 +50,22 @@ component NavItem {
     accessible-action-default => { root.clicked(); }
 
     Rectangle {
-        border-radius: Theme.r-control;
+        border-radius: Theme.r-nav;
         background: root.current ? Theme.selected : ta.has-hover ? Theme.hover : transparent;
         border-width: Theme.high-contrast && root.current ? 2px : 0;
         border-color: Theme.accent;
         animate background { duration: Theme.fast; }
-        if root.current: Rectangle {
-            x: 0;
-            y: 12px;
-            width: 3px;
-            height: parent.height - 24px;
-            border-radius: 2px;
-            background: Theme.accent;
-        }
         HorizontalLayout {
-            padding-left: root.rail ? 0 : 10px;
+            padding-left: root.rail ? 0 : root.is-device ? 10px : 12px;
             padding-right: root.rail ? 0 : 10px;
             padding-top: 4px;
             padding-bottom: 4px;
-            spacing: 10px;
+            spacing: 12px;
             alignment: root.rail ? center : stretch;
             if root.is-device: VerticalLayout {
                 alignment: center;
                 Ring {
-                    base: 28;
+                    base: 30;
                     glyph: Icons.for-kind(root.device.kind);
                     has-battery: root.device.has-battery;
                     percent: root.device.percent;
@@ -83,19 +76,37 @@ component NavItem {
             }
             if !root.is-device: Icon {
                 source: root.icon;
-                size: 20px;
-                tint: Theme.text-1;
+                size: 18px;
+                tint: root.current ? Theme.text-1 : Theme.text-2;
                 y: (parent.height - self.height) / 2;
             }
-            if !root.rail: Text {
+            if !root.rail && root.is-device: VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+                Text {
+                    text: root.name;
+                    color: Theme.text-1;
+                    font-size: Theme.fs-body;
+                    font-weight: root.current ? 600 : 400;
+                    overflow: elide;
+                }
+                if root.meta != "": Text {
+                    text: root.meta;
+                    color: Theme.text-3;
+                    font-size: Theme.fs-caption;
+                    overflow: elide;
+                }
+            }
+            if !root.rail && !root.is-device: Text {
                 text: root.name;
                 color: Theme.text-1;
                 font-size: Theme.fs-body;
+                font-weight: root.current ? 600 : 400;
                 vertical-alignment: center;
                 overflow: elide;
                 horizontal-stretch: 1;
             }
-            if !root.rail && root.meta != "": Text {
+            if !root.rail && !root.is-device && root.meta != "": Text {
                 text: root.meta;
                 color: Theme.text-2;
                 font-size: Theme.fs-caption;
@@ -222,8 +233,9 @@ export component MainWindow inherits Window {
 
     property <bool> narrow: root.width < 860px;
     // The page column's width (DESIGN.md: max 680, padding 32 / 20 narrow).
-    property <length> column: min(680px * max(1, Theme.text-scale * 0.8),
-        root.width - (root.narrow ? 64px : Theme.w-sidebar) - (root.narrow ? 40px : 64px));
+    // The page column (mockups: max 680 with 40 px padding, so 600 of content).
+    property <length> column: min((root.page == "keymap" || root.page == "macros" ? 716px : 600px) * max(1, Theme.text-scale * 0.8),
+        root.width - (root.narrow ? 64px : Theme.w-sidebar) - (root.narrow ? 40px : 80px));
     changed column => { Theme.row-width = self.column - 2px; }
     init => { Theme.row-width = self.column - 2px; }
     // Sidebar entries: devices, lighting (if any), unknown (if any),
@@ -299,20 +311,30 @@ export component MainWindow inherits Window {
             width: root.width;
             height: root.height;
             clip: true;
+            // The device's light colour, behind the page header.
             Rectangle {
-                x: root.width - self.width * 0.62;
-                y: -self.height * 0.45;
-                width: 980px;
-                height: 980px;
-                background: @radial-gradient(circle, Theme.glow.with-alpha(Theme.dark ? 0.34 : 0.26) 0%, Theme.glow.with-alpha(0) 70%);
+                width: 900px;
+                height: 900px;
+                x: root.width * 0.62 - self.width / 2;
+                y: root.height * 0.30 - self.height / 2;
+                background: @radial-gradient(circle, Theme.glow.with-alpha(Theme.dark ? 0.32 : 0.24) 0%, Theme.glow.with-alpha(Theme.dark ? 0.12 : 0.08) 35%, Theme.glow.with-alpha(0) 70%);
                 animate background { duration: Theme.slow; }
             }
+            // The accent, bottom left.
             Rectangle {
-                x: -self.width * 0.35;
-                y: root.height - self.height * 0.5;
                 width: 760px;
                 height: 760px;
-                background: @radial-gradient(circle, Theme.accent.with-alpha(Theme.dark ? 0.22 : 0.16) 0%, Theme.accent.with-alpha(0) 70%);
+                x: root.width * 0.12 - self.width / 2;
+                y: root.height - self.height / 2;
+                background: @radial-gradient(circle, Theme.accent.with-alpha(Theme.dark ? 0.27 : 0.18) 0%, Theme.accent.with-alpha(0) 70%);
+            }
+            // A warm corner, bottom right.
+            Rectangle {
+                width: 600px;
+                height: 600px;
+                x: root.width - self.width / 2;
+                y: root.height - self.height / 2;
+                background: @radial-gradient(circle, #FF9F0A.with-alpha(Theme.dark ? 0.13 : 0.10) 0%, #FF9F0A00 70%);
             }
         }
         // The mouse's back button, anywhere a control doesn't take it.
@@ -350,17 +372,17 @@ export component MainWindow inherits Window {
                 // Glass: the sidebar floats as a see-through panel, inset
                 // from the window edge.
                 if Theme.glass: Rectangle {
-                    x: 8px;
-                    y: 8px;
+                    x: 10px;
+                    y: 10px;
                     width: parent.width - 12px;
-                    height: parent.height - 16px;
-                    border-radius: 16px;
+                    height: parent.height - 20px;
+                    border-radius: 22px;
                     background: Theme.glass-panel;
                     border-width: 1px;
-                    border-color: Theme.glass-rim;
+                    border-color: @linear-gradient(180deg, Theme.glass-highlight 0%, Theme.glass-rim 12%, Theme.glass-rim 100%);
                     drop-shadow-color: Theme.glass-shadow;
-                    drop-shadow-blur: 28px;
-                    drop-shadow-offset-y: 10px;
+                    drop-shadow-blur: 34px;
+                    drop-shadow-offset-y: 14px;
                 }
                 VerticalLayout {
                     // Positioned, so the sidebar's width (narrow or not) never
@@ -369,14 +391,14 @@ export component MainWindow inherits Window {
                     y: 0;
                     width: parent.width;
                     height: parent.height;
-                    padding-left: (root.narrow ? 6px : 8px) + (Theme.glass ? 8px : 0);
-                    padding-right: (root.narrow ? 6px : 8px) + (Theme.glass ? 4px : 0);
-                    padding-top: Theme.glass ? 12px : 4px;
-                    padding-bottom: Theme.glass ? 20px : 12px;
+                    padding-left: (root.narrow ? 6px : 12px) + (Theme.glass ? 6px : 0);
+                    padding-right: (root.narrow ? 6px : 12px) + (Theme.glass ? 4px : 0);
+                    padding-top: Theme.glass ? 18px : 8px;
+                    padding-bottom: Theme.glass ? 22px : 12px;
                     spacing: 2px;
                     if !root.narrow: HorizontalLayout {
-                        padding-left: 12px;
-                        padding-top: 12px;
+                        padding-left: 10px;
+                        padding-top: 8px;
                         padding-bottom: 6px;
                         Text {
                             text: "Devices";
@@ -403,7 +425,9 @@ export component MainWindow inherits Window {
                         rail: root.narrow;
                         name: d.short;
                         full: d.name;
-                        meta: d.has-battery && !d.offline ? d.percent + " %" : "";
+                        meta: d.offline ? "Off"
+                            : d.has-battery ? d.percent + " %" + (d.charging ? " · Charging" : d.percent <= root.crit-at ? " · Low" : "")
+                            : d.kind;
                         current: root.device-page && root.current == i;
                         focused: sidebar.has-focus && root.nav-kb && root.nav-focus == i;
                         crit-at: root.crit-at;
@@ -490,10 +514,10 @@ export component MainWindow inherits Window {
                             alignment: start;
                             HorizontalLayout {
                                 alignment: center;
-                                padding-left: root.narrow ? 20px : 32px;
-                                padding-right: root.narrow ? 20px : 32px;
-                                padding-top: root.narrow ? 24px : 28px;
-                                padding-bottom: 40px;
+                                padding-left: root.narrow ? 20px : 40px;
+                                padding-right: root.narrow ? 20px : 40px;
+                                padding-top: root.narrow ? 24px : 32px;
+                                padding-bottom: 48px;
                                 page-focus := FocusScope {
                                     width: root.column;
                                     accessible-role: main;

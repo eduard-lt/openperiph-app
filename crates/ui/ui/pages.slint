@@ -3,8 +3,8 @@
 import { Theme } from "theme.slint";
 import { Icons } from "icons.slint";
 import { SettingData, SectionData, DeviceData, ModuleData, UnknownData, OfferData, PageState, ProfileData, Actions } from "types.slint";
-import { Button, Caption, Chip, Banner, Icon, Ring, Skeleton, AppMark, FocusRing, Spinner, TextField } from "controls.slint";
-import { Section, Group, InfoRow, SettingRow } from "rows.slint";
+import { Button, Caption, Chip, Banner, Icon, Ring, Skeleton, AppMark, FocusRing, Spinner, TextField, Segmented } from "controls.slint";
+import { Section, Group, GroupSurface, InfoRow, SettingRow } from "rows.slint";
 import { DeviceSection } from "lighting.slint";
 
 export global PageActions {
@@ -35,14 +35,15 @@ export global PageActions {
 }
 
 component Title inherits Text {
-    font-size: Theme.fs-title;
+    font-size: Theme.fs-display;
+    letter-spacing: -0.02 * Theme.fs-display;
     font-weight: 600;
     color: Theme.text-1;
     wrap: word-wrap;
 }
 
 component SectionTitle inherits Text {
-    font-size: Theme.fs-body;
+    font-size: Theme.fs-subtitle;
     font-weight: 600;
     color: Theme.text-1;
     x: 4px;
@@ -54,23 +55,38 @@ export component DeviceHeader {
     // Shown from the last read while it's read again
     in property <bool> refreshing;
     in property <int> crit-at: 15;
+    // Mockups: 64 px ring, name and maker on the left; the battery and its
+    // state on the right, so the eye finds them in the same place on every
+    // device.
     HorizontalLayout {
         spacing: 20px;
         VerticalLayout {
             alignment: center;
-            Ring {
-                base: 72;
-                glyph: Icons.for-kind(root.device.kind);
-                has-battery: root.device.has-battery;
-                percent: root.device.percent;
-                charging: root.device.charging;
-                offline: root.device.offline;
-                stale: root.stale;
-                crit-at: root.crit-at;
+            Rectangle {
+                width: 64px;
+                height: 64px;
+                // Glass: the device's light colour glows behind its ring.
+                if Theme.glass && Theme.has-device-glow: Rectangle {
+                    x: -18px;
+                    y: -18px;
+                    width: 100px;
+                    height: 100px;
+                    background: @radial-gradient(circle, Theme.glow.with-alpha(0.33) 0%, Theme.glow.with-alpha(0) 70%);
+                }
+                Ring {
+                    base: 64;
+                    glyph: Icons.for-kind(root.device.kind);
+                    has-battery: root.device.has-battery;
+                    percent: root.device.percent;
+                    charging: root.device.charging;
+                    offline: root.device.offline;
+                    stale: root.stale;
+                    crit-at: root.crit-at;
+                }
             }
         }
         VerticalLayout {
-            spacing: 2px;
+            spacing: 4px;
             alignment: center;
             horizontal-stretch: 1;
             Text {
@@ -82,28 +98,45 @@ export component DeviceHeader {
                 wrap: word-wrap;
                 accessible-role: AccessibleRole.text;
             }
-            Text {
-                text: (root.device.maker != "" ? root.device.maker + " · " : "") + root.device.kind;
-                color: Theme.text-2;
-                font-size: Theme.fs-body;
+            HorizontalLayout {
+                spacing: 10px;
+                alignment: start;
+                Text {
+                    text: (root.device.maker != "" ? root.device.maker + " · " : "") + root.device.kind;
+                    color: Theme.text-2;
+                    font-size: 13px * Theme.text-scale;
+                    vertical-alignment: center;
+                }
+                if root.refreshing: HorizontalLayout {
+                    spacing: 6px;
+                    accessible-role: AccessibleRole.text;
+                    accessible-label: "Updating settings";
+                    VerticalLayout {
+                        alignment: center;
+                        Spinner { size: 12px * Theme.text-scale; }
+                    }
+                    Text {
+                        text: "Updating…";
+                        color: Theme.text-3;
+                        font-size: Theme.fs-caption;
+                        vertical-alignment: center;
+                        accessible-role: none;
+                    }
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 6px;
+            if root.device.has-battery && !root.device.offline: Text {
+                text: root.device.percent + " %";
+                font-size: Theme.fs-title;
+                font-weight: 600;
+                color: Theme.text-1;
+                horizontal-alignment: right;
             }
             HorizontalLayout {
-                padding-top: 4px;
-                spacing: 8px;
-                alignment: start;
-                if root.device.has-battery && !root.device.offline: Text {
-                    text: root.device.percent + " %";
-                    font-size: Theme.fs-subtitle;
-                    font-weight: 600;
-                    color: Theme.text-1;
-                    vertical-alignment: center;
-                }
-                if !root.device.has-battery && !root.device.offline && root.device.connection != "": Text {
-                    text: root.device.connection;
-                    color: Theme.text-2;
-                    font-size: Theme.fs-body;
-                    vertical-alignment: center;
-                }
+                alignment: end;
                 if root.device.offline: Chip {
                     text: root.device.kind == "Headset" ? "Headset off" : "Off";
                     has-icon: true;
@@ -124,23 +157,7 @@ export component DeviceHeader {
                 }
                 if !root.device.offline && !root.stale && root.device.has-battery && !root.device.charging && root.device.percent > root.crit-at && root.device.percent <= 30: Chip {
                     kind: "warn";
-                    text: "Battery getting low";
-                }
-                if root.refreshing: HorizontalLayout {
-                    spacing: 6px;
-                    accessible-role: AccessibleRole.text;
-                    accessible-label: "Updating settings";
-                    VerticalLayout {
-                        alignment: center;
-                        Spinner { size: 12px * Theme.text-scale; }
-                    }
-                    Text {
-                        text: "Updating…";
-                        color: Theme.text-3;
-                        font-size: Theme.fs-caption;
-                        vertical-alignment: center;
-                        accessible-role: none;
-                    }
+                    text: "Getting low";
                 }
             }
         }
@@ -534,7 +551,11 @@ export component DevicePage {
         }
         if root.state.state != "loading" && root.state.state != "error": VerticalLayout {
             spacing: Theme.gap-section;
-            for section in root.sections: DeviceSection { data: section; }
+            for section in root.sections: DeviceSection {
+                data: section;
+                kind-word: root.device.kind == "Mouse" ? "mouse" : root.device.kind == "Keyboard" ? "keyboard"
+                    : root.device.kind == "Headset" ? "headset" : root.device.kind == "Monitor" ? "monitor" : "device";
+            }
         }
         if root.state.state == "empty": Rectangle {
             border-radius: Theme.r-group;
@@ -592,7 +613,7 @@ export component UnknownPage {
         HorizontalLayout {
             spacing: 20px;
             Ring {
-                base: 72;
+                base: 64;
                 glyph: Icons.cpu;
             }
             VerticalLayout {
@@ -821,10 +842,8 @@ component ModuleRow {
             Rectangle {
                 width: 36px;
                 height: 36px;
-                border-radius: 8px;
-                background: Theme.mica;
-                border-width: 1px;
-                border-color: Theme.stroke-layer;
+                border-radius: 10px;
+                background: Theme.control;
                 Icon {
                     source: root.module.tier == "Verified" ? Icons.shield-check : root.module.tier == "Community" ? Icons.users
                         : root.module.tier == "Unsigned" ? Icons.triangle-alert : Icons.package;
@@ -901,28 +920,29 @@ component ModuleRow {
                 }
             }
         }
-        // Right column: the tier chip, right-aligned so every row's chip
-        // lines up (design/rules › Controls), and the row's actions under it.
-        VerticalLayout {
-            alignment: start;
-            spacing: 8px;
-            HorizontalLayout {
-                alignment: end;
+        // Right: the tier chip, then the row's actions, all centred, so
+        // every row's chip ends at the same place (design/rules › Controls).
+        HorizontalLayout {
+            alignment: end;
+            spacing: 10px;
+            if root.module.busy != "": HorizontalLayout {
+                spacing: 8px;
+                VerticalLayout { alignment: center; Spinner { size: 16px; } }
+                Caption { text: root.module.busy; vertical-alignment: center; }
+            }
+            VerticalLayout {
+                alignment: center;
                 Chip {
                     text: root.module.tier;
                     kind: root.module.tier == "Verified" ? "accent" : root.module.tier == "Community" || root.module.tier == "Unsigned" ? "warn" : "neutral";
+                    has-icon: true;
+                    icon: root.module.tier == "Verified" ? Icons.shield-check : root.module.tier == "Community" ? Icons.users
+                        : root.module.tier == "Unsigned" ? Icons.triangle-alert : Icons.package;
                 }
             }
-            if root.module.busy != "": HorizontalLayout {
-                alignment: end;
-                spacing: 8px;
-                Spinner { size: 16px; y: (parent.height - self.height) / 2; }
-                Caption { text: root.module.busy; vertical-alignment: center; }
-            }
-            if root.module.busy == "" && !root.module.confirm: HorizontalLayout {
-                alignment: end;
-                spacing: 8px;
-                if root.available: Button {
+            if root.module.busy == "" && !root.module.confirm && root.available: VerticalLayout {
+                alignment: center;
+                Button {
                     kind: root.module.fits ? "primary" : "standard";
                     has-icon: true;
                     icon: Icons.download;
@@ -930,13 +950,21 @@ component ModuleRow {
                     label: "Install " + root.module.name;
                     clicked => { PageActions.module-install(root.module.id); }
                 }
-                if !root.available && root.module.update != "": Button {
+            }
+            if root.module.busy == "" && !root.module.confirm && !root.available && root.module.update != "": VerticalLayout {
+                alignment: center;
+                Button {
                     kind: "primary";
                     text: "Update to " + root.module.update;
                     label: "Update " + root.module.name + " to " + root.module.update;
                     clicked => { PageActions.module-install(root.module.id); }
                 }
-                if !root.available && root.module.can-remove: Button {
+            }
+            // Same width on every row, so the chips line up with or without one.
+            if !root.available: VerticalLayout {
+                alignment: center;
+                width: Theme.h-control;
+                if root.module.busy == "" && !root.module.confirm && root.module.can-remove: Button {
                     kind: "subtle";
                     icon-only: true;
                     has-icon: true;
@@ -946,47 +974,6 @@ component ModuleRow {
                 }
             }
         }
-    }
-}
-
-component Tab {
-    in property <string> text;
-    in property <int> count;
-    in property <bool> active;
-    callback clicked;
-    height: 36px * Theme.text-scale;
-    accessible-role: tab;
-    accessible-label: root.text;
-    accessible-item-selected: root.active;
-    accessible-action-default => { root.clicked(); }
-    HorizontalLayout {
-        padding-left: 12px;
-        padding-right: 12px;
-        spacing: 6px;
-        Text {
-            text: root.text;
-            color: root.active || ta.has-hover ? Theme.text-1 : Theme.text-2;
-            font-weight: 500;
-            font-size: Theme.fs-body;
-            vertical-alignment: center;
-        }
-        if root.count >= 0: Text {
-            text: root.count;
-            color: Theme.text-3;
-            font-size: Theme.fs-body;
-            vertical-alignment: center;
-        }
-    }
-    if root.active: Rectangle {
-        x: 12px;
-        y: root.height - 2px;
-        width: root.width - 24px;
-        height: 3px;
-        border-radius: 2px;
-        background: Theme.accent;
-    }
-    ta := TouchArea {
-        clicked => { root.clicked(); }
     }
 }
 
@@ -1016,7 +1003,7 @@ export component ModulesPage {
             Text {
                 text: "Device support you've installed. A module can only talk to the devices it lists.";
                 color: Theme.text-2;
-                font-size: Theme.fs-body;
+                font-size: 13px * Theme.text-scale;
                 wrap: word-wrap;
             }
         }
@@ -1024,35 +1011,15 @@ export component ModulesPage {
             spacing: 0;
             HorizontalLayout {
                 spacing: 8px;
-                tabs := FocusScope {
-                    accessible-role: tab-list;
-                    accessible-label: "Modules";
-                    focus-gained(reason) => { root.kb-focus = Theme.keyboard-focus(reason, root.kb-focus); }
-                    key-pressed(e) => {
-                        if (e.text == Key.RightArrow || e.text == Key.LeftArrow) {
-                            root.tab = 1 - root.tab;
-                            return accept;
-                        }
-                        reject
+                VerticalLayout {
+                    alignment: center;
+                    Segmented {
+                        options: ["Installed  " + root.modules.length,
+                            root.registry == "ready" ? "Available  " + root.available.length : "Available"];
+                        selected: root.tab;
+                        label: "Modules";
+                        picked(i) => { root.tab = i; }
                     }
-                    HorizontalLayout {
-                        spacing: 4px;
-                        alignment: start;
-                        Tab {
-                            text: "Installed";
-                            count: root.modules.length;
-                            active: root.tab == 0;
-                            clicked => { root.tab = 0; }
-                        }
-                        Tab {
-                            text: "Available";
-                            // No number until the registry has been read.
-                            count: root.registry == "ready" ? root.available.length : -1;
-                            active: root.tab == 1;
-                            clicked => { root.tab = 1; }
-                        }
-                    }
-                    if tabs.has-focus && root.kb-focus: FocusRing { width: 100%; height: 100%; }
                 }
                 Rectangle { horizontal-stretch: 1; }
                 Button {
@@ -1070,10 +1037,6 @@ export component ModulesPage {
                     enabled: root.registry != "loading";
                     clicked => { PageActions.modules-check(); }
                 }
-            }
-            Rectangle {
-                height: 1px;
-                background: Theme.stroke-layer;
             }
         }
         if root.file-error != "": Banner {
@@ -1120,17 +1083,16 @@ export component ModulesPage {
             icon: Icons.check;
             title: root.registry-message;
         }
-        if root.tab == 0: Rectangle {
-            border-radius: Theme.r-group;
-            background: Theme.group;
-            border-width: 1px;
-            border-color: Theme.stroke-layer;
+        if root.tab == 0: GroupSurface {
             accessible-role: tab-panel;
             VerticalLayout {
                 for m[i] in root.modules: VerticalLayout {
-                    if i > 0: Rectangle {
-                        height: 1px;
-                        background: Theme.stroke-divider;
+                    if i > 0: HorizontalLayout {
+                        padding-left: Theme.pad-row-x;
+                        Rectangle {
+                            height: 1px;
+                            background: Theme.stroke-divider;
+                        }
                     }
                     ModuleRow { module: m; }
                 }
@@ -1150,16 +1112,15 @@ export component ModulesPage {
                 title: "Community modules aren't reviewed";
                 text: "Verified modules are checked by the OpenPeriph maintainers. Community modules are built and signed by the registry but nobody has reviewed their code. Every module runs in a sandbox and can only talk to the devices it lists.";
             }
-            if root.available.length > 0: Rectangle {
-                border-radius: Theme.r-group;
-                background: Theme.group;
-                border-width: 1px;
-                border-color: Theme.stroke-layer;
+            if root.available.length > 0: GroupSurface {
                 VerticalLayout {
                     for m[i] in root.available: VerticalLayout {
-                        if i > 0: Rectangle {
-                            height: 1px;
-                            background: Theme.stroke-divider;
+                        if i > 0: HorizontalLayout {
+                            padding-left: Theme.pad-row-x;
+                            Rectangle {
+                                height: 1px;
+                                background: Theme.stroke-divider;
+                            }
                         }
                         ModuleRow {
                             module: m;
@@ -1221,13 +1182,9 @@ export component SettingsPage {
         Title { text: "Settings"; }
         for section in root.sections: Section { data: section; }
         VerticalLayout {
-            spacing: 8px;
+            spacing: Theme.gap-heading;
             SectionTitle { text: "Devices"; }
-            Rectangle {
-                border-radius: Theme.r-group;
-                background: Theme.group;
-                border-width: 1px;
-                border-color: Theme.stroke-layer;
+            GroupSurface {
                 VerticalLayout {
                     ActionRow {
                         title: "Find devices";
@@ -1251,13 +1208,9 @@ export component SettingsPage {
             }
         }
         VerticalLayout {
-            spacing: 8px;
+            spacing: Theme.gap-heading;
             SectionTitle { text: "About"; }
-            Rectangle {
-                border-radius: Theme.r-group;
-                background: Theme.group;
-                border-width: 1px;
-                border-color: Theme.stroke-layer;
+            GroupSurface {
                 VerticalLayout {
                     HorizontalLayout {
                         padding: 16px;

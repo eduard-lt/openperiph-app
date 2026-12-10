@@ -5,7 +5,8 @@
 import { Theme } from "theme.slint";
 import { Icons } from "icons.slint";
 import { KeymapData, MacrosData, MacroSlot, KeyData, PickData, BackupData } from "types.slint";
-import { Button, Caption, Banner, Icon, FocusRing, Segmented, TextField } from "controls.slint";
+import { Button, Caption, Banner, Icon, FocusRing, Segmented, TextField, TipArea } from "controls.slint";
+import { GroupSurface } from "rows.slint";
 
 export global KeymapActions {
     // Back to the device page
@@ -43,36 +44,55 @@ component EditorHeader {
     in property <string> title;
     in property <string> sub;
     VerticalLayout {
-        spacing: 8px;
+        spacing: 4px;
         HorizontalLayout {
             alignment: start;
-            Button {
-                kind: "subtle";
-                has-icon: true;
-                icon: Icons.arrow-left;
-                text: root.device-name;
-                label: "Back to " + root.device-name;
-                tip: "Back (Esc)";
-                clicked => { KeymapActions.back(); }
+            back := Rectangle {
+                height: 28px;
+                accessible-role: button;
+                accessible-label: "Back to " + root.device-name;
+                accessible-action-default => { KeymapActions.back(); }
+                HorizontalLayout {
+                    spacing: 6px;
+                    padding-right: 6px;
+                    Icon {
+                        source: Icons.arrow-left;
+                        size: 14px;
+                        tint: back-ta.has-hover ? Theme.text-1 : Theme.text-2;
+                        y: (parent.height - self.height) / 2;
+                    }
+                    Text {
+                        text: root.device-name;
+                        color: back-ta.has-hover ? Theme.text-1 : Theme.text-2;
+                        font-size: 13px * Theme.text-scale;
+                        vertical-alignment: center;
+                    }
+                }
+                back-ta := TouchArea { clicked => { KeymapActions.back(); } }
+                TipArea {
+                    text: "Back (Esc)";
+                    hovered: back-ta.has-hover;
+                }
             }
         }
         HorizontalLayout {
-            spacing: 8px;
+            spacing: 12px;
             VerticalLayout {
                 horizontal-stretch: 1;
                 spacing: 2px;
                 alignment: center;
                 Text {
                     text: root.title;
-                    font-size: Theme.fs-title;
-                    font-weight: 600;
+                    font-size: Theme.fs-display;
+                    font-weight: 650;
+                    letter-spacing: -0.02 * Theme.fs-display;
                     color: Theme.text-1;
                     accessible-role: text;
                 }
                 if root.sub != "": Text {
                     text: root.sub;
                     color: Theme.text-2;
-                    font-size: Theme.fs-body;
+                    font-size: 13px * Theme.text-scale;
                     wrap: word-wrap;
                 }
             }
@@ -81,24 +101,19 @@ component EditorHeader {
     }
 }
 
-component Surface inherits Rectangle {
-    border-radius: Theme.r-group;
-    background: Theme.group;
-    border-width: 1px;
-    border-color: Theme.stroke-layer;
-}
+component Surface inherits GroupSurface { }
 
 // One key cap.
 component Key inherits Rectangle {
     in property <KeyData> key;
     in property <bool> selected;
     callback clicked;
-    border-radius: 4px;
-    background: root.selected ? Theme.accent-subtle : ta.has-hover ? Theme.hover : Theme.mica;
+    border-radius: Theme.glass ? 8px : 5px;
+    background: root.selected ? Theme.accent-subtle : ta.has-hover ? Theme.control-hover : Theme.keycap;
     // Selected: accent. Would change with the backup being looked at: a
     // bright outline (DESIGN.md › Keymaps and macros › Backups).
     border-width: root.selected || root.key.restore ? 2px : 1px;
-    border-color: root.selected ? Theme.accent : root.key.restore ? Theme.text-1 : Theme.stroke-layer;
+    border-color: root.selected ? Theme.accent : root.key.restore ? Theme.text-1 : Theme.keycap-stroke;
     accessible-role: button;
     accessible-label: root.key.name;
     accessible-action-default => { root.clicked(); }
@@ -117,8 +132,8 @@ component Key inherits Rectangle {
         accessible-role: none;
     }
     if root.key.changed: Rectangle {
-        x: parent.width - 9px;
-        y: 4px;
+        x: (parent.width - self.width) / 2;
+        y: 3px;
         width: 5px;
         height: 5px;
         border-radius: 2.5px;
@@ -130,51 +145,45 @@ component Key inherits Rectangle {
     }
 }
 
-// A category in the picker's left column.
+// A category in the picker: a pill chip, filled with the accent when chosen.
 component PickerTab {
     in property <string> text;
     in property <bool> selected;
     callback clicked;
-    height: max(32px, label.preferred-height + 12px);
+    height: 30px * Theme.text-scale;
     accessible-role: tab;
     accessible-label: root.text;
     accessible-item-selected: root.selected;
     accessible-action-default => { root.clicked(); }
     Rectangle {
-        x: 4px;
-        width: parent.width - 8px;
-        border-radius: 4px;
-        background: root.selected ? Theme.hover : ta.has-hover ? Theme.hover.with-alpha(0.5) : transparent;
+        border-radius: self.height / 2;
+        background: root.selected ? Theme.accent : ta.has-hover ? Theme.control-hover : Theme.control;
+        border-width: root.selected ? 0 : 1px;
+        border-color: Theme.control-stroke;
+        animate background { duration: Theme.fast; }
+        HorizontalLayout {
+            padding-left: 13px;
+            padding-right: 13px;
+            label := Text {
+                text: root.text;
+                color: root.selected ? Theme.on-accent : ta.has-hover ? Theme.text-1 : Theme.text-2;
+                font-size: Theme.fs-caption;
+                font-weight: root.selected ? 600 : 400;
+                vertical-alignment: center;
+            }
+        }
+        ta := TouchArea { clicked => { root.clicked(); } }
     }
-    if root.selected: Rectangle {
-        x: 4px;
-        y: (parent.height - self.height) / 2;
-        width: 3px;
-        height: 16px;
-        border-radius: 1.5px;
-        background: Theme.accent;
-    }
-    label := Text {
-        x: 16px;
-        width: parent.width - 24px;
-        text: root.text;
-        color: root.selected || ta.has-hover ? Theme.text-1 : Theme.text-2;
-        font-size: Theme.fs-body;
-        font-weight: root.selected ? 600 : 400;
-        vertical-alignment: center;
-        overflow: elide;
-    }
-    ta := TouchArea { clicked => { root.clicked(); } }
 }
 
 export component KeymapPage {
     in property <KeymapData> data;
-    property <length> pick-w: 76px * Theme.text-scale;
+    property <length> pick-w: 66px * Theme.text-scale;
     property <length> pick-h: 40px * Theme.text-scale;
     // The picker: categories on the left, the keys in a fixed-height panel
     // that scrolls on its own.
     property <length> cat-w: 148px * Theme.text-scale;
-    property <length> panel-h: 280px * Theme.text-scale;
+    property <length> panel-h: 226px * Theme.text-scale;
     property <int> columns: max(1, floor((root.width - root.cat-w - 1px - 24px - 12px + 4px) / (root.pick-w + 4px)));
 
     VerticalLayout {
@@ -185,7 +194,7 @@ export component KeymapPage {
             VerticalLayout {
                 alignment: center;
                 Button {
-                    kind: "subtle";
+                    kind: "plain";
                     has-icon: true;
                     icon: Icons.undo-2;
                     text: "Undo";
@@ -397,29 +406,33 @@ export component KeymapPage {
             }
         }
 
-        if root.data.state == "ready": HorizontalLayout {
-            alignment: start;
-            Segmented {
-                options: root.data.layers;
-                selected: root.data.layer;
-                label: "Layer";
-                segment-width: 72px;
-                picked(i) => { KeymapActions.layer(i); }
-            }
-        }
-
-        // The keyboard, scaled to the page.
+        // The keyboard, with the layer switch on top, scaled to the page.
         if root.data.state == "ready": Surface {
             VerticalLayout {
+            padding: 20px;
+            padding-top: 16px;
+            spacing: 14px;
+            HorizontalLayout {
+                spacing: 12px;
+                Segmented {
+                    options: root.data.layers;
+                    selected: root.data.layer;
+                    label: "Layer";
+                    picked(i) => { KeymapActions.layer(i); }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                if root.data.can-undo: Text {
+                    text: "Changed this visit: dots mark the keys";
+                    color: Theme.text-3;
+                    font-size: Theme.fs-caption;
+                    vertical-alignment: center;
+                }
+            }
             kb-box := Rectangle {
-                property <length> unit: (self.width - 24px) / max(1, root.data.width);
-                height: self.unit * root.data.height + 24px;
+                property <length> unit: self.width / max(1, root.data.width);
+                height: self.unit * root.data.height;
                 kb-focus := FocusScope {
                     property <bool> kb;
-                    x: 12px;
-                    y: 12px;
-                    width: parent.width - 24px;
-                    height: parent.height - 24px;
                     accessible-role: list;
                     accessible-label: root.data.summary;
                     focus-gained(reason) => { self.kb = Theme.keyboard-focus(reason, self.kb); }
@@ -434,10 +447,10 @@ export component KeymapPage {
                     for k[i] in root.data.keys: Key {
                         key: k;
                         selected: i == root.data.selected;
-                        x: k.x * kb-box.unit + 1.5px;
-                        y: k.y * kb-box.unit + 1.5px;
-                        width: k.w * kb-box.unit - 3px;
-                        height: k.h * kb-box.unit - 3px;
+                        x: k.x * kb-box.unit + 2px;
+                        y: k.y * kb-box.unit + 2px;
+                        width: k.w * kb-box.unit - 4px;
+                        height: k.h * kb-box.unit - 4px;
                         clicked => {
                             KeymapActions.select(i);
                             kb-focus.focus();
@@ -452,19 +465,49 @@ export component KeymapPage {
             }
         }
 
-        // The selected key, in words, and what to do next.
-        if root.data.state == "ready": Surface {
-            accessible-role: groupbox;
-            accessible-label: "Selected key";
-            accessible-description: root.data.summary;
-            HorizontalLayout {
-                padding: 12px;
-                padding-left: 16px;
-                spacing: 16px;
+        // Under the keyboard: the selected key (left) and what to put on it
+        // (right), side by side as in the mockups.
+        if root.data.state == "ready": HorizontalLayout {
+            spacing: 20px;
+            alignment: stretch;
+            Surface {
+                width: 220px * min(Theme.text-scale, 1.3);
+                accessible-role: groupbox;
+                accessible-label: "Selected key";
+                accessible-description: root.data.summary;
                 VerticalLayout {
-                    horizontal-stretch: 1;
-                    spacing: 2px;
-                    Caption { text: "Selected key · " + (root.data.layer < root.data.layers.length ? root.data.layers[root.data.layer] : ""); }
+                    padding: 20px;
+                    spacing: 6px;
+                    alignment: start;
+                    Caption {
+                        text: "Selected key · " + (root.data.layer < root.data.layers.length ? root.data.layers[root.data.layer] : "");
+                        color: Theme.text-3;
+                    }
+                    HorizontalLayout {
+                        padding-top: 8px;
+                        padding-bottom: 10px;
+                        alignment: start;
+                        Rectangle {
+                            width: 64px;
+                            height: 64px;
+                            border-radius: 12px;
+                            background: Theme.accent-subtle;
+                            border-width: 2px;
+                            border-color: Theme.accent;
+                            Text {
+                                x: 4px;
+                                width: parent.width - 8px;
+                                text: root.data.selected >= 0 && root.data.selected < root.data.keys.length ? root.data.keys[root.data.selected].label : "";
+                                color: Theme.text-1;
+                                font-size: Theme.fs-subtitle;
+                                font-weight: 600;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                                wrap: word-wrap;
+                                accessible-role: none;
+                            }
+                        }
+                    }
                     Text {
                         text: root.data.selected-name;
                         color: Theme.text-1;
@@ -474,89 +517,102 @@ export component KeymapPage {
                     }
                     Text {
                         text: "Now: " + root.data.selected-does;
-                        color: Theme.text-1;
-                        font-size: Theme.fs-body;
+                        color: Theme.text-2;
+                        font-size: 13px * Theme.text-scale;
                         wrap: word-wrap;
                     }
-                    Caption { text: "Choose what it should do below, or click another key. Changes are written to the keyboard right away."; }
-                }
-                if root.data.status != "": HorizontalLayout {
-                    spacing: 6px;
-                    alignment: start;
-                    accessible-role: text;
-                    accessible-label: root.data.status-text;
-                    VerticalLayout {
-                        alignment: center;
+                    if root.data.status != "": HorizontalLayout {
+                        padding-top: 6px;
+                        spacing: 6px;
+                        alignment: start;
+                        accessible-role: text;
+                        accessible-label: root.data.status-text;
                         Icon {
                             source: root.data.status == "error" ? Icons.circle-alert : Icons.check;
                             size: 14px;
                             tint: root.data.status == "error" ? Theme.crit-text : root.data.status == "saved" ? Theme.ok-text : Theme.text-2;
+                            y: 1px;
+                        }
+                        Text {
+                            text: root.data.status-text;
+                            color: root.data.status == "error" ? Theme.crit-text : root.data.status == "saved" ? Theme.ok-text : Theme.text-2;
+                            font-size: Theme.fs-caption;
+                            wrap: word-wrap;
+                            horizontal-stretch: 1;
                         }
                     }
-                    Text {
-                        text: root.data.status-text;
-                        color: root.data.status == "error" ? Theme.crit-text : root.data.status == "saved" ? Theme.ok-text : Theme.text-2;
-                        font-size: Theme.fs-caption;
-                        vertical-alignment: center;
-                        wrap: word-wrap;
-                        max-width: 280px;
+                    if root.data.status == "": Caption {
+                        text: "Pick what it should do. It's written to the keyboard right away.";
+                        color: Theme.text-3;
                     }
                 }
             }
-        }
 
-        // The keycode picker
-        if root.data.state == "ready": VerticalLayout {
-            spacing: 8px;
-            search := TextField {
-                placeholder: "Search keycodes";
-                label: "Search keycodes";
-                changed text => { KeymapActions.search(self.text); }
-            }
-            Surface {
-                height: root.panel-h;
-                clip: true;
-                HorizontalLayout {
-                    Flickable {
-                        width: root.cat-w;
-                        content-height: max(self.height, cats.preferred-height);
-                        cats := VerticalLayout {
-                            padding-top: 6px;
-                            padding-bottom: 6px;
-                            accessible-role: tab-list;
-                            accessible-label: "Keycode categories";
-                            for c[i] in root.data.categories: PickerTab {
-                                text: c;
-                                selected: i == root.data.category && root.data.search == "";
-                                clicked => { KeymapActions.category(i); }
+            // The keycode picker: search, categories as chips, the keys.
+            picker := Surface {
+                horizontal-stretch: 1;
+                property <length> inner: self.width - 40px;
+                property <int> columns: max(1, floor((self.inner + 6px) / (root.pick-w + 6px)));
+                property <length> cell: (self.inner - (self.columns - 1) * 6px) / self.columns;
+                property <int> half: ceil(root.data.categories.length / 2);
+                VerticalLayout {
+                    padding: 20px;
+                    spacing: 14px;
+                    search := TextField {
+                        placeholder: "Search keycodes";
+                        label: "Search keycodes";
+                        has-icon: true;
+                        changed text => { KeymapActions.search(self.text); }
+                    }
+                    VerticalLayout {
+                        spacing: 8px;
+                        accessible-role: tab-list;
+                        accessible-label: "Keycode categories";
+                        HorizontalLayout {
+                            alignment: start;
+                            // Hidden entries take no room: the gap is on the chip.
+                            for c[i] in root.data.categories: HorizontalLayout {
+                                padding-right: i < picker.half ? 6px : 0;
+                                if i < picker.half: PickerTab {
+                                    text: c;
+                                    selected: i == root.data.category && root.data.search == "";
+                                    clicked => { KeymapActions.category(i); }
+                                }
+                            }
+                        }
+                        HorizontalLayout {
+                            alignment: start;
+                            // Hidden entries take no room: the gap is on the chip.
+                            for c[i] in root.data.categories: HorizontalLayout {
+                                padding-right: i >= picker.half ? 6px : 0;
+                                if i >= picker.half: PickerTab {
+                                    text: c;
+                                    selected: i == root.data.category && root.data.search == "";
+                                    clicked => { KeymapActions.category(i); }
+                                }
                             }
                         }
                     }
-                    Rectangle {
-                        width: 1px;
-                        background: Theme.stroke-divider;
-                    }
                     Flickable {
-                        horizontal-stretch: 1;
+                        height: root.panel-h;
                         content-height: max(self.height, picks-box.preferred-height);
                         picks-box := VerticalLayout {
                             alignment: start;
                 if root.data.picker == "keys": Rectangle {
                     height: root.data.picks.length == 0 ? 48px
-                        : ceil(root.data.picks.length / root.columns) * (root.pick-h + 4px) - 4px + 24px;
+                        : ceil(root.data.picks.length / picker.columns) * (root.pick-h + 6px) - 6px;
                     if root.data.picks.length == 0: Caption {
                         text: "No keycodes match.";
-                        x: 12px;
                     }
                     for p[i] in root.data.picks: Rectangle {
-                        x: 12px + Math.mod(i, root.columns) * (root.pick-w + 4px);
-                        y: 12px + floor(i / root.columns) * (root.pick-h + 4px);
-                        width: root.pick-w;
+                        x: Math.mod(i, picker.columns) * (picker.cell + 6px);
+                        y: floor(i / picker.columns) * (root.pick-h + 6px);
+                        width: picker.cell;
                         height: root.pick-h;
-                        border-radius: 4px;
-                        background: pick-ta.has-hover ? Theme.hover : Theme.mica;
+                        border-radius: 8px;
+                        background: pick-ta.pressed ? Theme.accent-subtle : pick-ta.has-hover ? Theme.control-hover : Theme.keycap;
                         border-width: 1px;
-                        border-color: Theme.stroke-layer;
+                        border-color: pick-ta.has-hover ? Theme.accent : Theme.keycap-stroke;
                         accessible-role: button;
                         accessible-label: p.label + " (" + p.name + ")";
                         accessible-action-default => { KeymapActions.pick(p.index); }
@@ -565,7 +621,7 @@ export component KeymapPage {
                             width: parent.width - 6px;
                             text: p.label;
                             color: Theme.text-1;
-                            font-size: Theme.fs-caption;
+                            font-size: 13px * Theme.text-scale;
                             horizontal-alignment: center;
                             vertical-alignment: center;
                             // "Volume Up", "Print Screen": two lines, not "Volu…".
@@ -579,7 +635,7 @@ export component KeymapPage {
                     }
                 }
                 if root.data.picker == "layers": VerticalLayout {
-                    padding: 12px;
+                    padding: 0px;
                     spacing: 10px;
                     HorizontalLayout {
                         alignment: start;
@@ -610,7 +666,7 @@ export component KeymapPage {
                     }
                 }
                 if root.data.picker == "any": VerticalLayout {
-                    padding: 12px;
+                    padding: 0px;
                     spacing: 8px;
                     HorizontalLayout {
                         spacing: 12px;

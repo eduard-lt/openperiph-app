@@ -18,7 +18,7 @@ use openperiph_ipc::{
 };
 use openperiph_registry::fetch::Source;
 use openperiph_registry::{Entry, Index, Key, Tier};
-use slint::{ComponentHandle, ModelRc, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
 use crate::modules::{fit_names, permissions_text};
 use crate::{ss, OnbActions, OnbDevice, OnbModule, OnboardingWindow, Options, Theme};
@@ -87,8 +87,20 @@ pub fn run(opts: Options) {
     a.on_set_login(|v| STATE.with(|s| s.borrow_mut().config.start_at_login = v));
     a.on_set_alerts(|v| STATE.with(|s| s.borrow_mut().config.notifications = v));
     STATE.with(|s| s.borrow_mut().config.notifications = true);
-    render();
-    scan();
+    if opts.demo {
+        // `--onboarding --demo --state 2`: a step with sample data, no
+        // service (for comparing with the mockups).
+        demo(
+            &ui,
+            opts.demo_state
+                .as_deref()
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(2),
+        );
+    } else {
+        render();
+        scan();
+    }
     if ui.show().is_ok() {
         let (bg, fg) = if dark {
             ([0x1B, 0x1D, 0x23], [0xF2, 0xF3, 0xF7])
@@ -107,6 +119,77 @@ pub fn run(opts: Options) {
         }
     }
     std::process::exit(0);
+}
+
+/// Sample data for `--demo`: the mockups' devices and modules.
+fn demo(ui: &OnboardingWindow, step: i32) {
+    let dev = |name: &str, detail: &str, kind: &str| OnbDevice {
+        name: ss(name),
+        detail: ss(detail),
+        kind: ss(kind),
+    };
+    let module = |name: &str, tier: &str, for_devices: &str, on: bool| OnbModule {
+        id: ss(name.to_lowercase()),
+        name: ss(name),
+        tier: ss(tier),
+        for_devices: ss(for_devices),
+        permissions: ss("HID 1532:00ab"),
+        on,
+        status: ss(""),
+        error: ss(""),
+    };
+    let needs = vec![
+        module("Razer", "Verified", "Basilisk V3 Pro", true),
+        module("SteelSeries", "Verified", "Arctis Nova 7", true),
+        module(
+            "Logitech HID++",
+            "Verified",
+            "G502 HERO and G610 Orion",
+            true,
+        ),
+        module(
+            "MSI Mystic Light",
+            "Community",
+            "MYSTIC LIGHT (1462:7D77)",
+            false,
+        ),
+    ];
+    ui.set_step(step);
+    ui.set_service(ss(""));
+    ui.set_scan_note(ss("Found 7 so far…"));
+    ui.set_ready(ModelRc::new(VecModel::from(vec![
+        dev("Monitor 1", "Built in", "monitor"),
+        dev("QwertyKey75", "Built in", "keyboard"),
+    ])));
+    ui.set_chosen(needs.iter().filter(|n| n.on).count() as i32);
+    let model = std::rc::Rc::new(VecModel::from(needs));
+    ui.set_needs(ModelRc::from(model.clone()));
+    let weak = ui.as_weak();
+    ui.global::<OnbActions>().on_toggle(move |i| {
+        if let Some(mut m) = model.row_data(i as usize) {
+            m.on = !m.on;
+            model.set_row_data(i as usize, m);
+        }
+        if let Some(ui) = weak.upgrade() {
+            ui.set_chosen(
+                (0..model.row_count())
+                    .filter(|&r| model.row_data(r).is_some_and(|m| m.on))
+                    .count() as i32,
+            );
+        }
+    });
+    let weak = ui.as_weak();
+    ui.global::<OnbActions>().on_next(move || {
+        if let Some(ui) = weak.upgrade() {
+            ui.set_step((ui.get_step() + 1).min(4));
+        }
+    });
+    let weak = ui.as_weak();
+    ui.global::<OnbActions>().on_back(move || {
+        if let Some(ui) = weak.upgrade() {
+            ui.set_step((ui.get_step() - 1).max(0));
+        }
+    });
 }
 
 /// Everything onboarding needs to know, read off the UI thread.

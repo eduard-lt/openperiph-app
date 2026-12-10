@@ -467,6 +467,7 @@ pub fn page(
         if c.color.is_empty() {
             d.text = ss("Not set");
             d.color = slint::Color::from_argb_u8(0, 0, 0, 0);
+            d.has_value = false;
         }
         all.push(d);
     }

@@ -141,7 +141,10 @@ export component RangeRow {
                     Actions.set-int(root.data.device, root.data.id, v);
                 }
             }
-            if !root.compact: HorizontalLayout {
+            // Bounds under the track ends; a percentage needs none.
+            if !root.compact && root.data.unit != "%": HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 12px;
                 Text {
                     text: root.data.min-text;
                     color: Theme.text-3;
@@ -179,7 +182,9 @@ export component ToggleRow {
             HorizontalLayout {
                 spacing: 10px;
                 alignment: end;
-                Text {
+                // The knob's side and the green say it; contrast themes,
+                // which drop the colours, also get the word.
+                if Theme.high-contrast: Text {
                     text: sw.checked ? "On" : "Off";
                     color: Theme.text-2;
                     font-size: Theme.fs-body;
@@ -206,7 +211,8 @@ export component ToggleRow {
 export component ChoiceRow {
     in property <SettingData> data;
     in property <bool> compact;
-    property <length> segment-width: root.data.max-chars * 7.8px * Theme.text-scale + 24px;
+    // An upper bound for the fit check; the segments size to their words.
+    property <length> segment-width: root.data.max-chars * 7.2px * Theme.text-scale + 34px;
     property <length> segmented-width: root.data.options.length * (root.segment-width + 2px) + 4px;
     // Stays segmented only while it fits beside the label (or under it, in the tray).
     property <bool> use-segmented: root.data.segmented
@@ -248,7 +254,6 @@ export component ChoiceRow {
                     selected: root.data.selected;
                     enabled: root.data.enabled;
                     label: root.data.label;
-                    segment-width: root.segment-width;
                     picked(i) => { Actions.set-choice(root.data.device, root.data.id, i); }
                 }
                 if !root.use-segmented: MenuButton {
@@ -324,7 +329,7 @@ export component ColorRow {
     property <float> val;
     property <color> before;
     property <color> current: hsv(root.hue, root.sat, root.val);
-    property <[color]> presets: [#FFFFFF, #FF3B30, #FF9500, #FFCC00, #34C759, #00FF6A, #0A84FF, #BF5AF2];
+    property <[color]> presets: [#BF5AF2, #FF453A, #FF9F0A, #FFD60A, #30D158, #64D2FF, #0A84FF, #F2F3F7];
 
     pure function hex(c: color) -> string {
         // Rust formats it; this only shows the value it was given.
@@ -344,63 +349,135 @@ export component ColorRow {
         Actions.set-color(root.data.device, root.data.id, root.current);
     }
 
+    // Swatches (mockups: Lighting · Basic): eight presets and a custom
+    // colour. One tab stop; arrows move and set, Enter on "+" opens the
+    // picker.
+    property <int> count: root.presets.length + 1;
+    property <int> preset-index: root.find(root.data.color);
+    property <bool> custom: root.data.has-value && root.preset-index < 0;
+    property <int> cursor: root.preset-index >= 0 ? root.preset-index : root.presets.length;
+
+    pure function find(c: color) -> int {
+        if !root.data.has-value { return -1; }
+        if c == root.presets[0] { return 0; }
+        if c == root.presets[1] { return 1; }
+        if c == root.presets[2] { return 2; }
+        if c == root.presets[3] { return 3; }
+        if c == root.presets[4] { return 4; }
+        if c == root.presets[5] { return 5; }
+        if c == root.presets[6] { return 6; }
+        if c == root.presets[7] { return 7; }
+        return -1;
+    }
+
+    function choose(i: int) {
+        if !root.data.enabled { return; }
+        if i < root.presets.length {
+            Actions.set-color(root.data.device, root.data.id, root.presets[i]);
+        } else {
+            root.open();
+        }
+    }
+
     min-height: Theme.h-row;
-    HorizontalLayout {
+    VerticalLayout {
         padding-left: Theme.pad-row-x;
         padding-right: Theme.pad-row-x;
-        padding-top: Theme.pad-row-y;
-        padding-bottom: Theme.pad-row-y;
-        spacing: 16px;
+        padding-top: 16px;
+        padding-bottom: 18px;
+        spacing: 12px;
         opacity: root.data.enabled ? 1 : 0.45;
-        Label { data: root.data; }
-        VerticalLayout {
-            alignment: center;
-            swatch := FocusScope {
-                enabled: root.data.enabled;
-                height: Theme.h-control;
-                width: self.preferred-width;
-                accessible-role: button;
-                accessible-label: root.data.label;
-                accessible-description: "Current colour " + root.data.text;
-                accessible-action-default => { root.open(); }
-                focus-gained(reason) => { root.kb-focus = Theme.keyboard-focus(reason, root.kb-focus); }
-                key-pressed(e) => {
-                    if (e.text == " " || e.text == "\n") { root.open(); return accept; }
-                    reject
-                }
-                Rectangle {
-                    border-radius: Theme.r-control;
-                    background: Theme.group;
-                    border-width: 1px;
-                    border-color: Theme.stroke-layer;
-                    HorizontalLayout {
-                        padding-left: 4px;
-                        padding-right: 10px;
-                        spacing: 8px;
-                        VerticalLayout {
-                            alignment: center;
-                            Rectangle {
-                                width: 24px;
-                                height: 24px;
-                                border-radius: 4px;
-                                background: root.data.color;
-                                border-width: 1px;
-                                border-color: #00000026;
-                            }
-                        }
-                        Text {
-                            text: root.data.text;
-                            color: Theme.text-2;
-                            font-size: Theme.fs-body;
-                            vertical-alignment: center;
-                        }
-                        Icon {
-                            source: Icons.chevron-down;
-                            tint: Theme.text-2;
-                            y: (parent.height - self.height) / 2;
+        HorizontalLayout {
+            spacing: 16px;
+            Label { data: root.data; }
+            Text {
+                text: root.data.has-value || root.data.text == "Not set" ? root.data.text : "Mixed";
+                color: Theme.text-2;
+                font-size: Theme.fs-code;
+                font-family: Theme.mono;
+                vertical-alignment: center;
+                horizontal-alignment: right;
+            }
+        }
+        swatch := FocusScope {
+            enabled: root.data.enabled;
+            accessible-role: radio-group;
+            accessible-label: root.data.label;
+            accessible-value: root.data.has-value || root.data.text == "Not set" ? root.data.text : "Mixed";
+            focus-gained(reason) => { root.kb-focus = Theme.keyboard-focus(reason, root.kb-focus); }
+            key-pressed(e) => {
+                if (e.text == Key.RightArrow) { root.choose(min(root.cursor + 1, root.presets.length - 1)); return accept; }
+                if (e.text == Key.LeftArrow) { root.choose(max(root.cursor - 1, 0)); return accept; }
+                if (e.text == " " || e.text == "\n") { root.open(); return accept; }
+                reject
+            }
+            HorizontalLayout {
+                spacing: 10px;
+                alignment: start;
+                for c[i] in root.presets: Rectangle {
+                    property <bool> on: i == root.preset-index;
+                    width: 28px;
+                    height: 28px;
+                    accessible-role: radio-button;
+                    accessible-label: "Colour " + (i == 0 ? "purple" : i == 1 ? "red" : i == 2 ? "orange" : i == 3 ? "yellow" : i == 4 ? "green" : i == 5 ? "light blue" : i == 6 ? "blue" : "white");
+                    accessible-checkable: true;
+                    accessible-checked: self.on;
+                    accessible-action-default => { root.choose(i); }
+                    // Selected: a ring in the text colour, 2 px off the swatch.
+                    if i == root.preset-index || (swatch.has-focus && root.kb-focus && root.cursor == i): Rectangle {
+                        x: -4px;
+                        y: -4px;
+                        width: 36px;
+                        height: 36px;
+                        border-radius: 18px;
+                        border-width: 2px;
+                        border-color: Theme.text-1;
+                    }
+                    Rectangle {
+                        border-radius: 14px;
+                        background: c;
+                        border-width: 1px;
+                        border-color: #FFFFFF2E;
+                        drop-shadow-blur: sw-ta.has-hover ? 8px : 0;
+                        drop-shadow-color: c.with-alpha(0.6);
+                    }
+                    sw-ta := TouchArea {
+                        enabled: root.data.enabled;
+                        clicked => {
+                            root.kb-focus = false;
+                            swatch.focus();
+                            root.choose(i);
                         }
                     }
-                    TouchArea {
+                }
+                // A colour of its own: shown filled with the ring; "+" picks one.
+                Rectangle {
+                    width: 28px;
+                    height: 28px;
+                    accessible-role: button;
+                    accessible-label: "Custom colour";
+                    accessible-action-default => { root.open(); }
+                    if root.custom || (swatch.has-focus && root.kb-focus && root.cursor == root.presets.length): Rectangle {
+                        x: -4px;
+                        y: -4px;
+                        width: 36px;
+                        height: 36px;
+                        border-radius: 18px;
+                        border-width: 2px;
+                        border-color: Theme.text-1;
+                    }
+                    Rectangle {
+                        border-radius: 14px;
+                        background: root.custom ? root.data.color : cu-ta.has-hover ? Theme.hover : transparent;
+                        border-width: 1.5px;
+                        border-color: root.custom ? #FFFFFF2E : Theme.text-1.with-alpha(0.4);
+                        Icon {
+                            source: Icons.plus;
+                            size: 14px;
+                            tint: root.custom ? (root.data.color.to-hsv().value > 0.7 ? #1A1C22 : #FFFFFF) : Theme.text-1;
+                        }
+                    }
+                    cu-ta := TouchArea {
                         enabled: root.data.enabled;
                         clicked => {
                             root.kb-focus = false;
@@ -408,14 +485,14 @@ export component ColorRow {
                         }
                     }
                 }
-                if swatch.has-focus && root.kb-focus: FocusRing { width: 100%; height: 100%; }
             }
         }
+        Failed { text: root.data.failed; }
     }
 
     popup := PopupWindow {
-        x: root.width - 264px - 16px;
-        y: root.height - 6px;
+        x: min(root.width - 264px - 16px, Theme.pad-row-x + (root.presets.length + 1) * 38px - 264px);
+        y: root.height - 10px;
         width: 264px;
         close-policy: close-on-click-outside;
         FocusScope {
@@ -428,15 +505,15 @@ export component ColorRow {
                 reject
             }
             Rectangle {
-                border-radius: Theme.r-window;
+                border-radius: 16px;
                 background: Theme.flyout;
                 border-width: 1px;
-                border-color: Theme.stroke-layer;
-                drop-shadow-blur: 24px;
-                drop-shadow-offset-y: 8px;
+                border-color: Theme.control-stroke;
+                drop-shadow-blur: 28px;
+                drop-shadow-offset-y: 12px;
                 drop-shadow-color: Theme.shadow-flyout;
                 VerticalLayout {
-                    padding: 12px;
+                    padding: 14px;
                     spacing: 12px;
                     // Saturation (x) and value (y) for the current hue.
                     sv := Rectangle {
@@ -630,6 +707,101 @@ export component DefinitionRow {
     }
 }
 
+// Settings › Look: Clear and Glass as two cards with a small preview each
+// (mockups: Settings). A radio group: arrows move, the card is the choice.
+export component LookRow {
+    in property <SettingData> data;
+    property <bool> kb-focus;
+    function pick(i: int) {
+        if i != root.data.selected { Actions.set-choice(root.data.device, root.data.id, i); }
+    }
+    fs := FocusScope {
+        accessible-role: radio-group;
+        accessible-label: root.data.label;
+        accessible-value: root.data.selected >= 0 ? root.data.options[root.data.selected] : "";
+        focus-gained(reason) => { root.kb-focus = Theme.keyboard-focus(reason, root.kb-focus); }
+        key-pressed(e) => {
+            if (e.text == Key.LeftArrow || e.text == Key.UpArrow) { root.pick(0); return accept; }
+            if (e.text == Key.RightArrow || e.text == Key.DownArrow) { root.pick(1); return accept; }
+            reject
+        }
+        HorizontalLayout {
+            padding: 20px;
+            padding-bottom: 18px;
+            spacing: 14px;
+            for opt[i] in root.data.options: Rectangle {
+                property <bool> on: i == root.data.selected;
+                horizontal-stretch: 1;
+                border-radius: 14px;
+                background: self.on ? Theme.accent-subtle : card-ta.has-hover ? Theme.hover : transparent;
+                border-width: self.on ? 2px : 1px;
+                border-color: self.on ? Theme.accent : Theme.stroke-divider;
+                accessible-role: radio-button;
+                accessible-label: opt;
+                accessible-checkable: true;
+                accessible-checked: self.on;
+                accessible-action-default => { root.pick(i); }
+                VerticalLayout {
+                    padding: 8px;
+                    padding-bottom: 12px;
+                    spacing: 10px;
+                    // The preview: a sidebar and two rows.
+                    Rectangle {
+                        height: 86px;
+                        border-radius: 10px;
+                        clip: true;
+                        background: i == 0 ? (Theme.dark ? #202329 : #F7F8FB)
+                            : @linear-gradient(135deg, #3A2E5A 0%, #5A3460 55%, #7A3B55 100%);
+                        Rectangle {
+                            x: i == 0 ? 0 : 6px;
+                            y: i == 0 ? 0 : 6px;
+                            width: i == 0 ? 92px : 90px;
+                            height: i == 0 ? parent.height : parent.height - 12px;
+                            border-radius: i == 0 ? 0 : 8px;
+                            background: i == 0 ? (Theme.dark ? #1B1D23 : #EEF0F5) : #FFFFFF26;
+                            border-width: i == 0 ? 0 : 1px;
+                            border-color: #FFFFFF40;
+                        }
+                        for y[k] in [10px, 24px, 52px]: Rectangle {
+                            x: 112px;
+                            y: y;
+                            width: k == 0 ? 86px : parent.width - 112px - 10px;
+                            height: k == 0 ? 7px : 22px;
+                            border-radius: k == 0 ? 4px : 6px;
+                            background: i == 0 ? (k == 0 ? (Theme.dark ? #4A4E5A : #C9CDD8) : (Theme.dark ? #2A2D35 : #FFFFFF))
+                                : (k == 0 ? #FFFFFF59 : #FFFFFF2E);
+                        }
+                    }
+                    VerticalLayout {
+                        padding-left: 4px;
+                        spacing: 2px;
+                        Text {
+                            text: opt;
+                            font-size: Theme.fs-body;
+                            font-weight: 600;
+                            color: Theme.text-1;
+                        }
+                        Text {
+                            text: i == 0 ? "Solid surfaces, quiet and fast to read" : "Glass panels over a light glow";
+                            font-size: Theme.fs-caption;
+                            color: Theme.text-2;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+                card-ta := TouchArea {
+                    clicked => {
+                        root.kb-focus = false;
+                        fs.focus();
+                        root.pick(i);
+                    }
+                }
+            }
+        }
+    }
+    if fs.has-focus && root.kb-focus: FocusRing { width: 100%; height: 100%; radius: Theme.r-group; }
+}
+
 // Picks the row component for a setting.
 export component SettingRow {
     in property <SettingData> data;
@@ -645,10 +817,11 @@ export component SettingRow {
         data: root.data;
         compact: root.compact;
     }
-    if root.data.kind == "choice": ChoiceRow {
+    if root.data.kind == "choice" && !(root.data.id == "look" && root.data.device == "@app" && !root.compact): ChoiceRow {
         data: root.data;
         compact: root.compact;
     }
+    if root.data.kind == "choice" && root.data.id == "look" && root.data.device == "@app" && !root.compact: LookRow { data: root.data; }
     if root.data.kind == "info": InfoRow { data: root.data; }
     if root.data.kind == "color": ColorRow { data: root.data; }
     if root.data.kind == "keymap" || root.data.kind == "macro": EditorRow { data: root.data; }
@@ -656,26 +829,36 @@ export component SettingRow {
     }
 }
 
+// The surface under a group of rows: solid in Clear; in Glass a
+// see-through panel with a bright top rim and a soft lift.
+export component GroupSurface inherits Rectangle {
+    border-radius: Theme.r-group;
+    background: Theme.group;
+    border-width: 1px;
+    border-color: Theme.glass
+        ? @linear-gradient(180deg, Theme.glass-highlight 0%, Theme.glass-rim 10%, Theme.glass-rim 100%)
+        : Theme.stroke-layer;
+    drop-shadow-color: Theme.glass ? Theme.glass-shadow : transparent;
+    drop-shadow-blur: Theme.glass ? 34px : 0;
+    drop-shadow-offset-y: Theme.glass ? 14px : 0;
+}
+
 // A group of rows on a `group` surface, divided by hairlines.
 export component Group {
     in property <[SettingData]> rows;
     in property <bool> compact;
-    Rectangle {
-        border-radius: Theme.r-group;
-        background: Theme.group;
-        border-width: 1px;
-        border-color: Theme.stroke-layer;
-        // Glass: a soft lift under the see-through card.
-        drop-shadow-color: Theme.glass ? Theme.glass-shadow : transparent;
-        drop-shadow-blur: Theme.glass ? 24px : 0;
-        drop-shadow-offset-y: Theme.glass ? 8px : 0;
+    GroupSurface {
         VerticalLayout {
             padding-top: 1px;
             padding-bottom: 1px;
             for row[i] in root.rows: VerticalLayout {
-                if i > 0: Rectangle {
-                    height: 1px;
-                    background: Theme.stroke-divider;
+                // Hairline inset from the left, as in grouped lists.
+                if i > 0: HorizontalLayout {
+                    padding-left: root.compact ? 12px : Theme.pad-row-x;
+                    Rectangle {
+                        height: 1px;
+                        background: Theme.stroke-divider;
+                    }
                 }
                 SettingRow {
                     data: row;
@@ -699,7 +882,7 @@ export component Section {
             padding-left: 4px;
             Text {
                 text: root.data.title;
-                font-size: Theme.fs-body;
+                font-size: Theme.fs-subtitle;
                 font-weight: 600;
                 color: Theme.text-1;
             }

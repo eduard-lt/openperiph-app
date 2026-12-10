@@ -574,26 +574,11 @@ pub fn app_sections(c: &Config, rs: &RowState) -> Vec<SectionData> {
         c.check_updates,
     ));
     vec![
+        // Appearance first (mockups: Settings): the look as two cards, then
+        // light/dark and the accent.
         section(
-            "General",
+            "Appearance",
             vec![
-                row(toggle(
-                    "start_at_login",
-                    "Start with Windows",
-                    Some("Runs the background service when you sign in"),
-                    c.start_at_login,
-                )),
-                row(choice(
-                    "theme",
-                    "Appearance",
-                    None,
-                    &["System", "Light", "Dark"],
-                    match c.theme {
-                        ThemeChoice::System => "System",
-                        ThemeChoice::Light => "Light",
-                        ThemeChoice::Dark => "Dark",
-                    },
-                )),
                 row(choice(
                     "look",
                     "Look",
@@ -602,6 +587,17 @@ pub fn app_sections(c: &Config, rs: &RowState) -> Vec<SectionData> {
                     match c.look {
                         LookChoice::Clear => "Clear",
                         LookChoice::Glass => "Glass",
+                    },
+                )),
+                row(choice(
+                    "theme",
+                    "Theme",
+                    None,
+                    &["System", "Light", "Dark"],
+                    match c.theme {
+                        ThemeChoice::System => "System",
+                        ThemeChoice::Light => "Light",
+                        ThemeChoice::Dark => "Dark",
                     },
                 )),
                 row(choice(
@@ -615,6 +611,15 @@ pub fn app_sections(c: &Config, rs: &RowState) -> Vec<SectionData> {
                     },
                 )),
             ],
+        ),
+        section(
+            "General",
+            vec![row(toggle(
+                "start_at_login",
+                "Start with Windows",
+                Some("Runs the background service when you sign in"),
+                c.start_at_login,
+            ))],
         ),
         section(
             "Notifications",
@@ -1072,7 +1077,8 @@ mod tests {
     fn app_settings_round_trip() {
         let mut c = Config::default();
         let secs = app_sections(&c, &RowState::default());
-        assert_eq!(secs.len(), 3);
+        assert_eq!(secs.len(), 4);
+        assert_eq!(secs[0].title, "Appearance");
         assert!(apply_app_setting(
             &mut c,
             "theme",

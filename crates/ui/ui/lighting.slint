@@ -7,48 +7,125 @@
 import { Theme } from "theme.slint";
 import { Icons } from "icons.slint";
 import { SettingData, SectionData, ZoneData, Actions } from "types.slint";
-import { Button, Caption, Icon, Segmented } from "controls.slint";
-import { Section, Group } from "rows.slint";
+import { Button, Caption, Icon, Segmented, MenuButton, FocusRing } from "controls.slint";
+import { Section, Group, GroupSurface, SettingRow } from "rows.slint";
 
 component Heading inherits Text {
-    font-size: Theme.fs-body;
+    font-size: Theme.fs-subtitle;
     font-weight: 600;
     color: Theme.text-1;
     x: 4px;
 }
 
-// One zone in Advanced: a dot in its colour, its name, its rows.
-component ZoneBlock {
+// One zone in Advanced (mockups: Lighting · Advanced): a line with the
+// zone's dot, name, effect menu, colour and brightness, and a chevron that
+// opens its colour swatches and brightness slider underneath.
+component ZoneRow {
     in property <ZoneData> data;
+    in-out property <bool> open;
     accessible-role: groupbox;
     accessible-label: root.data.title;
     VerticalLayout {
-        spacing: 8px;
         HorizontalLayout {
-            padding-left: 4px;
-            spacing: 8px;
-            if root.data.has-color: VerticalLayout {
+            min-height: Theme.h-row;
+            padding-left: Theme.pad-row-x;
+            padding-right: 12px;
+            spacing: 12px;
+            VerticalLayout {
                 alignment: center;
                 Rectangle {
                     width: 10px;
                     height: 10px;
                     border-radius: 5px;
-                    background: root.data.color;
-                    border-width: 1px;
-                    border-color: Theme.stroke-layer;
+                    background: root.data.has-color ? root.data.color : Theme.text-3;
                 }
             }
             Text {
                 text: root.data.title;
                 font-size: Theme.fs-body;
-                font-weight: 600;
-                color: Theme.text-2;
+                color: Theme.text-1;
+                vertical-alignment: center;
                 horizontal-stretch: 1;
-                accessible-role: none;
+                overflow: elide;
+            }
+            for r in root.data.rows: HorizontalLayout {
+                spacing: 12px;
+                if r.kind == "choice": VerticalLayout {
+                    alignment: center;
+                    MenuButton {
+                        options: r.options;
+                        selected: r.selected;
+                        enabled: r.enabled;
+                        label: root.data.title + " effect";
+                        picked(i) => { Actions.set-choice(r.device, r.id, i); }
+                    }
+                }
+                if r.kind == "color": VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        height: 32px * Theme.text-scale;
+                        border-radius: self.height / 2;
+                        background: well-ta.has-hover ? Theme.control-hover : Theme.control;
+                        border-width: 1px;
+                        border-color: Theme.control-stroke;
+                        accessible-role: button;
+                        accessible-label: root.data.title + " colour " + r.text;
+                        accessible-action-default => { root.open = true; }
+                        HorizontalLayout {
+                            padding-left: 5px;
+                            padding-right: 12px;
+                            spacing: 8px;
+                            VerticalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    width: 22px;
+                                    height: 22px;
+                                    border-radius: 11px;
+                                    background: r.color;
+                                }
+                            }
+                            Text {
+                                text: r.text;
+                                font-family: Theme.mono;
+                                font-size: Theme.fs-code;
+                                color: Theme.text-1;
+                                vertical-alignment: center;
+                            }
+                        }
+                        well-ta := TouchArea { clicked => { root.open = true; } }
+                    }
+                }
+                if r.kind == "range": Text {
+                    min-width: 52px;
+                    text: r.value + (r.unit == "%" ? " %" : " " + r.unit);
+                    font-size: Theme.fs-body;
+                    font-weight: 600;
+                    color: Theme.text-1;
+                    horizontal-alignment: right;
+                    vertical-alignment: center;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                Button {
+                    kind: "subtle";
+                    icon-only: true;
+                    has-icon: true;
+                    icon: root.open ? Icons.chevron-down : Icons.chevron-right;
+                    label: (root.open ? "Hide " : "Show ") + root.data.title + " settings";
+                    tip: "";
+                    clicked => { root.open = !root.open; }
+                }
             }
         }
-        if root.data.rows.length > 0: Group { rows: root.data.rows; }
-        if root.data.more.length > 0: Group { rows: root.data.more; }
+        if root.open: VerticalLayout {
+            padding-left: 22px;
+            padding-bottom: 4px;
+            for r in root.data.rows: VerticalLayout {
+                if r.kind != "choice": SettingRow { data: r; }
+            }
+            for r in root.data.more: SettingRow { data: r; }
+        }
     }
 }
 
@@ -73,43 +150,80 @@ component Note {
 
 // A device's lighting with several zones (design/rules › Lighting).
 // Basic: one Colour, Effect and Brightness for the whole device. Advanced:
-// one group per zone. The mode is kept per device in Rust; a device whose
+// one line per zone. The mode is kept per device in Rust; a device whose
 // zones differ starts in Advanced, so nothing is overwritten unseen.
 export component LightingSection {
     in property <SectionData> data;
+    // "mouse", "keyboard": "One colour and effect for the whole mouse."
+    in property <string> kind-word: "device";
     property <bool> advanced: root.data.zones-open;
     accessible-role: groupbox;
     accessible-label: root.data.title;
     VerticalLayout {
         spacing: Theme.gap-heading;
         HorizontalLayout {
-            spacing: 12px;
-            Heading {
-                text: root.data.title;
+            padding-left: 4px;
+            spacing: 16px;
+            VerticalLayout {
+                spacing: 4px;
                 horizontal-stretch: 1;
-                vertical-alignment: center;
+                alignment: end;
+                Text {
+                    text: root.data.title;
+                    font-size: Theme.fs-subtitle;
+                    font-weight: 600;
+                    color: Theme.text-1;
+                }
+                Text {
+                    text: root.advanced ? "Set each zone on its own." : "One colour and effect for the whole " + root.kind-word + ".";
+                    font-size: 13px * Theme.text-scale;
+                    color: Theme.text-2;
+                    wrap: word-wrap;
+                }
             }
-            Segmented {
-                options: ["Basic", "Advanced"];
-                selected: root.advanced ? 1 : 0;
-                segment-width: 84px * Theme.text-scale;
-                label: "Lighting mode";
-                picked(i) => {
-                    root.advanced = i == 1;
-                    Actions.lighting-mode(i == 1);
+            VerticalLayout {
+                alignment: end;
+                Segmented {
+                    small: true;
+                    options: ["Basic", "Advanced"];
+                    selected: root.advanced ? 1 : 0;
+                    label: "Lighting mode";
+                    picked(i) => {
+                        root.advanced = i == 1;
+                        Actions.lighting-mode(i == 1);
+                    }
                 }
             }
         }
         if !root.advanced && root.data.rows.length > 0: Group { rows: root.data.rows; }
         if !root.advanced && root.data.zones-mixed: Note {
-            text: "The zones differ. A change here sets every zone.";
+            text: "The zones differ. A change here sets every zone: " + root.data.zones-summary + ".";
         }
-        if root.advanced: VerticalLayout {
-            spacing: 20px;
-            for z in root.data.zones: ZoneBlock { data: z; }
+        if root.advanced: GroupSurface {
+            VerticalLayout {
+                padding-top: 1px;
+                padding-bottom: 1px;
+                for z[i] in root.data.zones: VerticalLayout {
+                    if i > 0: HorizontalLayout {
+                        padding-left: Theme.pad-row-x;
+                        Rectangle {
+                            height: 1px;
+                            background: Theme.stroke-divider;
+                        }
+                    }
+                    ZoneRow {
+                        data: z;
+                        open: i == 0;
+                    }
+                }
+            }
         }
-        if root.advanced: Note {
-            text: "In Basic, one change sets every zone: " + root.data.zones-summary + ".";
+        if root.advanced: HorizontalLayout {
+            padding-left: 4px;
+            Caption {
+                text: "Switching back to Basic applies one colour and effect to every zone.";
+                color: Theme.text-3;
+            }
         }
         if root.data.foot != "": Note { text: root.data.foot; }
     }
@@ -118,9 +232,13 @@ export component LightingSection {
 // A device page section: lighting with zones, or an ordinary section.
 export component DeviceSection {
     in property <SectionData> data;
+    in property <string> kind-word: "device";
     VerticalLayout {
         if root.data.zones.length == 0: Section { data: root.data; }
-        if root.data.zones.length > 0: LightingSection { data: root.data; }
+        if root.data.zones.length > 0: LightingSection {
+            data: root.data;
+            kind-word: root.kind-word;
+        }
     }
 }
 
@@ -137,20 +255,21 @@ export component LightingPage {
             spacing: 2px;
             Text {
                 text: "Lighting";
-                font-size: Theme.fs-title;
-                font-weight: 600;
+                font-size: Theme.fs-display;
+                font-weight: 650;
+                letter-spacing: -0.02 * Theme.fs-display;
                 color: Theme.text-1;
                 wrap: word-wrap;
             }
             Text {
                 text: "One effect and colour for every device that follows it. Each change is saved to the device’s active profile.";
                 color: Theme.text-2;
-                font-size: Theme.fs-body;
+                font-size: 13px * Theme.text-scale;
                 wrap: word-wrap;
             }
         }
         VerticalLayout {
-            spacing: 8px;
+            spacing: Theme.gap-heading;
             accessible-role: groupbox;
             accessible-label: "All devices";
             Heading { text: "All devices"; }
@@ -171,7 +290,7 @@ export component LightingPage {
             }
         }
         VerticalLayout {
-            spacing: 8px;
+            spacing: Theme.gap-heading;
             accessible-role: groupbox;
             accessible-label: "Devices";
             Heading { text: "Devices"; }
