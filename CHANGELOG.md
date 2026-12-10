@@ -10,7 +10,9 @@ The release workflow uses that section as the release notes.
 
 ## [Unreleased]
 
-First release, not tagged yet. Windows and Linux.
+## [0.1.0] - 2026-12-10
+
+First release. Windows and Linux.
 
 ### Added
 
@@ -42,7 +44,9 @@ First release, not tagged yet. Windows and Linux.
 
 ### Not yet
 
-- Code signing (SmartScreen warns on first run).
+- Code signing: the Windows builds are unsigned until the SignPath
+  application is approved, so SmartScreen warns on first run (README ›
+  Install says how to get past it and check the download).
 - macOS packages.
 - Linux: tray, hotplug and the start-at-login toggle (the service runs
   headless there; start it at login with its systemd user unit).
