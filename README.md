@@ -36,7 +36,7 @@ Every release file is built by the [release workflow](.github/workflows/release.
 | External monitors (any brand) | DDC/CI | Brightness, contrast |
 | Devices with standard HID battery reporting | HID Battery Strength / Battery System usages | Battery level and charging in the tray |
 | SteelSeries Arctis Nova 7 | Vendor protocol | Battery, charging, sidetone, mic volume, auto-off |
-| Razer Basilisk V3 Pro | Vendor protocol | Battery, charging, DPI, polling rate, lighting |
+| Razer Basilisk V3 Pro | Vendor protocol | Battery, charging, DPI and DPI stages, polling rate, lighting |
 | Logitech HID++ 2.0 devices (receivers and wired) | Vendor protocol | Name, battery, DPI, lighting; tested on a wired G502 HERO and G610 |
 | Corsair, HyperX, others | Vendor modules | Detected and suggested by `scan`; modules planned |
 
