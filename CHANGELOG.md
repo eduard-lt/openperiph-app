@@ -47,6 +47,19 @@ First release. Windows and Linux.
   changes by itself are read every 150 ms while the PC is in use (every 2 s
   after a few seconds without input, never when idle). Rapid presses update
   one overlay, which says what the DPI was before the first press.
+- Lighting: a device with several zones gets one Lighting section with
+  "All zones" effect, colour and brightness, and "Customise each zone" for
+  the rest. A Lighting page sets one effect and colour for every device, with
+  a switch per device to follow it.
+- Clearer window: "Applying…" and "Saved to ‹profile›" on each change, last
+  values shown at once on pages opened before, tooltips, shorter device
+  names, and permissions in words ("Razer devices (USB 1532)").
+- Other devices: **Look for a module** offers the module that fits and
+  installs it from the registry. Settings › Devices gains **Scan again** and
+  **Run setup again**.
+- Keymap: a back button (also Esc, Alt+← and the mouse's back button), a
+  card for the selected key, and a roomier key picker. Restoring a backup
+  first shows which keys would change.
 
 ### Not yet
 
