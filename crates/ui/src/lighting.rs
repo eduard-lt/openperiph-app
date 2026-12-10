@@ -432,7 +432,13 @@ pub fn page(
             value: Some(Value::Color(chosen_color(c))),
             error: None,
         };
-        all.push(model::setting_data(ALL_DEVICES, &st, true, rs));
+        let mut d = model::setting_data(ALL_DEVICES, &st, true, rs);
+        // Nothing chosen yet: don't pretend the devices are white.
+        if c.color.is_empty() {
+            d.text = ss("Not set");
+            d.color = slint::Color::from_argb_u8(0, 0, 0, 0);
+        }
+        all.push(d);
     }
     let mut missing = Vec::new();
     let rows = lit(devices)
@@ -859,6 +865,18 @@ mod tests {
             6,
             "three effects, three colours"
         );
+    }
+
+    #[test]
+    fn an_unchosen_colour_is_not_shown_as_white() {
+        let devices = [mouse(), keyboard()];
+        let rs = RowState::default();
+        let mut c = AllLighting::default();
+        let (all, _, _) = page(&c, &devices, &rs);
+        assert_eq!(all[1].text, "Not set");
+        c.color = "#BF5AF2".into();
+        let (all, _, _) = page(&c, &devices, &rs);
+        assert_eq!(all[1].text, "#BF5AF2");
     }
 
     #[test]

@@ -24,13 +24,15 @@ component ZoneBlock {
     accessible-label: root.data.title;
     VerticalLayout {
         spacing: 6px;
-        Text {
-            x: 4px;
-            text: root.data.title;
-            font-size: Theme.fs-caption;
-            font-weight: 600;
-            color: Theme.text-2;
-            accessible-role: none;
+        HorizontalLayout {
+            padding-left: 4px;
+            Text {
+                text: root.data.title;
+                font-size: Theme.fs-caption;
+                font-weight: 600;
+                color: Theme.text-2;
+                accessible-role: none;
+            }
         }
         if root.data.rows.length > 0: Group { rows: root.data.rows; }
         if root.data.more.length > 0: Group { rows: root.data.more; }
