@@ -404,7 +404,7 @@ export component DevicePage {
     in property <bool> definition-missing;
     in property <string> definition-note;
     VerticalLayout {
-        spacing: 28px;
+        spacing: Theme.gap-section;
         DeviceHeader {
             device: root.device;
             refreshing: root.refreshing;
@@ -533,7 +533,7 @@ export component DevicePage {
             data: root.profile;
         }
         if root.state.state != "loading" && root.state.state != "error": VerticalLayout {
-            spacing: 28px;
+            spacing: Theme.gap-section;
             for section in root.sections: DeviceSection { data: section; }
         }
         if root.state.state == "empty": Rectangle {
@@ -588,7 +588,7 @@ export component UnknownPage {
     in property <OfferData> offer;
     property <bool> copied;
     VerticalLayout {
-        spacing: 28px;
+        spacing: Theme.gap-section;
         HorizontalLayout {
             spacing: 20px;
             Ring {
@@ -809,12 +809,12 @@ component ModuleRow {
     in property <ModuleData> module;
     // The Available tab: an Install button instead of Update / Remove
     in property <bool> available;
-    min-height: 64px * Theme.text-scale;
+    min-height: Theme.h-row;
     HorizontalLayout {
-        padding-left: 16px;
-        padding-right: 16px;
-        padding-top: 12px;
-        padding-bottom: 12px;
+        padding-left: Theme.pad-row-x;
+        padding-right: Theme.pad-row-x;
+        padding-top: Theme.pad-row-y + 2px;
+        padding-bottom: Theme.pad-row-y + 2px;
         spacing: 16px;
         VerticalLayout {
             alignment: center;
@@ -852,10 +852,6 @@ component ModuleRow {
                     font-size: Theme.fs-caption;
                     color: Theme.text-3;
                     vertical-alignment: center;
-                }
-                Chip {
-                    text: root.module.tier;
-                    kind: root.module.tier == "Verified" ? "accent" : root.module.tier == "Community" || root.module.tier == "Unsigned" ? "warn" : "neutral";
                 }
             }
             if root.module.description != "": Caption {
@@ -905,14 +901,26 @@ component ModuleRow {
                 }
             }
         }
+        // Right column: the tier chip, right-aligned so every row's chip
+        // lines up (design/rules › Controls), and the row's actions under it.
         VerticalLayout {
-            alignment: center;
+            alignment: start;
+            spacing: 8px;
+            HorizontalLayout {
+                alignment: end;
+                Chip {
+                    text: root.module.tier;
+                    kind: root.module.tier == "Verified" ? "accent" : root.module.tier == "Community" || root.module.tier == "Unsigned" ? "warn" : "neutral";
+                }
+            }
             if root.module.busy != "": HorizontalLayout {
+                alignment: end;
                 spacing: 8px;
                 Spinner { size: 16px; y: (parent.height - self.height) / 2; }
                 Caption { text: root.module.busy; vertical-alignment: center; }
             }
             if root.module.busy == "" && !root.module.confirm: HorizontalLayout {
+                alignment: end;
                 spacing: 8px;
                 if root.available: Button {
                     kind: root.module.fits ? "primary" : "standard";
@@ -1209,7 +1217,7 @@ export component SettingsPage {
     in property <string> update-version;
     in property <string> update-url;
     VerticalLayout {
-        spacing: 28px;
+        spacing: Theme.gap-section;
         Title { text: "Settings"; }
         for section in root.sections: Section { data: section; }
         VerticalLayout {

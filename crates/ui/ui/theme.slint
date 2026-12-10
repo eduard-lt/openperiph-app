@@ -35,25 +35,39 @@ export global Theme {
     // Settings › Accent colour › Windows.
     in property <bool> use-system-accent;
     in property <color> system-accent: #0078D4;
+    // Settings › Look: "Clear" (solid surfaces, the default) or "Glass"
+    // (see-through sidebar and groups over a soft glow). Layout, controls
+    // and words are the same in both (design/rules/index.html).
+    in property <bool> look-glass;
+    // The glow behind Glass pages: the shown device's light colour (set
+    // from Rust), or the accent when it has none.
+    in property <bool> has-device-glow;
+    in property <color> device-glow;
+    out property <color> glow: has-device-glow ? device-glow : accent;
+    out property <bool> glass: look-glass && !high-contrast;
 
     // ---------- Surfaces ----------
     out property <color> mica: high-contrast ? hc-canvas : dark ? #1B1D23 : #EEF0F5;
-    out property <color> layer: high-contrast ? hc-canvas : dark ? #202329 : #F7F8FB;
-    out property <color> group: high-contrast ? hc-canvas : dark ? #2A2D35 : #FFFFFF;
+    out property <color> layer: high-contrast ? hc-canvas : glass ? transparent : dark ? #202329 : #F7F8FB;
+    out property <color> group: high-contrast ? hc-canvas : glass ? (dark ? #ffffff0f : #ffffff99) : dark ? #2A2D35 : #FFFFFF;
+    // Glass: the floating sidebar panel and the rim on glass surfaces.
+    out property <color> glass-panel: dark ? #23262ecc : #f7f8fbcc;
+    out property <color> glass-rim: dark ? #ffffff1f : #ffffffd9;
+    out property <color> glass-shadow: dark ? #00000059 : #1a1c2214;
     out property <color> flyout: high-contrast ? hc-canvas : dark ? #2A2D35 : #FBFBFD;
     out property <color> hover: high-contrast ? transparent : dark ? #ffffff0f : #1a1c220d;
     out property <color> pressed: high-contrast ? transparent : dark ? #ffffff1a : #1a1c2217;
-    out property <color> selected: high-contrast ? hc-canvas : dark ? #30344A : #E3E6F7;
+    out property <color> selected: high-contrast ? hc-canvas : glass ? (dark ? #ffffff1a : #ffffffb3) : dark ? #30344A : #E3E6F7;
     // Standard buttons and fields (Windows 11 control fill): a step lighter
     // than the group they sit on in dark, a soft edge in light, so they read
     // as controls on any surface.
-    out property <color> control: high-contrast ? hc-canvas : dark ? #343843 : #FFFFFF;
-    out property <color> control-hover: high-contrast ? hc-canvas : dark ? #3C404C : #F3F4F8;
+    out property <color> control: high-contrast ? hc-canvas : glass ? (dark ? #ffffff14 : #ffffffcc) : dark ? #343843 : #FFFFFF;
+    out property <color> control-hover: high-contrast ? hc-canvas : glass ? (dark ? #ffffff1f : #ffffffee) : dark ? #3C404C : #F3F4F8;
     out property <color> control-pressed: high-contrast ? hc-canvas : dark ? #2F323B : #EAECF1;
     out property <color> control-stroke: high-contrast ? hc-button-text : dark ? #4A4E5A : #D3D6DF;
-    out property <color> segment-on: high-contrast ? hc-canvas : dark ? #3A3E49 : #FFFFFF;
-    out property <color> stroke-layer: high-contrast ? hc-canvas-text : dark ? #31343D : #E1E4EC;
-    out property <color> stroke-divider: high-contrast ? hc-canvas-text : dark ? #353843 : #ECEEF3;
+    out property <color> segment-on: high-contrast ? hc-canvas : glass ? (dark ? #ffffff2e : #FFFFFF) : dark ? #3A3E49 : #FFFFFF;
+    out property <color> stroke-layer: high-contrast ? hc-canvas-text : glass ? glass-rim : dark ? #31343D : #E1E4EC;
+    out property <color> stroke-divider: high-contrast ? hc-canvas-text : glass ? (dark ? #ffffff14 : #1a1c2212) : dark ? #353843 : #ECEEF3;
     out property <color> stroke-control: high-contrast ? hc-button-text : dark ? #7A7F8F : #7E8496;
     out property <color> track: high-contrast ? hc-gray-text : dark ? #454956 : #D5D9E3;
     out property <color> ring-track: high-contrast ? hc-gray-text : dark ? #3B3F4A : #DADDE6;
@@ -112,7 +126,13 @@ export global Theme {
 
     // ---------- Sizes ----------
     out property <length> h-control: 32px * text-scale;
-    out property <length> h-row: 56px * text-scale;
+    // Rows: min 64, padding 12 × 20 (design/rules › Skeleton).
+    out property <length> h-row: 64px * text-scale;
+    out property <length> pad-row-x: 20px;
+    out property <length> pad-row-y: 12px;
+    // Between sections, and from a section heading to its group.
+    out property <length> gap-section: 36px;
+    out property <length> gap-heading: 12px;
     out property <length> h-segment: 26px * text-scale;
     out property <float> ring-scale: min(text-scale, 1.5);
     out property <length> w-sidebar: 248px * min(text-scale, 1.4);
@@ -121,7 +141,7 @@ export global Theme {
     out property <length> r-segment: 4px;
     out property <length> r-control: 6px;
     out property <length> r-window: 8px;
-    out property <length> r-group: 10px;
+    out property <length> r-group: glass ? 14px : 10px;
 
     // Width of a settings row, set by the window (the page column) and the
     // tray popup. Rows use it to choose segmented vs menu without measuring

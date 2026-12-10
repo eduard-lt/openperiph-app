@@ -192,6 +192,8 @@ Mockups: [`design/mockups/`](design/mockups/index.html) (open `index.html` throu
 
 **Design rules for contributors:** [`design/rules/index.html`](design/rules/index.html) is the short rulebook every UI change must follow: the window skeleton, spacing, the Clear and Glass looks, which control to use for what, how controls read and write settings, wording, accessibility, and a PR checklist. Read it before touching the UI.
 
+**Looks:** Settings › Look picks **Clear** (default, solid surfaces) or **Glass** (`Theme.look-glass`: see-through sidebar and groups over a glow in the shown device's light colour, `Theme.glow`). Layout, controls and words are the same in both. `OPENPERIPH_LOOK=clear|glass` overrides it for screenshots.
+
 ## Overview
 
 A peripheral utility that feels like part of Windows 11, not a gamer dashboard. No RGB-lit panels, no product renders, no per-vendor screens: one generic device page renders every device from the settings schema its module provides.

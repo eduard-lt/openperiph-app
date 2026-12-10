@@ -42,7 +42,7 @@ mod server;
 use serde::{Deserialize, Serialize};
 
 pub use client::Client;
-pub use config::{AccentChoice, AlertStyle, AllLighting, Config, ThemeChoice};
+pub use config::{AccentChoice, AlertStyle, AllLighting, Config, LookChoice, ThemeChoice};
 pub use openperiph_core::macros::MacroStep;
 pub use openperiph_core::{
     is_busy_text, parse_color, BackupInfo, Battery, CustomKey, DefinitionStatus, DeviceKind,

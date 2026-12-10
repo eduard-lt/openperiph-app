@@ -6,8 +6,8 @@
 
 import { Theme } from "theme.slint";
 import { Icons } from "icons.slint";
-import { SettingData, SectionData, ZoneData } from "types.slint";
-import { Button, Caption, Icon } from "controls.slint";
+import { SettingData, SectionData, ZoneData, Actions } from "types.slint";
+import { Button, Caption, Icon, Segmented } from "controls.slint";
 import { Section, Group } from "rows.slint";
 
 component Heading inherits Text {
@@ -17,20 +17,33 @@ component Heading inherits Text {
     x: 4px;
 }
 
-// One zone under "Customise each zone": its name and its rows.
+// One zone in Advanced: a dot in its colour, its name, its rows.
 component ZoneBlock {
     in property <ZoneData> data;
     accessible-role: groupbox;
     accessible-label: root.data.title;
     VerticalLayout {
-        spacing: 6px;
+        spacing: 8px;
         HorizontalLayout {
             padding-left: 4px;
+            spacing: 8px;
+            if root.data.has-color: VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 10px;
+                    height: 10px;
+                    border-radius: 5px;
+                    background: root.data.color;
+                    border-width: 1px;
+                    border-color: Theme.stroke-layer;
+                }
+            }
             Text {
                 text: root.data.title;
-                font-size: Theme.fs-caption;
+                font-size: Theme.fs-body;
                 font-weight: 600;
                 color: Theme.text-2;
+                horizontal-stretch: 1;
                 accessible-role: none;
             }
         }
@@ -39,58 +52,66 @@ component ZoneBlock {
     }
 }
 
-// A device's lighting with several zones.
+// A quiet line under a group: info icon and caption.
+component Note {
+    in property <string> text;
+    HorizontalLayout {
+        padding-left: 4px;
+        padding-right: 4px;
+        spacing: 6px;
+        Icon {
+            source: Icons.info;
+            size: 14px * Theme.text-scale;
+            tint: Theme.text-2;
+        }
+        Caption {
+            text: root.text;
+            horizontal-stretch: 1;
+        }
+    }
+}
+
+// A device's lighting with several zones (design/rules › Lighting).
+// Basic: one Colour, Effect and Brightness for the whole device. Advanced:
+// one group per zone. The mode is kept per device in Rust; a device whose
+// zones differ starts in Advanced, so nothing is overwritten unseen.
 export component LightingSection {
     in property <SectionData> data;
-    // Starts open when the zones differ ("Mixed"), so nothing is hidden.
-    property <bool> open: root.data.zones-open;
+    property <bool> advanced: root.data.zones-open;
     accessible-role: groupbox;
     accessible-label: root.data.title;
     VerticalLayout {
-        spacing: 8px;
+        spacing: Theme.gap-heading;
         HorizontalLayout {
-            Heading { text: root.data.title; }
-        }
-        if root.data.rows.length > 0: Group { rows: root.data.rows; }
-        HorizontalLayout {
-            alignment: start;
-            spacing: 8px;
-            Button {
-                kind: "subtle";
-                has-icon: true;
-                icon: root.open ? Icons.chevron-down : Icons.chevron-right;
-                text: "Customise each zone";
-                label: "Customise each zone, " + (root.open ? "expanded" : "collapsed") + ": " + root.data.zones-summary;
-                clicked => { root.open = !root.open; }
-            }
-            if !root.open: Caption {
-                text: root.data.zones-summary;
-                vertical-alignment: center;
-                wrap: no-wrap;
-                overflow: elide;
+            spacing: 12px;
+            Heading {
+                text: root.data.title;
                 horizontal-stretch: 1;
-                accessible-role: none;
+                vertical-alignment: center;
+            }
+            Segmented {
+                options: ["Basic", "Advanced"];
+                selected: root.advanced ? 1 : 0;
+                segment-width: 84px * Theme.text-scale;
+                label: "Lighting mode";
+                picked(i) => {
+                    root.advanced = i == 1;
+                    Actions.lighting-mode(i == 1);
+                }
             }
         }
-        if root.open: VerticalLayout {
-            spacing: 16px;
-            padding-left: 12px;
+        if !root.advanced && root.data.rows.length > 0: Group { rows: root.data.rows; }
+        if !root.advanced && root.data.zones-mixed: Note {
+            text: "The zones differ. A change here sets every zone.";
+        }
+        if root.advanced: VerticalLayout {
+            spacing: 20px;
             for z in root.data.zones: ZoneBlock { data: z; }
         }
-        if root.data.foot != "": HorizontalLayout {
-            padding-left: 4px;
-            padding-right: 4px;
-            spacing: 6px;
-            Icon {
-                source: Icons.info;
-                size: 14px * Theme.text-scale;
-                tint: Theme.text-2;
-            }
-            Caption {
-                text: root.data.foot;
-                horizontal-stretch: 1;
-            }
+        if root.advanced: Note {
+            text: "In Basic, one change sets every zone: " + root.data.zones-summary + ".";
         }
+        if root.data.foot != "": Note { text: root.data.foot; }
     }
 }
 
@@ -111,7 +132,7 @@ export component LightingPage {
     // Devices that can't show the chosen effect, in words ("" = none).
     in property <string> note;
     VerticalLayout {
-        spacing: 28px;
+        spacing: Theme.gap-section;
         VerticalLayout {
             spacing: 2px;
             Text {

@@ -32,8 +32,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use openperiph_ipc::{
-    parse_color, AccentChoice, Client, Config, DeviceSummary, Event, ModuleInfo, Reply, Request,
-    SettingKind, SettingState, ThemeChoice, UnknownDevice, Value,
+    parse_color, AccentChoice, Client, Config, DeviceSummary, Event, LookChoice, ModuleInfo, Reply,
+    Request, SettingKind, SettingState, ThemeChoice, UnknownDevice, Value,
 };
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
@@ -474,6 +474,16 @@ fn render_device_page() {
         ui.set_page_state(state);
         ui.set_sections(model(sections));
         ui.set_about(model(model::about(&d)));
+        // Glass: the backdrop glows in the device's light colour.
+        let glow = match loaded {
+            Some(Ok(v)) => lighting::glow(v),
+            _ => None,
+        };
+        let t = ui.global::<Theme>();
+        t.set_has_device_glow(glow.is_some());
+        if let Some([r, g, b]) = glow {
+            t.set_device_glow(slint::Color::from_rgb_u8(r, g, b));
+        }
     });
 }
 
@@ -768,6 +778,12 @@ pub fn set_theme(
     ));
     t.set_text_scale(scale_override.unwrap_or(a.text_scale));
     t.set_reduced_motion(a.reduced_motion);
+    // OPENPERIPH_LOOK=glass|clear overrides the setting (screenshots).
+    t.set_look_glass(match std::env::var("OPENPERIPH_LOOK").as_deref() {
+        Ok("glass") => true,
+        Ok("clear") => false,
+        _ => config.look == LookChoice::Glass,
+    });
     t.set_use_system_accent(config.accent == AccentChoice::Windows);
     t.set_system_accent(system::color(a.accent));
     t.set_high_contrast(a.high_contrast.is_some());
@@ -897,6 +913,14 @@ fn wire(ui: &MainWindow) {
     a.on_set_int(|d, id, v| set_value(&d, &id, Value::Int(v as i64)));
     a.on_preview_int(|d, id, v| set_value(&d, &id, Value::Int(v as i64)));
     a.on_set_bool(|d, id, v| set_value(&d, &id, Value::Bool(v)));
+    a.on_lighting_mode(|advanced| {
+        STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            if let Some(id) = s.settings.as_ref().map(|x| x.0.clone()) {
+                s.rows.advanced.insert(id, advanced);
+            }
+        });
+    });
     a.on_set_choice(|d, id, i| {
         if id == PROFILE {
             let name = STATE.with(|s| {
@@ -1010,7 +1034,10 @@ fn load_device(index: usize) {
         let cached = s.cache.get(&id).cloned();
         s.refreshing = cached.is_some();
         s.settings = Some((id.clone(), cached.map(Ok)));
-        s.rows = RowState::default();
+        s.rows = RowState {
+            advanced: std::mem::take(&mut s.rows.advanced),
+            ..RowState::default()
+        };
         s.profile = ProfileUi::default();
         s.definition = DefinitionUi::default();
         Some(id)

@@ -92,10 +92,10 @@ export component RangeRow {
     }
     pure function slider-pressed() -> bool { return slider.dragging; }
     VerticalLayout {
-        padding-left: root.compact ? 12px : 16px;
-        padding-right: root.compact ? 12px : 16px;
-        padding-top: root.compact ? 8px : 10px;
-        padding-bottom: root.compact ? 8px : 10px;
+        padding-left: root.compact ? 12px : Theme.pad-row-x;
+        padding-right: root.compact ? 12px : Theme.pad-row-x;
+        padding-top: root.compact ? 8px : Theme.pad-row-y;
+        padding-bottom: root.compact ? 8px : Theme.pad-row-y;
         spacing: root.compact ? 4px : 10px;
         opacity: root.data.enabled ? 1 : 0.45;
         HorizontalLayout {
@@ -166,14 +166,14 @@ export component ToggleRow {
     in property <SettingData> data;
     in property <bool> compact;
     VerticalLayout {
-        padding-left: root.compact ? 12px : 16px;
-        padding-right: root.compact ? 12px : 16px;
-        padding-top: 10px;
-        padding-bottom: 10px;
+        padding-left: root.compact ? 12px : Theme.pad-row-x;
+        padding-right: root.compact ? 12px : Theme.pad-row-x;
+        padding-top: root.compact ? 10px : Theme.pad-row-y;
+        padding-bottom: root.compact ? 10px : Theme.pad-row-y;
         spacing: 6px;
         HorizontalLayout {
             spacing: 16px;
-            min-height: Theme.h-row - 20px;
+            min-height: root.compact ? 36px * Theme.text-scale : Theme.h-row - 2 * Theme.pad-row-y;
             opacity: root.data.enabled ? 1 : 0.45;
             Label { data: root.data; }
             HorizontalLayout {
@@ -214,10 +214,10 @@ export component ChoiceRow {
             : root.segmented-width <= Theme.row-width - 32px - 140px * Theme.text-scale);
 
     VerticalLayout {
-        padding-left: root.compact ? 12px : 16px;
-        padding-right: root.compact ? 12px : 16px;
-        padding-top: 10px;
-        padding-bottom: 10px;
+        padding-left: root.compact ? 12px : Theme.pad-row-x;
+        padding-right: root.compact ? 12px : Theme.pad-row-x;
+        padding-top: root.compact ? 10px : Theme.pad-row-y;
+        padding-bottom: root.compact ? 10px : Theme.pad-row-y;
         spacing: 8px;
         if root.compact && root.use-segmented: VerticalLayout {
             spacing: 8px;
@@ -237,7 +237,7 @@ export component ChoiceRow {
         }
         if !(root.compact && root.use-segmented): HorizontalLayout {
             spacing: 16px;
-            min-height: Theme.h-row - 20px;
+            min-height: root.compact ? 36px * Theme.text-scale : Theme.h-row - 2 * Theme.pad-row-y;
             opacity: root.data.enabled ? 1 : 0.45;
             Label { data: root.data; }
             VerticalLayout {
@@ -270,10 +270,10 @@ export component InfoRow {
     property <bool> copied;
     min-height: Theme.h-row;
     HorizontalLayout {
-        padding-left: 16px;
-        padding-right: 16px;
-        padding-top: 10px;
-        padding-bottom: 10px;
+        padding-left: Theme.pad-row-x;
+        padding-right: Theme.pad-row-x;
+        padding-top: Theme.pad-row-y;
+        padding-bottom: Theme.pad-row-y;
         spacing: 16px;
         Label { data: root.data; }
         HorizontalLayout {
@@ -346,10 +346,10 @@ export component ColorRow {
 
     min-height: Theme.h-row;
     HorizontalLayout {
-        padding-left: 16px;
-        padding-right: 16px;
-        padding-top: 10px;
-        padding-bottom: 10px;
+        padding-left: Theme.pad-row-x;
+        padding-right: Theme.pad-row-x;
+        padding-top: Theme.pad-row-y;
+        padding-bottom: Theme.pad-row-y;
         spacing: 16px;
         opacity: root.data.enabled ? 1 : 0.45;
         Label { data: root.data; }
@@ -575,10 +575,10 @@ export component EditorRow {
     in property <SettingData> data;
     min-height: Theme.h-row;
     HorizontalLayout {
-        padding-left: 16px;
-        padding-right: 16px;
-        padding-top: 10px;
-        padding-bottom: 10px;
+        padding-left: Theme.pad-row-x;
+        padding-right: Theme.pad-row-x;
+        padding-top: Theme.pad-row-y;
+        padding-bottom: Theme.pad-row-y;
         spacing: 16px;
         Label { data: root.data; }
         VerticalLayout {
@@ -599,10 +599,10 @@ export component DefinitionRow {
     in property <SettingData> data;
     min-height: Theme.h-row;
     HorizontalLayout {
-        padding-left: 16px;
-        padding-right: 16px;
-        padding-top: 10px;
-        padding-bottom: 10px;
+        padding-left: Theme.pad-row-x;
+        padding-right: Theme.pad-row-x;
+        padding-top: Theme.pad-row-y;
+        padding-bottom: Theme.pad-row-y;
         spacing: 8px;
         Label { data: root.data; }
         VerticalLayout {
@@ -665,6 +665,10 @@ export component Group {
         background: Theme.group;
         border-width: 1px;
         border-color: Theme.stroke-layer;
+        // Glass: a soft lift under the see-through card.
+        drop-shadow-color: Theme.glass ? Theme.glass-shadow : transparent;
+        drop-shadow-blur: Theme.glass ? 24px : 0;
+        drop-shadow-offset-y: Theme.glass ? 8px : 0;
         VerticalLayout {
             padding-top: 1px;
             padding-bottom: 1px;
@@ -690,7 +694,7 @@ export component Section {
     accessible-role: groupbox;
     accessible-label: root.data.title;
     VerticalLayout {
-        spacing: 8px;
+        spacing: Theme.gap-heading;
         HorizontalLayout {
             padding-left: 4px;
             Text {
