@@ -16,6 +16,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod demo;
+mod home;
 mod keymap;
 mod lighting;
 mod model;
@@ -27,7 +28,7 @@ mod update;
 mod vendors;
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -158,6 +159,10 @@ struct State {
     /// dongle to a cable), for going back to it when it returns.
     gone: Option<Gone>,
     definition: DefinitionUi,
+    /// Home: devices whose settings are being read, and each device's
+    /// failed writes from its card.
+    home_reading: HashSet<String>,
+    home_rows: HashMap<String, RowState>,
 }
 
 /// The device page's keyboard-definition banner.
@@ -245,7 +250,15 @@ fn run(opts: Options) -> anyhow::Result<()> {
     }
     STATE.with(|s| {
         let mut s = s.borrow_mut();
-        s.page = opts.page.clone().unwrap_or_else(|| "device".into());
+        // Home unless asked for a device or a page.
+        s.page = opts.page.clone().unwrap_or_else(|| {
+            if opts.device.is_some() {
+                "device"
+            } else {
+                "home"
+            }
+            .into()
+        });
         s.forced_state = opts.demo_state.clone();
         s.overrides = Options {
             theme: opts.theme.clone(),
@@ -424,7 +437,8 @@ fn reload_devices(first: bool) {
                 s.gone = None;
             }
             // The shown device went away: remember it.
-            if !first && back.is_none() && s.gone.is_none() {
+            let on_device = matches!(s.page.as_str(), "device" | "keymap" | "macros");
+            if !first && on_device && back.is_none() && s.gone.is_none() {
                 if let Some(old) = keep
                     .as_ref()
                     .filter(|id| !devices.iter().any(|d| &d.id == *id))
@@ -444,10 +458,12 @@ fn reload_devices(first: bool) {
             let wanted = if first {
                 s.overrides.device.take()
             } else {
-                back.or(keep)
+                back.clone().or(keep)
             };
-            wanted.and_then(|id| s.devices.iter().position(|d| d.id == id))
+            let target = wanted.and_then(|id| s.devices.iter().position(|d| d.id == id));
+            (target, back.is_some())
         });
+        let (target, came_back) = target;
         render_sidebar();
         if let Some(ui) = window() {
             ui.set_service(ss("ok"));
@@ -456,18 +472,31 @@ fn reload_devices(first: bool) {
                 return;
             }
             let page = ui.get_page().to_string();
+            // Home stood in for a device that dropped out: it's back.
+            if page == "home" && came_back {
+                if let Some(i) = target {
+                    ui.invoke_go(ss("device"), i as i32);
+                    return;
+                }
+            }
+            // Home already shows the new list (render_sidebar).
+            if page == "home" && !first {
+                return;
+            }
             let device_page = matches!(page.as_str(), "device" | "keymap" | "macros");
             let idx = match (device_page, target) {
                 (true, Some(i)) => i,
-                (true, None) => {
-                    // The device went away: back to the first one.
-                    let cur = ui.get_current() as usize;
-                    if first || cur >= STATE.with(|s| s.borrow().devices.len()) {
-                        0
-                    } else {
-                        cur
-                    }
+                (true, None) if !first => {
+                    // The device went away: Home, until it comes back.
+                    ui.invoke_go(ss("home"), 0);
+                    STATE.with(|s| {
+                        if let Some(g) = s.borrow_mut().gone.as_mut() {
+                            g.fallback = None;
+                        }
+                    });
+                    return;
                 }
+                (true, None) => 0,
                 _ => ui.get_current() as usize,
             };
             let same = STATE.with(|s| {
@@ -525,6 +554,9 @@ fn render_sidebar() {
     if window().is_some_and(|ui| ui.get_page() == "lighting") {
         render_lighting();
     }
+    if home::on_home() {
+        home::open(false);
+    }
 }
 
 /// Battery changes: the sidebar and header, without touching the rows.
@@ -540,6 +572,9 @@ fn render_header() {
         }
         ui.set_low_battery(model::any_low(&s.devices, s.config.low_battery_percent));
     });
+    if home::on_home() {
+        home::render();
+    }
 }
 
 fn current_device() -> Option<DeviceSummary> {
@@ -1085,6 +1120,9 @@ fn choice_option(device: &str, id: &str, index: usize) -> Option<String> {
             _ => None,
         });
     }
+    if home::on_home() {
+        return home::choice(device, id, index);
+    }
     if device == APP {
         return model::app_choice_options(id)
             .get(index)
@@ -1120,6 +1158,17 @@ fn navigate(page: SharedString, index: i32) {
         "modules" => modules::reload(),
         "settings" => render_app(),
         "lighting" => render_lighting(),
+        "home" => {
+            // No device page is shown: keep its settings for the next visit.
+            STATE.with(|s| {
+                let mut s = s.borrow_mut();
+                if let Some((prev, Some(Ok(states)))) = s.settings.take() {
+                    s.cache.insert(prev, states);
+                }
+                s.settings = None;
+            });
+            home::open(true);
+        }
         _ => {}
     }
 }
@@ -1186,6 +1235,9 @@ fn set_value(device: &str, id: &str, value: Value) {
     }
     if device == lighting::ALL_DEVICES {
         return set_all_lighting(id, value);
+    }
+    if home::on_home() {
+        return home::set(device, id, value);
     }
     if lighting_change(device, id) {
         // "All zones": the same value to every zone.
@@ -1522,12 +1574,20 @@ fn on_event(e: Event) {
                 if s.inflight.contains_key(&(device.clone(), setting.clone())) {
                     return false; // our own write; its reply settles it
                 }
-                let Some((cur, Some(Ok(states)))) = s.settings.as_mut() else {
-                    return false;
-                };
-                if *cur != device {
+                // Another device (Home's cards): its cached settings.
+                if !s.settings.as_ref().is_some_and(|x| x.0 == device) {
+                    if let Some(st) = s
+                        .cache
+                        .get_mut(&device)
+                        .and_then(|v| v.iter_mut().find(|x| x.setting.id == setting))
+                    {
+                        st.value = Some(value);
+                    }
                     return false;
                 }
+                let Some((_, Some(Ok(states)))) = s.settings.as_mut() else {
+                    return false;
+                };
                 match states.iter_mut().find(|x| x.setting.id == setting) {
                     Some(st) if st.value.as_ref() != Some(&value) => {
                         st.value = Some(value);
@@ -1538,6 +1598,8 @@ fn on_event(e: Event) {
             });
             if changed {
                 refresh_row(&device, &setting);
+            } else if home::on_home() {
+                home::render();
             }
         }
         Event::ConfigChanged { config } => {

@@ -105,6 +105,23 @@ export struct DeviceData {
     definition-error: string,
 }
 
+// Home: one card per device (index = its place in the device list).
+export struct HomeCard {
+    index: int,
+    device: DeviceData,
+    // The device's quick setting (its module's first, else its first main
+    // setting); none for a device with nothing quick to change.
+    has-quick: bool,
+    quick: SettingData,
+    // The quick setting's value is still being read.
+    reading: bool,
+    // In place of a quick setting: why there's none.
+    note: string,
+    // The device's light colour, beside the quick control.
+    has-color: bool,
+    color: color,
+}
+
 export struct ModuleData {
     id: string,
     name: string,

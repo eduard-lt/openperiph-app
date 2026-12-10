@@ -1,0 +1,380 @@
+// Home: every device at a glance (canvas › Clear/Glass · Home). One card
+// per device: its battery ring, name and state, and one quick control.
+// The card's top opens the device page.
+
+import { Theme } from "theme.slint";
+import { Icons } from "icons.slint";
+import { HomeCard, SettingData, Actions } from "types.slint";
+import { Button, Ring, Chip, Icon, Slider, Segmented, MenuButton, Switch, FocusRing } from "controls.slint";
+import { GroupSurface } from "rows.slint";
+
+// A range: the slider grows; the value keeps a fixed slot so sliders on
+// neighbouring cards line up.
+component QuickRange {
+    in property <SettingData> data;
+    property <string> value-text: root.data.value + (root.data.unit == "" ? "" : root.data.unit == "%" ? " %" : " " + root.data.unit);
+    changed data => {
+        if !slider-pressed() { slider.value = root.data.value; }
+        shown.text = root.data.has-value ? root.value-text : "Not set";
+    }
+    pure function slider-pressed() -> bool { return slider.dragging; }
+    HorizontalLayout {
+        spacing: 10px;
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            slider := Slider {
+                value: root.data.value;
+                minimum: root.data.min;
+                maximum: root.data.max;
+                step: root.data.step;
+                enabled: root.data.enabled;
+                label: root.data.label;
+                value-text: root.data.has-value ? root.value-text : "Not set";
+                moved(v) => {
+                    shown.text = v + (root.data.unit == "" ? "" : root.data.unit == "%" ? " %" : " " + root.data.unit);
+                    if root.data.live {
+                        Actions.preview-int(root.data.device, root.data.id, v);
+                    }
+                }
+                committed(v) => {
+                    Actions.set-int(root.data.device, root.data.id, v);
+                }
+            }
+        }
+        shown := Text {
+            text: root.data.has-value ? root.value-text : "Not set";
+            color: Theme.text-2;
+            font-size: Theme.fs-control;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+            min-width: (root.data.unit == "%" ? 40px : 72px) * Theme.text-scale;
+            accessible-role: none;
+        }
+    }
+}
+
+// The quick setting right of its label: a slider, a segmented control or
+// menu, a switch, or a button to the keymap or macros editor.
+component QuickControl {
+    in property <SettingData> data;
+    in property <bool> reading;
+    min-height: 30px * Theme.text-scale;
+    HorizontalLayout {
+        spacing: 14px;
+        opacity: root.data.enabled ? 1 : 0.45;
+        Text {
+            text: root.data.label;
+            color: Theme.text-2;
+            font-size: Theme.fs-control;
+            vertical-alignment: center;
+            overflow: elide;
+            min-width: 60px;
+            horizontal-stretch: 0;
+        }
+        if root.reading: Text {
+            text: "Reading…";
+            color: Theme.text-3;
+            font-size: Theme.fs-caption;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+        if !root.reading && root.data.kind == "range": QuickRange {
+            data: root.data;
+            horizontal-stretch: 1;
+        }
+        if !root.reading && root.data.kind == "choice": HorizontalLayout {
+            alignment: end;
+            horizontal-stretch: 1;
+            if root.data.segmented: VerticalLayout {
+                alignment: center;
+                Segmented {
+                    small: true;
+                    options: root.data.options;
+                    selected: root.data.selected;
+                    enabled: root.data.enabled;
+                    label: root.data.label;
+                    picked(i) => { Actions.set-choice(root.data.device, root.data.id, i); }
+                }
+            }
+            if !root.data.segmented: VerticalLayout {
+                alignment: center;
+                MenuButton {
+                    options: root.data.options;
+                    selected: root.data.selected;
+                    enabled: root.data.enabled;
+                    label: root.data.label;
+                    picked(i) => { Actions.set-choice(root.data.device, root.data.id, i); }
+                }
+            }
+        }
+        if !root.reading && root.data.kind == "toggle": HorizontalLayout {
+            alignment: end;
+            horizontal-stretch: 1;
+            VerticalLayout {
+                alignment: center;
+                Switch {
+                    checked: root.data.on;
+                    enabled: root.data.enabled;
+                    label: root.data.label;
+                    toggled(on) => { Actions.set-bool(root.data.device, root.data.id, on); }
+                }
+            }
+        }
+        if !root.reading && (root.data.kind == "keymap" || root.data.kind == "macro"): HorizontalLayout {
+            alignment: end;
+            horizontal-stretch: 1;
+            VerticalLayout {
+                alignment: center;
+                Button {
+                    text: "Edit";
+                    label: "Edit " + root.data.label;
+                    enabled: root.data.enabled;
+                    clicked => { Actions.open-editor(root.data.device, root.data.kind == "keymap" ? "keymap" : "macros"); }
+                }
+            }
+        }
+    }
+}
+
+component Card {
+    in property <HomeCard> card;
+    in property <int> crit-at: 15;
+    callback open();
+
+    property <bool> low: root.card.device.has-battery && !root.card.device.offline
+        && !root.card.device.charging && root.card.device.percent <= root.crit-at;
+    property <string> state-words: root.card.device.offline ? "off"
+        : root.card.device.has-battery ? root.card.device.percent + " %"
+            + (root.card.device.charging ? ", charging" : root.low ? ", low battery" : "")
+        : root.card.device.connection;
+
+    accessible-role: groupbox;
+    accessible-label: root.card.device.name;
+    horizontal-stretch: 1;
+    min-width: 0;
+
+    GroupSurface {
+        VerticalLayout {
+            // The top: opens the device page.
+            head := FocusScope {
+                accessible-role: button;
+                accessible-label: "Open " + root.card.device.name + ", " + root.state-words;
+                accessible-action-default => { root.open(); }
+                key-pressed(e) => {
+                    if (e.text == "\n" || e.text == " ") { root.open(); return accept; }
+                    reject
+                }
+                Rectangle {
+                    border-top-left-radius: Theme.r-group;
+                    border-top-right-radius: Theme.r-group;
+                    border-bottom-left-radius: root.card.has-quick ? 0 : Theme.r-group;
+                    border-bottom-right-radius: root.card.has-quick ? 0 : Theme.r-group;
+                    background: ta.has-hover ? Theme.hover : transparent;
+                    animate background { duration: Theme.fast; }
+                    ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.open(); }
+                    }
+                    HorizontalLayout {
+                        padding-left: 18px;
+                        padding-right: 14px;
+                        padding-top: 14px;
+                        padding-bottom: 14px;
+                        spacing: 14px;
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 40px;
+                                height: 40px;
+                                // Glass: the device's light colour glows behind its ring.
+                                if Theme.glass && root.card.has-color: Rectangle {
+                                    x: -12px;
+                                    y: -12px;
+                                    width: 64px;
+                                    height: 64px;
+                                    background: @radial-gradient(circle, root.card.color.with-alpha(0.30) 0%, root.card.color.with-alpha(0) 70%);
+                                }
+                                Ring {
+                                    base: 40;
+                                    glyph: Icons.for-kind(root.card.device.kind);
+                                    has-battery: root.card.device.has-battery;
+                                    percent: root.card.device.percent;
+                                    charging: false;
+                                    offline: root.card.device.offline;
+                                    crit-at: root.crit-at;
+                                }
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 2px;
+                            horizontal-stretch: 1;
+                            min-width: 0;
+                            Text {
+                                text: root.card.device.short;
+                                color: Theme.text-1;
+                                font-size: 15px * Theme.text-scale;
+                                font-weight: 600;
+                                overflow: elide;
+                            }
+                            Text {
+                                text: (root.card.device.maker != "" ? root.card.device.maker + " · " : "") + root.card.device.kind;
+                                color: Theme.text-3;
+                                font-size: Theme.fs-caption;
+                                overflow: elide;
+                            }
+                        }
+                        // The state, where the eye finds it on every card.
+                        if root.card.device.offline: VerticalLayout {
+                            alignment: center;
+                            Chip {
+                                text: "Off";
+                                has-icon: true;
+                                icon: Icons.power;
+                            }
+                        }
+                        if !root.card.device.offline && root.card.device.has-battery: HorizontalLayout {
+                            spacing: 8px;
+                            Text {
+                                text: root.card.device.percent + " %";
+                                color: root.low ? Theme.crit-text : Theme.text-1;
+                                font-size: 17px * Theme.text-scale;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                                accessible-role: none;
+                            }
+                            if root.card.device.charging: VerticalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    width: 24px * Theme.text-scale;
+                                    height: self.width;
+                                    border-radius: self.width / 2;
+                                    background: Theme.ok-subtle;
+                                    Icon {
+                                        source: Icons.zap;
+                                        tint: Theme.ok-text;
+                                        size: 12px;
+                                    }
+                                }
+                            }
+                            if root.low: VerticalLayout {
+                                alignment: center;
+                                Chip {
+                                    kind: "crit";
+                                    text: "Low";
+                                }
+                            }
+                        }
+                        Icon {
+                            source: Icons.chevron-right;
+                            tint: Theme.text-3;
+                            size: 16px;
+                            y: (parent.height - self.height) / 2;
+                        }
+                    }
+                }
+                if head.has-focus: FocusRing { radius: Theme.r-group; }
+            }
+            if root.card.has-quick || root.card.note != "": Rectangle {
+                height: 1px;
+                background: Theme.stroke-divider;
+            }
+            if root.card.has-quick: HorizontalLayout {
+                padding-left: 18px;
+                padding-right: 18px;
+                padding-top: 10px;
+                padding-bottom: 12px;
+                spacing: 14px;
+                QuickControl {
+                    data: root.card.quick;
+                    reading: root.card.reading;
+                    horizontal-stretch: 1;
+                }
+                if root.card.has-color: VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 22px;
+                        height: 22px;
+                        border-radius: 11px;
+                        background: root.card.color;
+                        border-width: 1px;
+                        border-color: #FFFFFF33;
+                        accessible-role: AccessibleRole.text;
+                        accessible-label: "Lighting colour";
+                    }
+                }
+            }
+            if !root.card.has-quick && root.card.note != "": HorizontalLayout {
+                padding-left: 18px;
+                padding-right: 18px;
+                padding-top: 10px;
+                padding-bottom: 12px;
+                Text {
+                    text: root.card.note;
+                    color: Theme.text-3;
+                    font-size: Theme.fs-control;
+                    min-height: 30px * Theme.text-scale;
+                    vertical-alignment: center;
+                    wrap: word-wrap;
+                }
+            }
+            Rectangle { vertical-stretch: 1; }
+        }
+    }
+}
+
+export component HomePage {
+    in property <[HomeCard]> cards;
+    in property <string> summary;
+    in property <int> crit-at: 15;
+    callback open(int);
+
+    // Two columns while a card still fits its name, state and control.
+    property <int> cols: root.width < 640px * Theme.text-scale ? 1 : 2;
+    // Equal columns, whatever the names in them.
+    property <length> card-w: (root.width - (root.cols - 1) * 14px) / root.cols;
+
+    VerticalLayout {
+        spacing: 28px;
+        VerticalLayout {
+            spacing: 6px;
+            Text {
+                text: "Home";
+                font-size: Theme.fs-display;
+                font-weight: 650;
+                letter-spacing: -0.02 * Theme.fs-display;
+                color: Theme.text-1;
+                accessible-role: AccessibleRole.text;
+            }
+            if root.summary != "": Text {
+                text: root.summary;
+                color: Theme.text-2;
+                font-size: 13px * Theme.text-scale;
+                wrap: word-wrap;
+            }
+        }
+        VerticalLayout {
+            spacing: 14px;
+            for r in Math.ceil(root.cards.length / root.cols): HorizontalLayout {
+                spacing: 14px;
+                Card {
+                    width: root.card-w;
+                    card: root.cards[r * root.cols];
+                    crit-at: root.crit-at;
+                    open => { root.open(root.cards[r * root.cols].index); }
+                }
+                if root.cols == 2 && r * 2 + 1 < root.cards.length: Card {
+                    width: root.card-w;
+                    card: root.cards[r * 2 + 1];
+                    crit-at: root.crit-at;
+                    open => { root.open(root.cards[r * 2 + 1].index); }
+                }
+                if root.cols == 2 && r * 2 + 1 >= root.cards.length: Rectangle {
+                    width: root.card-w;
+                }
+            }
+        }
+    }
+}

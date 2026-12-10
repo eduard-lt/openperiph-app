@@ -2,17 +2,18 @@
 
 import { Theme } from "theme.slint";
 import { Icons } from "icons.slint";
-import { SettingData, SectionData, DeviceData, ModuleData, UnknownData, OfferData, PageState, ProfileData, Actions } from "types.slint";
+import { HomeCard, SettingData, SectionData, DeviceData, ModuleData, UnknownData, OfferData, PageState, ProfileData, Actions } from "types.slint";
 import { Button, Caption, Chip, Icon, Ring, AppMark, FocusRing, Tip, TipArea, TipBubble } from "controls.slint";
 import { SettingRow, Group } from "rows.slint";
 import { DevicePage, UnknownPage, ModulesPage, SettingsPage, CenterState, PageActions } from "pages.slint";
 import { OnboardingWindow, OnbActions, OnbDevice, OnbModule } from "onboarding.slint";
 import { KeymapPage, MacrosPage, KeymapActions } from "keymap.slint";
 import { LightingPage } from "lighting.slint";
+import { HomePage } from "home.slint";
 import { KeymapData, MacrosData, MacroSlot, KeyData, PickData, BackupData } from "types.slint";
 
 export { KeymapActions, KeymapData, MacrosData, MacroSlot, KeyData, PickData, BackupData }
-export { OnboardingWindow, OnbActions, OnbDevice, OnbModule, Theme, Actions, PageActions, SettingData, SectionData, DeviceData, ModuleData, UnknownData, OfferData, PageState, ProfileData }
+export { HomeCard, OnboardingWindow, OnbActions, OnbDevice, OnbModule, Theme, Actions, PageActions, SettingData, SectionData, DeviceData, ModuleData, UnknownData, OfferData, PageState, ProfileData }
 
 // One sidebar entry: a battery ring (devices) or an icon (pages).
 component NavItem {
@@ -212,6 +213,9 @@ export component MainWindow inherits Window {
     in property <[SectionData]> app-sections;
     // The "Lighting" page (shown when a device has lighting roles).
     in property <bool> has-lighting;
+    // Home: one card per device, and the line under the title.
+    in property <[HomeCard]> home-cards;
+    in property <string> home-summary;
     in property <[SettingData]> lighting-all;
     in property <[SettingData]> lighting-devices;
     in property <string> lighting-note;
@@ -219,8 +223,8 @@ export component MainWindow inherits Window {
     // row and a quiet "Update" note on the Settings entry.
     in property <string> update-version;
     in property <string> update-url;
-    // "device" | "unknown" | "modules" | "settings"
-    in-out property <string> page: "device";
+    // "home" | "device" | "lighting" | "unknown" | "modules" | "settings"
+    in-out property <string> page: "home";
     in-out property <int> current: 0;
     // "ok" | "connecting" | "down"
     in property <string> service: "connecting";
@@ -234,28 +238,31 @@ export component MainWindow inherits Window {
     property <bool> narrow: root.width < 860px;
     // The page column's width (DESIGN.md: max 680, padding 32 / 20 narrow).
     // The page column (mockups: max 680 with 40 px padding, so 600 of content).
-    property <length> column: min((root.page == "keymap" || root.page == "macros" ? 716px : 600px) * max(1, Theme.text-scale * 0.8),
-        root.width - (root.narrow ? 64px : Theme.w-sidebar) - (root.narrow ? 40px : 80px));
+    property <length> column: min((root.page == "keymap" || root.page == "macros" || root.page == "home" ? 716px : 600px) * max(1, Theme.text-scale * 0.8),
+        root.width - (root.narrow ? 64px : Theme.w-sidebar) - (root.narrow ? 40px : 80px) - 4px);
     changed column => { Theme.row-width = self.column - 2px; }
     init => { Theme.row-width = self.column - 2px; }
     // Sidebar entries: devices, lighting (if any), unknown (if any),
     // modules, settings.
     property <int> nav-lighting: root.has-lighting ? 1 : 0;
-    property <int> nav-count: root.devices.length + root.nav-lighting + (root.unknown.length > 0 ? 1 : 0) + 2;
+    property <int> nav-count: 1 + root.devices.length + root.nav-lighting + (root.unknown.length > 0 ? 1 : 0) + 2;
     property <int> nav-focus: 0;
     property <bool> nav-kb;
     property <bool> device-page: root.page == "device" || root.page == "keymap" || root.page == "macros";
-    property <int> nav-current: root.device-page ? root.current
-        : root.page == "lighting" ? root.devices.length
-        : root.page == "unknown" ? root.devices.length + root.nav-lighting
+    property <int> nav-current: root.page == "home" ? 0
+        : root.device-page ? root.current + 1
+        : root.page == "lighting" ? root.devices.length + 1
+        : root.page == "unknown" ? root.devices.length + 1 + root.nav-lighting
         : root.page == "modules" ? root.nav-count - 2 : root.nav-count - 1;
 
     function open-nav(i: int) {
-        if i < root.devices.length {
-            root.go("device", i);
-        } else if root.has-lighting && i == root.devices.length {
+        if i == 0 {
+            root.go("home", 0);
+        } else if i - 1 < root.devices.length {
+            root.go("device", i - 1);
+        } else if root.has-lighting && i == root.devices.length + 1 {
             root.go("lighting", 0);
-        } else if root.unknown.length > 0 && i == root.devices.length + root.nav-lighting {
+        } else if root.unknown.length > 0 && i == root.devices.length + 1 + root.nav-lighting {
             root.go("unknown", 0);
         } else if i == root.nav-count - 2 {
             root.go("modules", 0);
@@ -396,9 +403,21 @@ export component MainWindow inherits Window {
                     padding-top: Theme.glass ? 18px : 8px;
                     padding-bottom: Theme.glass ? 22px : 12px;
                     spacing: 2px;
+                    // Home: every device at a glance, the landing page.
+                    NavItem {
+                        icon: Icons.house;
+                        rail: root.narrow;
+                        name: "Home";
+                        current: root.page == "home";
+                        focused: sidebar.has-focus && root.nav-kb && root.nav-focus == 0;
+                        clicked => {
+                            root.nav-kb = false;
+                            root.go("home", 0);
+                        }
+                    }
                     if !root.narrow: HorizontalLayout {
                         padding-left: 10px;
-                        padding-top: 8px;
+                        padding-top: 14px;
                         padding-bottom: 6px;
                         Text {
                             text: "Devices";
@@ -429,7 +448,7 @@ export component MainWindow inherits Window {
                             : d.has-battery ? d.percent + " %" + (d.charging ? " · Charging" : d.percent <= root.crit-at ? " · Low" : "")
                             : d.kind;
                         current: root.device-page && root.current == i;
-                        focused: sidebar.has-focus && root.nav-kb && root.nav-focus == i;
+                        focused: sidebar.has-focus && root.nav-kb && root.nav-focus == i + 1;
                         crit-at: root.crit-at;
                         clicked => {
                             root.nav-kb = false;
@@ -441,7 +460,7 @@ export component MainWindow inherits Window {
                         rail: root.narrow;
                         name: "Lighting";
                         current: root.page == "lighting";
-                        focused: sidebar.has-focus && root.nav-kb && root.nav-focus == root.devices.length;
+                        focused: sidebar.has-focus && root.nav-kb && root.nav-focus == root.devices.length + 1;
                         clicked => {
                             root.nav-kb = false;
                             root.go("lighting", 0);
@@ -453,7 +472,7 @@ export component MainWindow inherits Window {
                         name: "Other devices";
                         count: root.unknown.length;
                         current: root.page == "unknown";
-                        focused: sidebar.has-focus && root.nav-kb && root.nav-focus == root.devices.length + root.nav-lighting;
+                        focused: sidebar.has-focus && root.nav-kb && root.nav-focus == root.devices.length + 1 + root.nav-lighting;
                         clicked => {
                             root.nav-kb = false;
                             root.go("unknown", 0);
@@ -534,7 +553,7 @@ export component MainWindow inherits Window {
                                         primary: "Start OpenPeriph";
                                         primary-clicked => { PageActions.start-service(); }
                                     }
-                                    if root.service == "ok" && root.page == "device" && root.devices.length == 0: CenterState {
+                                    if root.service == "ok" && (root.page == "device" || root.page == "home") && root.devices.length == 0: CenterState {
                                         title: "No devices found";
                                         text: "Plug in a mouse, keyboard, headset or monitor. OpenPeriph shows it here as soon as a module supports it.";
                                         mark: true;
@@ -554,6 +573,12 @@ export component MainWindow inherits Window {
                                         definition-busy: root.definition-busy;
                                         definition-missing: root.definition-missing;
                                         definition-note: root.definition-note;
+                                    }
+                                    if root.service == "ok" && root.page == "home" && root.devices.length > 0: HomePage {
+                                        cards: root.home-cards;
+                                        summary: root.home-summary;
+                                        crit-at: root.crit-at;
+                                        open(i) => { root.go("device", i); }
                                     }
                                     if root.service == "ok" && root.page == "keymap": KeymapPage {
                                         data: root.keymap;
