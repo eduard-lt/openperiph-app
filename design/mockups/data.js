@@ -40,6 +40,15 @@ const DEVICES = [
     settings: [
       { id: 'dpi', label: 'DPI', section: 'Sensor', kind: { Range: { min: 100, max: 30000, step: 50 } }, value: 1600,
         unit: 'DPI', description: 'Pointer speed of the sensor' },
+      { id: 'dpi_stages', label: 'DPI stages', section: 'Sensor', kind: { Choice: ['1', '2', '3', '4', '5'] }, value: '3',
+        description: 'The DPI button steps through these' },
+      ...[400, 800, 1600, 3200, 6400].map((dpi, i) => ({
+        id: `dpi_stage_${i + 1}`, label: `Stage ${i + 1}`, section: 'Sensor', kind: { Range: { min: 100, max: 30000, step: 50 } },
+        value: dpi, unit: 'DPI',
+        ...(i > 0 ? { shownWhen: { setting: 'dpi_stages', values: ['1', '2', '3', '4', '5'].slice(i) } } : {}),
+      })),
+      { id: 'dpi_stage', label: 'Current stage', section: 'Sensor', kind: { Choice: ['1', '2', '3', '4', '5'] }, value: '3',
+        description: 'Sets DPI to that stage, like pressing the DPI button' },
       { id: 'polling_rate', label: 'Polling rate', section: 'Sensor', kind: { Choice: ['125 Hz', '500 Hz', '1000 Hz'] },
         value: '1000 Hz', description: 'Higher is smoother and uses more battery' },
       ...lightingZone('logo', 'Logo lighting', 'Static', '#00FF6A', 80),

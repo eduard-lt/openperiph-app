@@ -31,8 +31,10 @@ use service::{Event, Notifier, Service, Settings, Waker};
 use worker::Watch;
 
 const BATTERY_POLL: Duration = Duration::from_secs(5 * 60);
-/// How often settings a device changes by itself are re-read, while the
-/// user is active (DPI button on mice that don't report it).
+/// How often settings a device changes by itself are re-read (DPI button on
+/// mice that don't report it): fast while the user is busy, slower after a
+/// few seconds without input, never when the PC is idle (worker.rs).
+const WATCH_FAST: Duration = Duration::from_millis(150);
 const WATCH_EVERY: Duration = Duration::from_secs(2);
 
 fn main() {
@@ -100,6 +102,7 @@ pub(crate) fn build_service(
                     config.show_device_changes,
                 )),
                 active: std::sync::Arc::new(platform::user_active_within),
+                fast: WATCH_FAST,
                 every: WATCH_EVERY,
             },
             profiles_dir: Some(paths.profiles_dir()),
