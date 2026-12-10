@@ -54,6 +54,10 @@ export struct ZoneData {
     title: string,
     rows: [SettingData],
     more: [SettingData],
+    // The zone's colour, for the dot beside its name (none when it has no
+    // colour or is off).
+    has-color: bool,
+    color: color,
 }
 
 export struct SectionData {
@@ -63,11 +67,14 @@ export struct SectionData {
     more: [SettingData],
     // Footnote (write-only devices)
     foot: string,
-    // Lighting with several zones (DESIGN.md › Lighting): `rows` are the
-    // "All zones" rows, `zones` today's per-zone rows under "Customise each
-    // zone", open from the start when the zones differ.
+    // Lighting with several zones (design/rules › Lighting): `rows` are
+    // the Basic rows (every zone at once), `zones` the Advanced per-zone
+    // groups. `zones-open`: shown in Advanced (the device's saved mode, else
+    // Advanced when the zones differ). `zones-mixed`: the zones differ.
+    // `zones-summary`: the zone names ("Logo, scroll wheel, underglow").
     zones: [ZoneData],
     zones-open: bool,
+    zones-mixed: bool,
     zones-summary: string,
 }
 
@@ -96,6 +103,23 @@ export struct DeviceData {
     definition-source: string,
     // Why a stored definition couldn't be used
     definition-error: string,
+}
+
+// Home: one card per device (index = its place in the device list).
+export struct HomeCard {
+    index: int,
+    device: DeviceData,
+    // The device's quick setting (its module's first, else its first main
+    // setting); none for a device with nothing quick to change.
+    has-quick: bool,
+    quick: SettingData,
+    // The quick setting's value is still being read.
+    reading: bool,
+    // In place of a quick setting: why there's none.
+    note: string,
+    // The device's light colour, beside the quick control.
+    has-color: bool,
+    color: color,
 }
 
 export struct ModuleData {
@@ -314,4 +338,6 @@ export global Actions {
     callback set-color-hex(string, string, string) -> bool;
     callback copy(string);
     callback open-url(string);
+    // Lighting: the shown device's Basic (false) / Advanced (true) mode.
+    callback lighting-mode(bool);
 }

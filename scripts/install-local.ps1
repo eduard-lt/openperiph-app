@@ -32,7 +32,12 @@ foreach ($e in $exes) {
 }
 
 # Stop whatever runs from anywhere: only one service may run (instance lock).
-$running = Get-Process -Name openperiphd, openperiph-ui -ErrorAction SilentlyContinue
+# Also under the 8.3 short name: a window started as OPENPE~1.EXE has that
+# process name, would stay open, and every later launch would hand over to
+# that old window instead of the new build.
+$running = @(Get-Process -ErrorAction SilentlyContinue | Where-Object {
+    $_.Name -in "openperiphd", "openperiph-ui" -or $_.Name -like "OPENPE~*"
+})
 foreach ($p in $running) {
     "stopping $($p.Name) ($($p.Id)) $($p.Path)"
     Stop-Process -Id $p.Id -Force

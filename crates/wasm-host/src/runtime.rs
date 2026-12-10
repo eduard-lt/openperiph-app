@@ -778,6 +778,15 @@ impl Device for WasmDevice {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .lighting_roles()?;
+            // Built before lighting roles: work them out from the settings.
+            let roles = if roles.is_empty() {
+                openperiph_core::lighting::infer_roles(&out)
+                    .into_iter()
+                    .map(|(id, r)| (id.to_owned(), r))
+                    .collect()
+            } else {
+                roles
+            };
             for d in &mut out {
                 d.lighting = roles.iter().find(|(id, _)| id == d.id).map(|r| r.1);
             }

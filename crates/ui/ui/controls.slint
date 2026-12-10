@@ -151,11 +151,15 @@ export component Button {
 
     property <bool> kb-focus;
     property <bool> hot: ta.has-hover && root.enabled;
+    // "standard" is a filled pill; "primary" the accent; "tinted" an accent
+    // wash; "subtle" (plain) only text until hovered; "danger" red text.
     property <color> fill: !root.enabled ? (root.kind == "standard" ? Theme.control : transparent)
         : root.kind == "primary" ? (ta.pressed ? Theme.accent-pressed : root.hot ? Theme.accent-hover : Theme.accent)
+        : root.kind == "tinted" ? (ta.pressed ? Theme.accent-subtle.darker(0.1) : root.hot ? Theme.accent-subtle.brighter(0.15) : Theme.accent-subtle)
         : root.kind == "standard" ? (ta.pressed ? Theme.control-pressed : root.hot ? Theme.control-hover : Theme.control)
         : (ta.pressed ? Theme.pressed : root.hot ? Theme.hover : transparent);
-    property <color> ink: root.kind == "primary" ? Theme.on-accent : root.kind == "danger" ? Theme.crit-text : Theme.text-1;
+    property <color> ink: root.kind == "primary" ? Theme.on-accent : root.kind == "danger" ? Theme.crit-text
+        : root.kind == "tinted" || root.kind == "plain" ? Theme.accent-text : Theme.text-1;
 
     height: Theme.h-control;
     min-width: root.icon-only ? Theme.h-control : 0;
@@ -179,15 +183,17 @@ export component Button {
             reject
         }
         Rectangle {
-            border-radius: Theme.r-control;
+            border-radius: self.height / 2;
             background: root.fill;
-            border-width: (root.kind == "standard" || root.kind == "primary" || Theme.high-contrast) ? 1px : 0;
-            border-color: root.kind == "primary" ? (Theme.high-contrast ? Theme.hc-highlight : root.fill.darker(0.12)) : Theme.control-stroke;
+            border-width: (root.kind == "standard" || Theme.high-contrast) ? 1px : 0;
+            border-color: Theme.glass && root.kind == "standard"
+                ? @linear-gradient(180deg, Theme.glass-highlight 0%, Theme.glass-rim 40%, Theme.glass-rim 100%)
+                : Theme.control-stroke;
             animate background { duration: Theme.fast; }
             HorizontalLayout {
-                padding-left: root.icon-only ? 0 : 14px;
-                padding-right: root.icon-only ? 0 : 14px;
-                spacing: 8px;
+                padding-left: root.icon-only ? 0 : (root.text == "" ? 10px : 18px) - (root.has-icon ? 4px : 0);
+                padding-right: root.icon-only ? 0 : root.text == "" ? 10px : 18px;
+                spacing: 7px;
                 alignment: center;
                 if root.has-icon: Icon {
                     source: root.icon;
@@ -197,8 +203,8 @@ export component Button {
                 if !root.icon-only: Text {
                     text: root.text;
                     color: root.ink;
-                    font-size: Theme.fs-body;
-                    font-weight: 500;
+                    font-size: Theme.fs-control;
+                    font-weight: root.kind == "primary" || root.kind == "tinted" ? 600 : 500;
                     vertical-alignment: center;
                     overflow: elide;
                 }
@@ -220,10 +226,11 @@ export component Button {
             }
         }
     }
-    if fs.has-focus && root.kb-focus: FocusRing { width: 100%; height: 100%; }
+    if fs.has-focus && root.kb-focus: FocusRing { width: 100%; height: 100%; radius: root.height / 2; }
 }
 
-// Toggle → switch with an On/Off word, so the state never relies on colour.
+// Toggle → switch: a 52 × 30 capsule, green when on (Apple platforms).
+// In Glass the knob lifts into a clear lens while it's held.
 export component Switch {
     in property <bool> checked;
     in property <bool> enabled: true;
@@ -231,8 +238,9 @@ export component Switch {
     callback toggled(bool);
 
     property <bool> kb-focus;
-    width: 40px;
-    height: 20px;
+    property <bool> lens: Theme.glass && ta.pressed;
+    width: 52px;
+    height: 30px;
     accessible-role: switch;
     accessible-checkable: true;
     accessible-checked: root.checked;
@@ -258,21 +266,26 @@ export component Switch {
             reject
         }
         Rectangle {
-            border-radius: 10px;
-            border-width: 1px;
-            border-color: root.checked ? Theme.accent : Theme.stroke-control;
-            background: root.checked ? Theme.accent : transparent;
+            border-radius: self.height / 2;
+            background: root.checked ? Theme.switch-on : Theme.switch-off;
+            border-width: Theme.high-contrast ? 1px : 0;
+            border-color: Theme.hc-button-text;
             animate background { duration: Theme.fast; }
             knob := Rectangle {
-                property <length> d: ta.has-hover ? 14px : 12px;
-                width: self.d;
-                height: 12px;
-                y: 4px;
-                x: root.checked ? (ta.has-hover ? 22px : 24px) : 4px;
-                border-radius: 6px;
-                background: root.checked ? Theme.on-accent : Theme.text-2;
-                animate x { duration: Theme.standard; easing: cubic-bezier(0.16, 1, 0.3, 1); }
-                animate width { duration: Theme.fast; }
+                property <length> w: root.lens ? 44px : ta.pressed ? 30px : 24px;
+                property <length> h: root.lens ? 38px : 24px;
+                width: self.w;
+                height: self.h;
+                y: (parent.height - self.h) / 2;
+                x: root.checked ? parent.width - 3px - self.w + (root.lens ? 6px : 0) : 3px - (root.lens ? 6px : 0);
+                border-radius: self.h / 2;
+                background: root.lens ? #FFFFFF14 : Theme.high-contrast ? Theme.hc-canvas-text : #FFFFFF;
+                border-width: root.lens ? 1.5px : 0;
+                border-color: @linear-gradient(180deg, #FFFFFFB3 0%, #FFFFFF4D 50%, #FFFFFF26 100%);
+                drop-shadow-blur: root.lens ? 12px : 5px;
+                drop-shadow-offset-y: 2px;
+                drop-shadow-color: #0000004D;
+                animate x, width, height { duration: Theme.standard; easing: cubic-bezier(0.16, 1, 0.3, 1); }
             }
             ta := TouchArea {
                 enabled: root.enabled;
@@ -283,7 +296,7 @@ export component Switch {
             }
         }
     }
-    if fs.has-focus && root.kb-focus: FocusRing { width: 100%; height: 100%; radius: 10px; }
+    if fs.has-focus && root.kb-focus: FocusRing { width: 100%; height: 100%; radius: 15px; }
 }
 
 // Range → slider. Arrows step, Page Up/Down ×10, Home/End min/max.
@@ -306,9 +319,15 @@ export component Slider {
     property <bool> kb-focus;
     property <float> frac: root.maximum > root.minimum
         ? (root.value - root.minimum) / (root.maximum - root.minimum) : 0;
-    property <length> travel: root.width - 20px;
+    // The capsule thumb is 38 × 24; its centre travels the track.
+    property <length> thumb-w: 38px;
+    property <length> travel: root.width - root.thumb-w;
+    // Glass: while dragged, the thumb lifts into a clear lens.
+    property <bool> lens: Theme.glass && ta.pressed;
+    // Colour of the filled part (lighting zones use their own colour).
+    in property <brush> fill: Theme.accent;
 
-    height: root.ticks ? 28px : 20px;
+    height: 24px;
     accessible-role: slider;
     accessible-label: root.label;
     // Numeric, so assistive tech gets a range it can set; the unit is in
@@ -355,53 +374,61 @@ export component Slider {
             reject
         }
         Rectangle {
-            // Track and fill.
+            // Track and fill: 6 px, rounded.
             Rectangle {
-                x: 10px;
-                y: 8px;
+                x: root.thumb-w / 2;
+                y: 9px;
                 width: root.travel;
-                height: 4px;
-                border-radius: 2px;
+                height: 6px;
+                border-radius: 3px;
                 background: Theme.track;
             }
             Rectangle {
-                x: 10px;
-                y: 8px;
+                x: root.thumb-w / 2;
+                y: 9px;
                 width: root.travel * root.frac;
-                height: 4px;
-                border-radius: 2px;
-                background: Theme.accent;
-            }
-            if root.ticks: HorizontalLayout {
-                x: 10px;
-                y: 22px;
-                width: root.travel + 1px;
                 height: 6px;
-                alignment: space-between;
-                for i in (root.maximum - root.minimum) / max(root.step, 1) + 1: Rectangle {
-                    width: 1px;
-                    background: Theme.stroke-control;
+                border-radius: 3px;
+                background: root.fill;
+            }
+            // Few steps: small dots on the track.
+            if root.ticks: Rectangle {
+                x: root.thumb-w / 2;
+                y: 10.5px;
+                width: root.travel;
+                height: 3px;
+                for i in (root.maximum - root.minimum) / max(root.step, 1) - 1: Rectangle {
+                    x: parent.width * (i + 1) / ((root.maximum - root.minimum) / max(root.step, 1)) - 1.5px;
+                    width: 3px;
+                    height: 3px;
+                    border-radius: 1.5px;
+                    background: #00000059;
                 }
             }
             thumb := Rectangle {
-                x: root.travel * root.frac;
-                y: 0;
-                width: 20px;
-                height: 20px;
-                border-radius: 10px;
-                background: Theme.group;
-                border-width: 1px;
-                border-color: Theme.stroke-control;
-                drop-shadow-blur: 3px;
-                drop-shadow-offset-y: 1px;
-                drop-shadow-color: Theme.shadow-thumb;
-                Rectangle {
-                    property <length> d: (ta.has-hover || ta.pressed) ? 12px : 10px;
-                    width: self.d;
-                    height: self.d;
-                    border-radius: self.d / 2;
-                    background: Theme.accent;
-                    animate width, height { duration: Theme.fast; }
+                property <length> w: root.lens ? 80px : (ta.has-hover ? 40px : root.thumb-w);
+                property <length> h: root.lens ? 50px : 24px;
+                x: root.travel * root.frac + root.thumb-w / 2 - self.w / 2;
+                y: 12px - self.h / 2;
+                width: self.w;
+                height: self.h;
+                border-radius: self.h / 2;
+                background: root.lens ? #FFFFFF0F : Theme.thumb;
+                border-width: root.lens ? 1.5px : Theme.high-contrast ? 1px : 0;
+                border-color: root.lens ? @linear-gradient(180deg, #FFFFFFB3 0%, #FFFFFF4D 45%, #FFFFFF33 100%) : Theme.stroke-control;
+                drop-shadow-blur: root.lens ? 18px : 6px;
+                drop-shadow-offset-y: 2px;
+                drop-shadow-color: root.lens ? #00000059 : Theme.shadow-thumb;
+                animate width, height { duration: Theme.fast; easing: ease-out; }
+                // The lens magnifies a little of the fill under it.
+                if root.lens: Rectangle {
+                    x: 8px;
+                    y: (parent.height - 10px) / 2;
+                    width: Math.clamp(root.travel * root.frac + root.thumb-w / 2 - (thumb.x + 8px), 0, parent.width - 16px);
+                    height: 10px;
+                    border-radius: 5px;
+                    background: root.fill;
+                    opacity: 0.9;
                 }
             }
             ta := TouchArea {
@@ -417,7 +444,7 @@ export component Slider {
                 }
                 moved => {
                     if self.pressed {
-                        let v = root.snap(root.minimum + (self.mouse-x - 10px) / max(root.travel, 1px) * (root.maximum - root.minimum));
+                        let v = root.snap(root.minimum + (self.mouse-x - root.thumb-w / 2) / max(root.travel, 1px) * (root.maximum - root.minimum));
                         if v != root.value {
                             root.value = v;
                             root.moved(v);
@@ -426,7 +453,7 @@ export component Slider {
                 }
                 changed pressed => {
                     if self.pressed {
-                        let v = root.snap(root.minimum + (self.mouse-x - 10px) / max(root.travel, 1px) * (root.maximum - root.minimum));
+                        let v = root.snap(root.minimum + (self.mouse-x - root.thumb-w / 2) / max(root.travel, 1px) * (root.maximum - root.minimum));
                         if v != root.value {
                             root.value = v;
                             root.moved(v);
@@ -436,7 +463,7 @@ export component Slider {
             }
         }
     }
-    if fs.has-focus && root.kb-focus: FocusRing { width: 100%; height: 100%; radius: 6px; }
+    if fs.has-focus && root.kb-focus: FocusRing { width: 100%; height: 100%; radius: 12px; }
 }
 
 // The number field beside a slider. Up/Down step (Shift ×10); typing
@@ -490,21 +517,19 @@ export component NumberField {
         }
     }
 
+    // Reads as the row's value ("85 %"); shows as a field while hovered or
+    // typing, so it can still be typed into.
+    hover-ta := TouchArea { mouse-cursor: text; }
     Rectangle {
-        border-radius: Theme.r-control;
-        background: Theme.group;
-        border-width: 1px;
-        border-color: Theme.stroke-layer;
+        border-radius: self.height / 2;
+        background: root.editing ? Theme.field : hover-ta.has-hover ? Theme.hover : transparent;
+        border-width: root.editing || Theme.high-contrast ? 1px : 0;
+        border-color: root.editing ? Theme.accent : Theme.control-stroke;
         clip: true;
-        // Underline: the control boundary (3:1), accent while typing.
-        Rectangle {
-            y: parent.height - self.height;
-            height: root.editing ? 2px : 1px;
-            background: root.editing ? Theme.accent : Theme.stroke-control;
-        }
+        animate background { duration: Theme.fast; }
         HorizontalLayout {
-            padding-left: 8px;
-            padding-right: root.unit == "" ? 8px : 8px;
+            padding-left: 10px;
+            padding-right: 10px;
             spacing: 4px;
             input := TextInput {
                 width: root.digits;
@@ -513,6 +538,7 @@ export component NumberField {
                 font-size: Theme.fs-body;
                 horizontal-alignment: right;
                 vertical-alignment: center;
+                font-weight: 600;
                 single-line: true;
                 enabled: root.enabled;
                 input-type: number;
@@ -530,8 +556,9 @@ export component NumberField {
             }
             if root.unit != "": Text {
                 text: root.unit;
-                color: Theme.text-2;
+                color: Theme.text-1;
                 font-size: Theme.fs-body;
+                font-weight: 600;
                 vertical-alignment: center;
             }
         }
@@ -551,6 +578,8 @@ export component TextField {
     // Focus moved away (Tab, a click elsewhere) with this text.
     callback focus-lost(string);
     in property <bool> mono;
+    // A magnifier in front (search fields).
+    in property <bool> has-icon;
 
     height: Theme.h-control;
     min-width: 160px;
@@ -563,19 +592,21 @@ export component TextField {
     }
 
     Rectangle {
-        border-radius: Theme.r-control;
-        background: Theme.group;
-        border-width: 1px;
-        border-color: root.invalid ? Theme.crit : Theme.stroke-layer;
+        border-radius: self.height / 2;
+        background: Theme.field;
+        border-width: input.has-focus || root.invalid ? 1.5px : 1px;
+        border-color: root.invalid ? Theme.crit : input.has-focus ? Theme.accent : Theme.control-stroke;
         clip: true;
-        Rectangle {
-            y: parent.height - self.height;
-            height: input.has-focus ? 2px : 1px;
-            background: root.invalid ? Theme.crit : input.has-focus ? Theme.accent : Theme.stroke-control;
-        }
         HorizontalLayout {
-            padding-left: 10px;
-            padding-right: 10px;
+            padding-left: 14px;
+            padding-right: 14px;
+            spacing: 8px;
+            if root.has-icon: Icon {
+                source: Icons.search;
+                size: 15px;
+                tint: Theme.text-3;
+                y: (parent.height - self.height) / 2;
+            }
             input := TextInput {
                 text <=> root.text;
                 color: Theme.text-1;
@@ -601,7 +632,7 @@ export component TextField {
             }
         }
         if root.text == "": Text {
-            x: 10px;
+            x: root.has-icon ? 37px : 14px;
             text: root.placeholder;
             color: Theme.text-3;
             font-size: Theme.fs-body;
@@ -612,20 +643,22 @@ export component TextField {
     }
 }
 
-// Choice with ≤ 4 short options → segmented. One tab stop; arrows move
-// and select.
+// Choice with ≤ 4 short options → segmented: a pill track with the choice
+// lifted on a pill. One tab stop; arrows move and select.
 export component Segmented {
     in property <[string]> options;
     in property <int> selected: -1;
     in property <bool> enabled: true;
     in property <string> label;
-    // Width of one segment (equal widths, like the mockups' 1fr columns).
-    in property <length> segment-width: 72px;
+    // Least width of one segment; 0 sizes each to its words.
+    in property <length> segment-width: 0;
+    // Header switches (Basic / Advanced) are a little smaller.
+    in property <bool> small;
     callback picked(int);
 
     property <bool> kb-focus;
-    height: Theme.h-segment + 6px;
-    width: self.options.length * (root.segment-width + 2px) + 4px;
+    property <length> seg-h: root.small ? 26px * Theme.text-scale : Theme.h-segment;
+    height: root.seg-h + 6px;
     accessible-role: radio-group;
     accessible-label: root.label;
     accessible-value: root.selected >= 0 ? root.options[root.selected] : "";
@@ -648,37 +681,43 @@ export component Segmented {
             reject
         }
         Rectangle {
-            border-radius: Theme.r-control;
-            background: Theme.mica;
-            border-width: 1px;
-            border-color: Theme.stroke-layer;
+            border-radius: self.height / 2;
+            background: Theme.segment-track;
+            border-width: Theme.glass || Theme.high-contrast ? 1px : 0;
+            border-color: Theme.segment-track-stroke;
             HorizontalLayout {
-                padding: 2px;
+                padding: 3px;
                 spacing: 2px;
                 for opt[i] in root.options: Rectangle {
                     property <bool> on: i == root.selected;
-                    width: root.segment-width;
-                    border-radius: Theme.r-segment;
+                    min-width: root.segment-width;
+                    height: root.seg-h;
+                    border-radius: self.height / 2;
                     background: self.on ? Theme.segment-on : seg-ta.has-hover ? Theme.hover : transparent;
                     border-width: self.on ? 1px : 0;
-                    border-color: Theme.high-contrast ? Theme.accent : Theme.control-stroke;
-                    drop-shadow-blur: self.on ? 2px : 0;
+                    border-color: Theme.glass
+                        ? @linear-gradient(180deg, Theme.glass-highlight 0%, Theme.segment-on-stroke 50%, Theme.segment-on-stroke 100%)
+                        : Theme.segment-on-stroke;
+                    drop-shadow-blur: self.on && !Theme.dark ? 3px : 0;
                     drop-shadow-offset-y: 1px;
-                    drop-shadow-color: #0000001f;
+                    drop-shadow-color: #1A1C221F;
                     accessible-role: radio-button;
                     accessible-label: opt;
                     accessible-checkable: true;
                     accessible-checked: self.on;
                     accessible-action-default => { root.pick(i); }
                     animate background { duration: Theme.fast; }
-                    Text {
-                        text: opt;
-                        color: parent.on || seg-ta.has-hover ? Theme.text-1 : Theme.text-2;
-                        font-size: Theme.fs-body;
-                        font-weight: 500;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                        overflow: elide;
+                    HorizontalLayout {
+                        padding-left: root.small ? 14px : 16px;
+                        padding-right: root.small ? 14px : 16px;
+                        Text {
+                            text: opt;
+                            color: i == root.selected ? Theme.text-1 : seg-ta.has-hover ? Theme.text-1 : Theme.text-2;
+                            font-size: Theme.fs-control;
+                            font-weight: i == root.selected ? 600 : 400;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
                     }
                     seg-ta := TouchArea {
                         enabled: root.enabled;
@@ -692,7 +731,7 @@ export component Segmented {
             }
         }
     }
-    if fs.has-focus && root.kb-focus: FocusRing { width: 100%; height: 100%; }
+    if fs.has-focus && root.kb-focus: FocusRing { width: 100%; height: 100%; radius: root.height / 2; }
 }
 
 // Choice with many or long options → menu button (combobox). Up/Down
@@ -705,8 +744,8 @@ export component MenuButton {
     callback picked(int);
 
     property <bool> kb-focus;
-    height: Theme.h-control;
-    min-width: 140px * Theme.text-scale;
+    height: 32px * Theme.text-scale;
+    min-width: 120px * Theme.text-scale;
     accessible-role: combobox;
     accessible-label: root.label;
     accessible-value: root.selected >= 0 ? root.options[root.selected] : "";
@@ -731,24 +770,22 @@ export component MenuButton {
             reject
         }
         Rectangle {
-            border-radius: Theme.r-control;
-            background: ta.has-hover ? Theme.group.mix(Theme.text-1, 0.96) : Theme.group;
+            border-radius: self.height / 2;
+            background: ta.pressed ? Theme.control-pressed : ta.has-hover ? Theme.control-hover : Theme.control;
             border-width: 1px;
-            border-color: Theme.stroke-layer;
+            border-color: Theme.glass
+                ? @linear-gradient(180deg, Theme.glass-highlight 0%, Theme.glass-rim 40%, Theme.glass-rim 100%)
+                : Theme.control-stroke;
             clip: true;
-            Rectangle {
-                y: parent.height - 1px;
-                height: 1px;
-                background: Theme.stroke-control;
-            }
+            animate background { duration: Theme.fast; }
             HorizontalLayout {
-                padding-left: 12px;
+                padding-left: 14px;
                 padding-right: 10px;
                 spacing: 8px;
                 Text {
                     text: root.selected >= 0 ? root.options[root.selected] : "Not set";
                     color: root.selected >= 0 ? Theme.text-1 : Theme.text-3;
-                    font-size: Theme.fs-body;
+                    font-size: Theme.fs-control;
                     vertical-alignment: center;
                     horizontal-stretch: 1;
                     overflow: elide;
@@ -777,20 +814,20 @@ export component MenuButton {
         width: max(root.width, 160px);
         close-policy: close-on-click-outside;
         Rectangle {
-            border-radius: Theme.r-window;
+            border-radius: 16px;
             background: Theme.flyout;
             border-width: 1px;
-            border-color: Theme.stroke-layer;
-            drop-shadow-blur: 24px;
-            drop-shadow-offset-y: 8px;
+            border-color: Theme.control-stroke;
+            drop-shadow-blur: 28px;
+            drop-shadow-offset-y: 12px;
             drop-shadow-color: Theme.shadow-flyout;
             VerticalLayout {
-                padding: 4px;
-                spacing: 2px;
+                padding: 6px;
+                spacing: 0px;
                 for opt[i] in root.options: Rectangle {
-                    height: Theme.h-control;
-                    border-radius: Theme.r-control;
-                    background: item-ta.has-hover ? Theme.hover : i == root.selected ? Theme.selected : transparent;
+                    height: 32px * Theme.text-scale;
+                    border-radius: 10px;
+                    background: i == root.selected ? Theme.accent : item-ta.has-hover ? Theme.hover : transparent;
                     accessible-role: list-item;
                     accessible-label: opt;
                     accessible-item-selected: i == root.selected;
@@ -798,20 +835,19 @@ export component MenuButton {
                         root.pick(i);
                         popup.close();
                     }
-                    Rectangle {
-                        x: 0;
-                        width: 3px;
-                        height: 16px;
-                        border-radius: 2px;
-                        background: Theme.accent;
-                        visible: i == root.selected;
-                    }
                     Text {
-                        x: 12px;
+                        x: 10px;
                         text: opt;
-                        color: Theme.text-1;
-                        font-size: Theme.fs-body;
+                        color: i == root.selected ? Theme.on-accent : Theme.text-1;
+                        font-size: Theme.fs-control;
+                        font-weight: i == root.selected ? 600 : 400;
                         vertical-alignment: center;
+                    }
+                    if i == root.selected: Icon {
+                        x: parent.width - 26px;
+                        source: Icons.check;
+                        size: 14px;
+                        tint: Theme.on-accent;
                     }
                     item-ta := TouchArea {
                         clicked => {
@@ -834,7 +870,7 @@ export component Chip {
     in property <bool> has-icon;
     property <color> ink: root.kind == "ok" ? Theme.ok-text : root.kind == "warn" ? Theme.warn-text
         : root.kind == "crit" ? Theme.crit-text : root.kind == "accent" ? Theme.accent-text : Theme.text-2;
-    height: 22px * Theme.text-scale;
+    height: 24px * Theme.text-scale;
     accessible-role: AccessibleRole.text;
     accessible-label: root.text;
     Rectangle {
@@ -844,9 +880,9 @@ export component Chip {
         background: root.kind == "ok" ? Theme.ok-subtle : root.kind == "warn" ? Theme.warn-subtle
             : root.kind == "crit" ? Theme.crit-subtle : root.kind == "accent" ? Theme.accent-subtle : Theme.hover;
         HorizontalLayout {
-            padding-left: 8px;
-            padding-right: 8px;
-            spacing: 4px;
+            padding-left: 10px;
+            padding-right: 10px;
+            spacing: 5px;
             if root.has-icon: Icon {
                 source: root.icon;
                 tint: root.ink;
@@ -972,8 +1008,8 @@ export component Skeleton inherits Rectangle {
 // The signature battery ring: the device glyph inside a thin arc that is
 // also its battery gauge (DESIGN.md › Battery ring).
 export component Ring {
-    // 28, 40 or 72 (logical px, before text scaling).
-    in property <int> base: 28;
+    // 30 (sidebar), 40 (tray) or 64 (page header), logical px.
+    in property <int> base: 30;
     in property <image> glyph;
     in property <bool> has-battery;
     in property <int> percent;
@@ -982,8 +1018,9 @@ export component Ring {
     in property <bool> stale;
     in property <int> crit-at: 15;
 
-    property <length> size: root.base == 72 ? 72px : root.base * 1px * Theme.ring-scale;
-    property <length> stroke: root.base >= 72 ? 4px : root.base >= 40 ? 3px : 2.25px;
+    property <bool> big: root.base >= 64;
+    property <length> size: root.big ? root.base * 1px : root.base * 1px * Theme.ring-scale;
+    property <length> stroke: root.big ? 4px : root.base >= 40 ? 3px : 2.5px;
     property <bool> level-shown: root.has-battery && !root.offline;
     property <float> target: root.level-shown ? Math.clamp(root.percent / 100, 0.0001, 0.9999) : 0;
     property <float> shown: root.target;
@@ -1027,15 +1064,16 @@ export component Ring {
     }
     Icon {
         source: root.glyph;
-        size: root.base == 72 ? 30px : root.base == 40 ? 18px * Theme.ring-scale : 14px * Theme.ring-scale;
-        tint: root.offline ? Theme.text-3 : Theme.text-1;
+        size: root.big ? 29px : root.base == 40 ? 18px * Theme.ring-scale : 13px * Theme.ring-scale;
+        tint: root.offline ? Theme.text-3 : Theme.text-2;
         x: (root.size - self.width) / 2;
         y: (root.size - self.height) / 2;
     }
-    if root.charging && root.level-shown && !root.stale: Rectangle {
-        property <length> d: root.base == 72 ? 22px : 14px;
-        x: root.size - self.d + (root.base == 72 ? 0 : 3px);
-        y: root.size - self.d + (root.base == 72 ? 0 : 3px);
+    // The header says "Charging" in words; small rings get a bolt.
+    if root.charging && root.level-shown && !root.stale && root.base == 40: Rectangle {
+        property <length> d: 14px;
+        x: root.size - self.d + 3px;
+        y: root.size - self.d + 3px;
         width: self.d;
         height: self.d;
         border-radius: self.d / 2;
@@ -1044,7 +1082,7 @@ export component Ring {
         border-color: Theme.stroke-layer;
         Icon {
             source: Icons.zap;
-            size: root.base == 72 ? 13px : 10px;
+            size: 10px;
             tint: Theme.ok-text;
         }
     }

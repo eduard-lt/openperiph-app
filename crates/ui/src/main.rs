@@ -16,6 +16,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod demo;
+mod home;
 mod keymap;
 mod lighting;
 mod model;
@@ -27,13 +28,13 @@ mod update;
 mod vendors;
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use openperiph_ipc::{
-    parse_color, AccentChoice, Client, Config, DeviceSummary, Event, ModuleInfo, Reply, Request,
-    SettingKind, SettingState, ThemeChoice, UnknownDevice, Value,
+    parse_color, AccentChoice, Client, Config, DeviceSummary, Event, LookChoice, ModuleInfo, Reply,
+    Request, SettingKind, SettingState, ThemeChoice, UnknownDevice, Value,
 };
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
@@ -105,6 +106,26 @@ fn parse_args() -> Options {
     o
 }
 
+/// A shown device that disappeared, and the page shown instead.
+struct Gone {
+    id: String,
+    name: String,
+    module: String,
+    at: std::time::Instant,
+    /// The device shown in its place; going elsewhere forgets `Gone`.
+    fallback: Option<String>,
+}
+
+/// The same device again: its id, or (dongle to cable) the same module
+/// with the name plus something ("Razer Basilisk V3 Pro (wired)").
+fn same_device(g: &Gone, d: &DeviceSummary) -> bool {
+    d.id == g.id
+        || (d.module == g.module
+            && (d.name.starts_with(&g.name) || g.name.starts_with(&d.name))
+            && !g.name.is_empty()
+            && !d.name.is_empty())
+}
+
 /// Everything the window shows, owned by the UI thread.
 #[derive(Default)]
 struct State {
@@ -134,7 +155,14 @@ struct State {
     registry: modules::Registry,
     forced_state: Option<String>,
     overrides: Options,
+    /// The device page that went away (unplugged, or switching from its
+    /// dongle to a cable), for going back to it when it returns.
+    gone: Option<Gone>,
     definition: DefinitionUi,
+    /// Home: devices whose settings are being read, and each device's
+    /// failed writes from its card.
+    home_reading: HashSet<String>,
+    home_rows: HashMap<String, RowState>,
 }
 
 /// The device page's keyboard-definition banner.
@@ -222,7 +250,15 @@ fn run(opts: Options) -> anyhow::Result<()> {
     }
     STATE.with(|s| {
         let mut s = s.borrow_mut();
-        s.page = opts.page.clone().unwrap_or_else(|| "device".into());
+        // Home unless asked for a device or a page.
+        s.page = opts.page.clone().unwrap_or_else(|| {
+            if opts.device.is_some() {
+                "device"
+            } else {
+                "home"
+            }
+            .into()
+        });
         s.forced_state = opts.demo_state.clone();
         s.overrides = Options {
             theme: opts.theme.clone(),
@@ -243,11 +279,47 @@ fn run(opts: Options) -> anyhow::Result<()> {
         apply_appearance,
     );
 
+    // `--state swap`: the shown mouse drops out after 3 s and comes back
+    // on its cable (a new id, "(wired)") 3 s later, as when charging.
+    let _swap = slint::Timer::default();
     if opts.demo {
+        let demo = Arc::new(Mutex::new(demo::Demo::new()));
         connected(
-            Backend::Demo(Arc::new(Mutex::new(demo::Demo::new()))),
+            Backend::Demo(demo.clone()),
             env!("CARGO_PKG_VERSION").into(),
         );
+        if opts.demo_state.as_deref() == Some("swap") {
+            let step = std::cell::Cell::new(0);
+            _swap.start(
+                slint::TimerMode::Repeated,
+                Duration::from_secs(3),
+                move || {
+                    let mut d = demo.lock().unwrap();
+                    match step.get() {
+                        0 => {
+                            let i = d.devices.iter().position(|x| x.0.id == "razer:1532:00ab");
+                            if let Some(i) = i {
+                                let mut wired = d.devices.remove(i);
+                                wired.0.id = "razer:1532:00aa".into();
+                                wired.0.name = format!("{} (wired)", wired.0.name);
+                                d.devices.push(wired);
+                                let back = d.devices.pop();
+                                d.parked = back;
+                            }
+                        }
+                        1 => {
+                            if let Some(w) = d.parked.take() {
+                                d.devices.insert(0, w);
+                            }
+                        }
+                        _ => return,
+                    }
+                    drop(d);
+                    step.set(step.get() + 1);
+                    reload_devices(false);
+                },
+            );
+        }
     } else {
         single::listen(ui.as_weak());
         try_connect();
@@ -353,15 +425,45 @@ fn reload_devices(first: bool) {
                     );
                 }
             }
+            // The shown device is back within a minute (and nothing else
+            // was chosen meanwhile): show it again.
+            let back = s
+                .gone
+                .as_ref()
+                .filter(|g| g.at.elapsed() < Duration::from_secs(60) && g.fallback == keep)
+                .and_then(|g| devices.iter().find(|d| same_device(g, d)))
+                .map(|d| d.id.clone());
+            if back.is_some() || s.gone.as_ref().is_some_and(|g| g.fallback != keep) {
+                s.gone = None;
+            }
+            // The shown device went away: remember it.
+            let on_device = matches!(s.page.as_str(), "device" | "keymap" | "macros");
+            if !first && on_device && back.is_none() && s.gone.is_none() {
+                if let Some(old) = keep
+                    .as_ref()
+                    .filter(|id| !devices.iter().any(|d| &d.id == *id))
+                    .and_then(|id| s.devices.iter().find(|d| &d.id == id))
+                {
+                    s.gone = Some(Gone {
+                        id: old.id.clone(),
+                        name: old.name.clone(),
+                        module: old.module.clone(),
+                        at: std::time::Instant::now(),
+                        fallback: None,
+                    });
+                }
+            }
             s.devices = devices;
             s.unknown = unknown;
             let wanted = if first {
                 s.overrides.device.take()
             } else {
-                keep
+                back.clone().or(keep)
             };
-            wanted.and_then(|id| s.devices.iter().position(|d| d.id == id))
+            let target = wanted.and_then(|id| s.devices.iter().position(|d| d.id == id));
+            (target, back.is_some())
         });
+        let (target, came_back) = target;
         render_sidebar();
         if let Some(ui) = window() {
             ui.set_service(ss("ok"));
@@ -370,18 +472,31 @@ fn reload_devices(first: bool) {
                 return;
             }
             let page = ui.get_page().to_string();
+            // Home stood in for a device that dropped out: it's back.
+            if page == "home" && came_back {
+                if let Some(i) = target {
+                    ui.invoke_go(ss("device"), i as i32);
+                    return;
+                }
+            }
+            // Home already shows the new list (render_sidebar).
+            if page == "home" && !first {
+                return;
+            }
             let device_page = matches!(page.as_str(), "device" | "keymap" | "macros");
             let idx = match (device_page, target) {
                 (true, Some(i)) => i,
-                (true, None) => {
-                    // The device went away: back to the first one.
-                    let cur = ui.get_current() as usize;
-                    if first || cur >= STATE.with(|s| s.borrow().devices.len()) {
-                        0
-                    } else {
-                        cur
-                    }
+                (true, None) if !first => {
+                    // The device went away: Home, until it comes back.
+                    ui.invoke_go(ss("home"), 0);
+                    STATE.with(|s| {
+                        if let Some(g) = s.borrow_mut().gone.as_mut() {
+                            g.fallback = None;
+                        }
+                    });
+                    return;
                 }
+                (true, None) => 0,
                 _ => ui.get_current() as usize,
             };
             let same = STATE.with(|s| {
@@ -399,8 +514,24 @@ fn reload_devices(first: bool) {
                 };
                 ui.invoke_go(ss(page), idx as i32);
             } else {
+                // Same device, but the list around it changed: its place
+                // in the sidebar may have moved, and the header and the
+                // selection follow the index.
+                if device_page && ui.get_current() as usize != idx {
+                    ui.set_current(idx as i32);
+                }
                 render_header();
             }
+            // What the window shows now in place of a device that went.
+            STATE.with(|s| {
+                let mut s = s.borrow_mut();
+                let shown = s.settings.as_ref().map(|x| x.0.clone());
+                if let Some(g) = s.gone.as_mut() {
+                    if g.fallback.is_none() {
+                        g.fallback = shown;
+                    }
+                }
+            });
         }
     });
 }
@@ -423,6 +554,9 @@ fn render_sidebar() {
     if window().is_some_and(|ui| ui.get_page() == "lighting") {
         render_lighting();
     }
+    if home::on_home() {
+        home::open(false);
+    }
 }
 
 /// Battery changes: the sidebar and header, without touching the rows.
@@ -438,6 +572,9 @@ fn render_header() {
         }
         ui.set_low_battery(model::any_low(&s.devices, s.config.low_battery_percent));
     });
+    if home::on_home() {
+        home::render();
+    }
 }
 
 fn current_device() -> Option<DeviceSummary> {
@@ -474,6 +611,16 @@ fn render_device_page() {
         ui.set_page_state(state);
         ui.set_sections(model(sections));
         ui.set_about(model(model::about(&d)));
+        // Glass: the backdrop glows in the device's light colour.
+        let glow = match loaded {
+            Some(Ok(v)) => lighting::glow(v),
+            _ => None,
+        };
+        let t = ui.global::<Theme>();
+        t.set_has_device_glow(glow.is_some());
+        if let Some([r, g, b]) = glow {
+            t.set_device_glow(slint::Color::from_rgb_u8(r, g, b));
+        }
     });
 }
 
@@ -768,6 +915,12 @@ pub fn set_theme(
     ));
     t.set_text_scale(scale_override.unwrap_or(a.text_scale));
     t.set_reduced_motion(a.reduced_motion);
+    // OPENPERIPH_LOOK=glass|clear overrides the setting (screenshots).
+    t.set_look_glass(match std::env::var("OPENPERIPH_LOOK").as_deref() {
+        Ok("glass") => true,
+        Ok("clear") => false,
+        _ => config.look == LookChoice::Glass,
+    });
     t.set_use_system_accent(config.accent == AccentChoice::Windows);
     t.set_system_accent(system::color(a.accent));
     t.set_high_contrast(a.high_contrast.is_some());
@@ -897,6 +1050,14 @@ fn wire(ui: &MainWindow) {
     a.on_set_int(|d, id, v| set_value(&d, &id, Value::Int(v as i64)));
     a.on_preview_int(|d, id, v| set_value(&d, &id, Value::Int(v as i64)));
     a.on_set_bool(|d, id, v| set_value(&d, &id, Value::Bool(v)));
+    a.on_lighting_mode(|advanced| {
+        STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            if let Some(id) = s.settings.as_ref().map(|x| x.0.clone()) {
+                s.rows.advanced.insert(id, advanced);
+            }
+        });
+    });
     a.on_set_choice(|d, id, i| {
         if id == PROFILE {
             let name = STATE.with(|s| {
@@ -959,6 +1120,9 @@ fn choice_option(device: &str, id: &str, index: usize) -> Option<String> {
             _ => None,
         });
     }
+    if home::on_home() {
+        return home::choice(device, id, index);
+    }
     if device == APP {
         return model::app_choice_options(id)
             .get(index)
@@ -994,6 +1158,17 @@ fn navigate(page: SharedString, index: i32) {
         "modules" => modules::reload(),
         "settings" => render_app(),
         "lighting" => render_lighting(),
+        "home" => {
+            // No device page is shown: keep its settings for the next visit.
+            STATE.with(|s| {
+                let mut s = s.borrow_mut();
+                if let Some((prev, Some(Ok(states)))) = s.settings.take() {
+                    s.cache.insert(prev, states);
+                }
+                s.settings = None;
+            });
+            home::open(true);
+        }
         _ => {}
     }
 }
@@ -1010,7 +1185,10 @@ fn load_device(index: usize) {
         let cached = s.cache.get(&id).cloned();
         s.refreshing = cached.is_some();
         s.settings = Some((id.clone(), cached.map(Ok)));
-        s.rows = RowState::default();
+        s.rows = RowState {
+            advanced: std::mem::take(&mut s.rows.advanced),
+            ..RowState::default()
+        };
         s.profile = ProfileUi::default();
         s.definition = DefinitionUi::default();
         Some(id)
@@ -1057,6 +1235,9 @@ fn set_value(device: &str, id: &str, value: Value) {
     }
     if device == lighting::ALL_DEVICES {
         return set_all_lighting(id, value);
+    }
+    if home::on_home() {
+        return home::set(device, id, value);
     }
     if lighting_change(device, id) {
         // "All zones": the same value to every zone.
@@ -1393,12 +1574,20 @@ fn on_event(e: Event) {
                 if s.inflight.contains_key(&(device.clone(), setting.clone())) {
                     return false; // our own write; its reply settles it
                 }
-                let Some((cur, Some(Ok(states)))) = s.settings.as_mut() else {
-                    return false;
-                };
-                if *cur != device {
+                // Another device (Home's cards): its cached settings.
+                if !s.settings.as_ref().is_some_and(|x| x.0 == device) {
+                    if let Some(st) = s
+                        .cache
+                        .get_mut(&device)
+                        .and_then(|v| v.iter_mut().find(|x| x.setting.id == setting))
+                    {
+                        st.value = Some(value);
+                    }
                     return false;
                 }
+                let Some((_, Some(Ok(states)))) = s.settings.as_mut() else {
+                    return false;
+                };
                 match states.iter_mut().find(|x| x.setting.id == setting) {
                     Some(st) if st.value.as_ref() != Some(&value) => {
                         st.value = Some(value);
@@ -1409,6 +1598,8 @@ fn on_event(e: Event) {
             });
             if changed {
                 refresh_row(&device, &setting);
+            } else if home::on_home() {
+                home::render();
             }
         }
         Event::ConfigChanged { config } => {
@@ -1493,5 +1684,56 @@ mod single {
                 });
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn gone(id: &str, name: &str) -> Gone {
+        Gone {
+            id: id.into(),
+            name: name.into(),
+            module: "razer".into(),
+            at: std::time::Instant::now(),
+            fallback: None,
+        }
+    }
+
+    fn summary(id: &str, name: &str, module: &str) -> DeviceSummary {
+        DeviceSummary {
+            id: id.into(),
+            name: name.into(),
+            manufacturer: None,
+            kind: openperiph_ipc::DeviceKind::Mouse,
+            module: module.into(),
+            battery: None,
+            offline: false,
+            usb_id: None,
+            quick: vec![],
+            profiles: None,
+            definition: None,
+            busy: false,
+            lighting: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_device_back_on_its_cable_is_the_same_device() {
+        let g = gone("razer:1532:00ab", "Razer Basilisk V3 Pro");
+        assert!(same_device(&g, &summary("razer:1532:00ab", "x", "other")));
+        assert!(same_device(
+            &g,
+            &summary("razer:1532:00aa", "Razer Basilisk V3 Pro (wired)", "razer")
+        ));
+        assert!(!same_device(
+            &g,
+            &summary("razer:1532:0099", "Razer Viper", "razer")
+        ));
+        assert!(!same_device(
+            &g,
+            &summary("via:1", "Razer Basilisk V3 Pro (wired)", "via")
+        ));
     }
 }

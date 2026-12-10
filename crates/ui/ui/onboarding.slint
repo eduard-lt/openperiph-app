@@ -4,6 +4,7 @@
 import { Theme } from "theme.slint";
 import { Icons } from "icons.slint";
 import { Button, Caption, Chip, Banner, Icon, AppMark, Spinner, Switch, FocusRing, TipBubble } from "controls.slint";
+import { GroupSurface } from "rows.slint";
 
 export struct OnbDevice {
     name: string,
@@ -36,26 +37,30 @@ export global OnbActions {
     callback set-alerts(bool);
 }
 
+// One step in the stepper: a pill track like a segmented control, the
+// current step lifted. Not interactive: Back and Continue move.
 component StepDot {
     in property <string> text;
     in property <bool> current;
     in property <bool> done;
-    HorizontalLayout {
-        spacing: 6px;
-        Rectangle {
-            width: 8px;
-            height: 8px;
-            y: (parent.height - self.height) / 2;
-            border-radius: 4px;
-            background: root.current || root.done ? Theme.accent : Theme.ring-track;
-            opacity: root.done && !root.current ? 0.5 : 1;
-        }
-        Text {
-            text: root.text;
-            font-size: Theme.fs-caption;
-            color: root.current ? Theme.text-1 : Theme.text-3;
-            font-weight: root.current ? 500 : 400;
-            vertical-alignment: center;
+    height: 28px * Theme.text-scale;
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.text + (root.current ? ", current step" : root.done ? ", done" : "");
+    Rectangle {
+        border-radius: self.height / 2;
+        background: root.current ? Theme.segment-on : transparent;
+        border-width: root.current ? 1px : 0;
+        border-color: Theme.segment-on-stroke;
+        HorizontalLayout {
+            padding-left: 14px;
+            padding-right: 14px;
+            Text {
+                text: root.text;
+                font-size: Theme.fs-caption;
+                color: root.current ? Theme.text-1 : root.done ? Theme.text-2 : Theme.text-3;
+                font-weight: root.current ? 600 : 400;
+                vertical-alignment: center;
+            }
         }
     }
 }
@@ -79,15 +84,10 @@ component KindIcon {
     }
 }
 
-component Group inherits Rectangle {
-    border-radius: Theme.r-group;
-    background: Theme.group;
-    border-width: 1px;
-    border-color: Theme.stroke-layer;
-}
+component Group inherits GroupSurface { }
 
 component GroupTitle inherits Text {
-    font-size: Theme.fs-body;
+    font-size: Theme.fs-subtitle;
     font-weight: 600;
     color: Theme.text-1;
 }
@@ -96,11 +96,15 @@ component DeviceLine {
     in property <OnbDevice> device;
     in property <bool> divider;
     VerticalLayout {
-        if root.divider: Rectangle { height: 1px; background: Theme.stroke-divider; }
+        if root.divider: HorizontalLayout {
+            padding-left: 20px;
+            Rectangle { height: 1px; background: Theme.stroke-divider; }
+        }
         HorizontalLayout {
-            padding: 12px;
-            padding-left: 16px;
-            spacing: 12px;
+            padding: 14px;
+            padding-left: 20px;
+            padding-right: 20px;
+            spacing: 14px;
             KindIcon { kind: root.device.kind; }
             VerticalLayout {
                 alignment: center;
@@ -150,30 +154,48 @@ export component OnboardingWindow inherits Window {
 
     property <[string]> steps: ["Scan", "Devices", "Modules", "Permissions", "Done"];
 
+    // Glass: the accent glow behind the panels.
+    if Theme.glass: Rectangle {
+        clip: true;
+        Rectangle {
+            width: 760px;
+            height: 760px;
+            x: root.width * 0.7 - self.width / 2;
+            y: -self.height * 0.35;
+            background: @radial-gradient(circle, Theme.accent.with-alpha(Theme.dark ? 0.30 : 0.2) 0%, Theme.accent.with-alpha(0) 70%);
+        }
+        Rectangle {
+            width: 600px;
+            height: 600px;
+            x: -self.width * 0.3;
+            y: root.height - self.height * 0.45;
+            background: @radial-gradient(circle, #FF9F0A.with-alpha(Theme.dark ? 0.14 : 0.1) 0%, #FF9F0A00 70%);
+        }
+    }
     VerticalLayout {
         Rectangle {
             background: Theme.layer;
-            border-width: 1px;
-            border-color: Theme.stroke-layer;
             vertical-stretch: 1;
             VerticalLayout {
                 // Stepper
                 HorizontalLayout {
-                    padding-top: 18px;
+                    padding-top: 20px;
                     alignment: center;
-                    spacing: 10px;
-                    for s[i] in root.steps: HorizontalLayout {
-                        spacing: 10px;
-                        if i > 0: Rectangle {
-                            width: 20px;
-                            height: 1px;
-                            y: (parent.height - self.height) / 2;
-                            background: Theme.stroke-layer;
-                        }
-                        StepDot {
-                            text: s;
-                            current: i == root.step;
-                            done: i < root.step;
+                    Rectangle {
+                        border-radius: self.height / 2;
+                        background: Theme.segment-track;
+                        border-width: Theme.glass ? 1px : 0;
+                        border-color: Theme.segment-track-stroke;
+                        accessible-role: list;
+                        accessible-label: "Setup steps";
+                        HorizontalLayout {
+                            padding: 3px;
+                            spacing: 2px;
+                            for s[i] in root.steps: StepDot {
+                                text: s;
+                                current: i == root.step;
+                                done: i < root.step;
+                            }
                         }
                     }
                 }
@@ -181,10 +203,10 @@ export component OnboardingWindow inherits Window {
                     vertical-stretch: 1;
                     content-height: max(self.height, content.preferred-height);
                     content := VerticalLayout {
-                        padding-top: 24px;
-                        padding-bottom: 24px;
-                        padding-left: 64px;
-                        padding-right: 64px;
+                        padding-top: 32px;
+                        padding-bottom: 28px;
+                        padding-left: 72px;
+                        padding-right: 72px;
                         spacing: 20px;
                         alignment: start;
 
@@ -198,13 +220,14 @@ export component OnboardingWindow inherits Window {
                             Text {
                                 text: "Looking for your devices";
                                 font-size: Theme.fs-display;
-                                font-weight: 700;
+                                font-weight: 650;
+                                letter-spacing: -0.02 * Theme.fs-display;
                                 color: Theme.text-1;
                                 horizontal-alignment: center;
                             }
                             Text {
                                 text: "OpenPeriph checks the USB devices and monitors on this PC and gets the list of modules from GitHub. Nothing about your devices leaves this PC.";
-                                font-size: Theme.fs-subtitle;
+                                font-size: 15px * Theme.text-scale;
                                 color: Theme.text-2;
                                 wrap: word-wrap;
                                 horizontal-alignment: center;
@@ -236,13 +259,14 @@ export component OnboardingWindow inherits Window {
                                     : root.ready.length + root.needs.length == 1 ? "We found 1 device"
                                     : "We found " + (root.ready.length + root.needs.length) + " devices";
                                 font-size: Theme.fs-display;
-                                font-weight: 700;
+                                font-weight: 650;
+                                letter-spacing: -0.02 * Theme.fs-display;
                                 color: Theme.text-1;
                             }
                             Text {
                                 text: root.needs.length == 0 ? "Everything here works already. You can add support for other devices later in Modules."
                                     : root.ready.length + " work right away. " + (root.needs.length == 1 ? "One needs a module." : root.needs.length + " need a module.");
-                                font-size: Theme.fs-subtitle;
+                                font-size: 15px * Theme.text-scale;
                                 color: Theme.text-2;
                                 wrap: word-wrap;
                             }
@@ -333,77 +357,77 @@ export component OnboardingWindow inherits Window {
                             Text {
                                 text: "Choose modules";
                                 font-size: Theme.fs-display;
-                                font-weight: 700;
+                                font-weight: 650;
+                                letter-spacing: -0.02 * Theme.fs-display;
                                 color: Theme.text-1;
                             }
                             Text {
-                                text: "Each module adds support for one brand. You can add or remove them later in Modules.";
-                                font-size: Theme.fs-subtitle;
+                                text: "Each module adds support for one brand. You can change this later in Modules.";
+                                font-size: 15px * Theme.text-scale;
                                 color: Theme.text-2;
                                 wrap: word-wrap;
                             }
                             Group {
                                 VerticalLayout {
                                     for m[i] in root.needs: VerticalLayout {
-                                        if i > 0: Rectangle { height: 1px; background: Theme.stroke-divider; }
-                                        row := Rectangle {
-                                            accessible-role: checkbox;
-                                            accessible-checked: m.on;
-                                            accessible-label: m.name + " module, " + m.tier;
-                                            accessible-action-default => { OnbActions.toggle(i); }
-                                            background: ta.has-hover ? Theme.hover : transparent;
-                                            HorizontalLayout {
-                                                padding: 12px;
-                                                padding-left: 16px;
-                                                spacing: 12px;
-                                                Rectangle {
-                                                    width: 20px;
-                                                    height: 20px;
-                                                    y: (parent.height - self.height) / 2;
-                                                    border-radius: 4px;
-                                                    border-width: 1px;
-                                                    border-color: m.on ? Theme.accent : Theme.stroke-control;
-                                                    background: m.on ? Theme.accent : Theme.group;
-                                                    if m.on: Icon {
-                                                        source: Icons.check;
-                                                        size: 14px;
-                                                        tint: Theme.on-accent;
-                                                    }
+                                        if i > 0: HorizontalLayout {
+                                            padding-left: 20px;
+                                            Rectangle { height: 1px; background: Theme.stroke-divider; }
+                                        }
+                                        HorizontalLayout {
+                                            padding-top: 12px;
+                                            padding-bottom: 12px;
+                                            padding-left: 20px;
+                                            padding-right: 20px;
+                                            spacing: 16px;
+                                            min-height: Theme.h-row;
+                                            VerticalLayout {
+                                                alignment: center;
+                                                horizontal-stretch: 1;
+                                                spacing: 2px;
+                                                Text {
+                                                    text: m.name;
+                                                    font-weight: 600;
+                                                    color: Theme.text-1;
+                                                    overflow: elide;
                                                 }
-                                                VerticalLayout {
-                                                    alignment: center;
-                                                    horizontal-stretch: 1;
-                                                    spacing: 2px;
-                                                    HorizontalLayout {
-                                                        spacing: 8px;
-                                                        alignment: start;
-                                                        Text {
-                                                            text: m.name;
-                                                            font-weight: 600;
-                                                            color: Theme.text-1;
-                                                            vertical-alignment: center;
-                                                        }
-                                                        Chip {
-                                                            text: m.tier;
-                                                            kind: m.tier == "Verified" ? "accent" : "warn";
-                                                            has-icon: true;
-                                                            icon: m.tier == "Verified" ? Icons.shield-check : Icons.users;
-                                                        }
-                                                    }
-                                                    Caption { text: "For " + m.for-devices; }
+                                                Caption { text: "For " + m.for-devices; }
+                                            }
+                                            // Badges line up on the right, beside the switch.
+                                            VerticalLayout {
+                                                alignment: center;
+                                                Chip {
+                                                    text: m.tier;
+                                                    kind: m.tier == "Verified" ? "accent" : "warn";
+                                                    has-icon: true;
+                                                    icon: m.tier == "Verified" ? Icons.shield-check : Icons.users;
                                                 }
                                             }
-                                            ta := TouchArea {
-                                                clicked => { OnbActions.toggle(i); }
+                                            VerticalLayout {
+                                                alignment: center;
+                                                Switch {
+                                                    checked: m.on;
+                                                    label: "Install the " + m.name + " module (" + m.tier + ")";
+                                                    toggled(v) => { OnbActions.toggle(i); }
+                                                }
                                             }
                                         }
                                     }
                                 }
                             }
-                            Banner {
-                                kind: "info";
-                                icon: Icons.info;
-                                title: "Community modules aren't reviewed by the maintainers, so they start unticked.";
+                            HorizontalLayout {
+                                padding-left: 4px;
+                                spacing: 8px;
+                                Icon {
+                                    source: Icons.info;
+                                    size: 14px;
+                                    tint: Theme.text-2;
+                                    y: 1px;
+                                }
+                                Caption {
+                                    text: "Community modules aren't reviewed by the maintainers, so they start off.";
+                                    horizontal-stretch: 1;
+                                }
                             }
                         }
 
@@ -412,12 +436,13 @@ export component OnboardingWindow inherits Window {
                             Text {
                                 text: "Allow device access";
                                 font-size: Theme.fs-display;
-                                font-weight: 700;
+                                font-weight: 650;
+                                letter-spacing: -0.02 * Theme.fs-display;
                                 color: Theme.text-1;
                             }
                             Text {
                                 text: "Modules run in a sandbox. Each one can only talk to the devices listed here.";
-                                font-size: Theme.fs-subtitle;
+                                font-size: 15px * Theme.text-scale;
                                 color: Theme.text-2;
                                 wrap: word-wrap;
                             }
@@ -488,13 +513,14 @@ export component OnboardingWindow inherits Window {
                             Text {
                                 text: "You're set";
                                 font-size: Theme.fs-display;
-                                font-weight: 700;
+                                font-weight: 650;
+                                letter-spacing: -0.02 * Theme.fs-display;
                                 color: Theme.text-1;
                                 horizontal-alignment: center;
                             }
                             Text {
                                 text: "OpenPeriph keeps running in the tray. Click its icon to see battery levels and quick settings.";
-                                font-size: Theme.fs-subtitle;
+                                font-size: 15px * Theme.text-scale;
                                 color: Theme.text-2;
                                 wrap: word-wrap;
                                 horizontal-alignment: center;
@@ -543,23 +569,28 @@ export component OnboardingWindow inherits Window {
         }
         // Footer
         Rectangle {
-            background: Theme.mica;
+            background: Theme.glass ? transparent : Theme.mica;
+            Rectangle {
+                y: 0;
+                height: 1px;
+                background: Theme.stroke-divider;
+            }
             HorizontalLayout {
                 padding-left: 24px;
                 padding-right: 24px;
-                padding-top: 14px;
-                padding-bottom: 14px;
-                spacing: 8px;
+                padding-top: 16px;
+                padding-bottom: 16px;
+                spacing: 10px;
                 Caption {
                     horizontal-stretch: 1;
                     vertical-alignment: center;
+                    color: Theme.text-3;
                     text: root.step == 0 ? "You can skip this and scan later"
+                        : root.step == 2 && root.needs.length > 0 ? root.chosen + " of " + root.needs.length + " selected"
                         : root.step == 3 && root.chosen > 0 ? (root.chosen == 1 ? "Downloads 1 signed module from GitHub" : "Downloads " + root.chosen + " signed modules from GitHub")
                         : "";
                 }
                 if root.step > 0 && root.step < 4 && !root.installing: Button {
-                    has-icon: true;
-                    icon: Icons.chevron-left;
                     text: "Back";
                     clicked => { OnbActions.back(); }
                 }

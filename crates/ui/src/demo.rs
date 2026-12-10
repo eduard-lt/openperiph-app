@@ -5,8 +5,8 @@
 use openperiph_ipc::keycodes::Table;
 use openperiph_ipc::{
     macros, BackupInfo, Battery, Config, DefinitionStatus, DeviceKind, DeviceSummary, KeySpec,
-    KeycodeSet, KeymapSpec, MacroSpec, ModuleInfo, Profiles, Reply, Request, Setting, SettingKind,
-    SettingState, UnknownDevice, Value,
+    KeycodeSet, KeymapSpec, LightingRole, MacroSpec, ModuleInfo, Profiles, Reply, Request, Setting,
+    SettingKind, SettingState, UnknownDevice, Value,
 };
 
 pub struct Demo {
@@ -14,6 +14,8 @@ pub struct Demo {
     pub unknown: Vec<UnknownDevice>,
     pub config: Config,
     pub backups: Vec<BackupInfo>,
+    /// `--state swap`: the mouse while it's away.
+    pub parked: Option<(DeviceSummary, Vec<SettingState>)>,
 }
 
 /// A 75% VIA keyboard with a definition, for the Keymap and Macros pages.
@@ -317,6 +319,79 @@ impl Demo {
         );
         polling.description = Some("Higher is smoother and uses more battery".into());
 
+        // Basilisk lighting: three zones (sections) with role settings, as
+        // the Razer module describes them. Logo and wheel match, the
+        // underglow differs, so the device starts in Advanced.
+        let zone = |key: &str, section: &str, effect: &str, color: [u8; 3], level: i64| {
+            let role = |mut x: Setting, r: LightingRole| {
+                x.lighting = Some(r);
+                x
+            };
+            let mut bright = s(
+                &format!("{key}_brightness"),
+                "Brightness",
+                section,
+                SettingKind::Range {
+                    min: 0,
+                    max: 100,
+                    step: 1,
+                },
+            );
+            bright.unit = Some("%".into());
+            vec![
+                v(
+                    role(
+                        s(
+                            &format!("{key}_effect"),
+                            "Effect",
+                            section,
+                            choice(&["Off", "Static", "Breathing", "Spectrum"]),
+                        ),
+                        LightingRole::Effect,
+                    ),
+                    Value::Text(effect.into()),
+                ),
+                v(
+                    role(
+                        s(
+                            &format!("{key}_color"),
+                            "Colour",
+                            section,
+                            SettingKind::Color,
+                        ),
+                        LightingRole::Color,
+                    ),
+                    Value::Color(color),
+                ),
+                v(role(bright, LightingRole::Brightness), Value::Int(level)),
+            ]
+        };
+        let mut basilisk = vec![
+            v(dpi(30000), Value::Int(1600)),
+            v(polling, Value::Text("1000 Hz".into())),
+        ];
+        basilisk.extend(zone(
+            "logo",
+            "Logo lighting",
+            "Static",
+            [0xBF, 0x5A, 0xF2],
+            80,
+        ));
+        basilisk.extend(zone(
+            "wheel",
+            "Scroll wheel lighting",
+            "Static",
+            [0xBF, 0x5A, 0xF2],
+            80,
+        ));
+        basilisk.extend(zone(
+            "underglow",
+            "Underglow lighting",
+            "Breathing",
+            [0x0A, 0x84, 0xFF],
+            60,
+        ));
+
         let devices = vec![
             (
                 dev(
@@ -344,10 +419,7 @@ impl Demo {
                     Some((0x1532, 0x00ab)),
                     Some((71, true)),
                 ),
-                vec![
-                    v(dpi(30000), Value::Int(1600)),
-                    v(polling, Value::Text("1000 Hz".into())),
-                ],
+                basilisk,
             ),
             (
                 dev(
@@ -429,6 +501,11 @@ impl Demo {
                     .iter()
                     .find(|(id, _)| *id == d.id)
                     .and_then(|(_, p)| p.clone());
+                d.lighting = settings
+                    .iter()
+                    .filter(|s| s.setting.lighting.is_some())
+                    .map(|s| s.setting.clone())
+                    .collect();
                 d.quick = settings
                     .iter()
                     .filter(|s| s.setting.quick)
@@ -452,6 +529,7 @@ impl Demo {
                 kind: "original".into(),
                 taken: 1_796_000_000,
             }],
+            parked: None,
         }
     }
 

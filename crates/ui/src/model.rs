@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 
 use openperiph_ipc::{
-    AccentChoice, AlertStyle, Config, DeviceKind, DeviceSummary, Setting, SettingKind,
+    AccentChoice, AlertStyle, Config, DeviceKind, DeviceSummary, LookChoice, Setting, SettingKind,
     SettingState, ThemeChoice, UnknownDevice, Value,
 };
 use slint::{Color, ModelRc, SharedString, VecModel};
@@ -151,6 +151,9 @@ pub struct RowState {
     pub saved: Vec<String>,
     /// The profile changes go to ("Saved to Default"); "" = none.
     pub saved_to: String,
+    /// Device id → Lighting in Advanced (true) or Basic (false), as the
+    /// user last picked it. Kept while the window is open.
+    pub advanced: HashMap<String, bool>,
 }
 
 /// The status beside a row's label: "Applying…" while a write is out,
@@ -571,18 +574,24 @@ pub fn app_sections(c: &Config, rs: &RowState) -> Vec<SectionData> {
         c.check_updates,
     ));
     vec![
+        // Appearance first (mockups: Settings): the look as two cards, then
+        // light/dark and the accent.
         section(
-            "General",
+            "Appearance",
             vec![
-                row(toggle(
-                    "start_at_login",
-                    "Start with Windows",
-                    Some("Runs the background service when you sign in"),
-                    c.start_at_login,
+                row(choice(
+                    "look",
+                    "Look",
+                    Some("Glass adds see-through panels and a glow in your device's light colour"),
+                    &["Clear", "Glass"],
+                    match c.look {
+                        LookChoice::Clear => "Clear",
+                        LookChoice::Glass => "Glass",
+                    },
                 )),
                 row(choice(
                     "theme",
-                    "Appearance",
+                    "Theme",
                     None,
                     &["System", "Light", "Dark"],
                     match c.theme {
@@ -602,6 +611,15 @@ pub fn app_sections(c: &Config, rs: &RowState) -> Vec<SectionData> {
                     },
                 )),
             ],
+        ),
+        section(
+            "General",
+            vec![row(toggle(
+                "start_at_login",
+                "Start with Windows",
+                Some("Runs the background service when you sign in"),
+                c.start_at_login,
+            ))],
         ),
         section(
             "Notifications",
@@ -665,6 +683,13 @@ pub fn apply_app_setting(c: &mut Config, id: &str, v: &Value) -> bool {
                 _ => ThemeChoice::System,
             }
         }
+        ("look", Value::Text(t)) => {
+            c.look = if t == "Glass" {
+                LookChoice::Glass
+            } else {
+                LookChoice::Clear
+            }
+        }
         ("accent", Value::Text(t)) => {
             c.accent = if t == "Windows" {
                 AccentChoice::Windows
@@ -688,6 +713,7 @@ pub fn apply_app_setting(c: &mut Config, id: &str, v: &Value) -> bool {
 pub fn app_choice_options(id: &str) -> &'static [&'static str] {
     match id {
         "theme" => &["System", "Light", "Dark"],
+        "look" => &["Clear", "Glass"],
         "accent" => &["OpenPeriph", "Windows"],
         "alert_style" => &["On screen", "Windows"],
         _ => &[],
@@ -1051,7 +1077,8 @@ mod tests {
     fn app_settings_round_trip() {
         let mut c = Config::default();
         let secs = app_sections(&c, &RowState::default());
-        assert_eq!(secs.len(), 3);
+        assert_eq!(secs.len(), 4);
+        assert_eq!(secs[0].title, "Appearance");
         assert!(apply_app_setting(
             &mut c,
             "theme",

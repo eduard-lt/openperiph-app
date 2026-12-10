@@ -20,6 +20,9 @@ pub struct Config {
     pub theme: ThemeChoice,
     /// OpenPeriph's indigo, or the Windows accent colour.
     pub accent: AccentChoice,
+    /// The window's look: Clear (solid surfaces) or Glass (see-through
+    /// sidebar and groups over a glow in the device's light colour).
+    pub look: LookChoice,
     /// How alerts appear: the on-screen overlay or a Windows notification.
     pub alert_style: AlertStyle,
     /// Show the overlay when a device changes a setting itself (DPI button).
@@ -67,6 +70,7 @@ impl Default for Config {
             log_level: "warn".into(),
             theme: ThemeChoice::System,
             accent: AccentChoice::OpenPeriph,
+            look: LookChoice::Clear,
             alert_style: AlertStyle::OnScreen,
             show_device_changes: true,
             check_updates: false,
@@ -91,6 +95,14 @@ pub enum AccentChoice {
     #[default]
     OpenPeriph,
     Windows,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LookChoice {
+    #[default]
+    Clear,
+    Glass,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]

@@ -77,6 +77,27 @@ pub fn zones(states: &[SettingState]) -> Vec<Zone<'_>> {
     out
 }
 
+/// The colour the device's lighting shows (the Glass backdrop): its first
+/// lit zone's colour. `None` when no zone is lit with a colour.
+pub fn glow(states: &[SettingState]) -> Option<[u8; 3]> {
+    zones(states).iter().find_map(|z| glow_of(&z.parts))
+}
+
+/// One zone's colour, unless its effect is Off.
+fn glow_of(parts: &[(LightingRole, &SettingState)]) -> Option<[u8; 3]> {
+    let off = parts.iter().any(|(role, st)| {
+        *role == LightingRole::Effect
+            && matches!(&st.value, Some(Value::Text(t)) if t.eq_ignore_ascii_case("off"))
+    });
+    if off {
+        return None;
+    }
+    parts.iter().find_map(|(role, st)| match (role, &st.value) {
+        (LightingRole::Color, Some(Value::Color(c))) => Some(*c),
+        _ => None,
+    })
+}
+
 fn with_role<'a>(zones: &[Zone<'a>], role: LightingRole) -> Vec<&'a SettingState> {
     zones
         .iter()
@@ -323,10 +344,18 @@ pub fn combine(
             if foot.is_empty() {
                 foot = s.foot.clone();
             }
+            let dot = zs
+                .iter()
+                .find(|z| z.section == s.title.as_str())
+                .and_then(|z| glow_of(&z.parts));
             zones_data.push(ZoneData {
                 title: ss(short(&s.title)),
                 rows: s.rows,
                 more: s.more,
+                has_color: dot.is_some(),
+                color: dot
+                    .map(|[r, g, b]| slint::Color::from_rgb_u8(r, g, b))
+                    .unwrap_or_default(),
             });
         } else {
             out.push(s);
@@ -338,7 +367,8 @@ pub fn combine(
         more: ModelRc::new(VecModel::from(Vec::<SettingData>::new())),
         foot,
         zones: ModelRc::new(VecModel::from(zones_data)),
-        zones_open: mixed,
+        zones_open: rs.advanced.get(&device.id).copied().unwrap_or(mixed),
+        zones_mixed: mixed,
         zones_summary: ss(summary(&names)),
     };
     out.insert(at.unwrap_or(out.len()), lighting);
@@ -437,6 +467,7 @@ pub fn page(
         if c.color.is_empty() {
             d.text = ss("Not set");
             d.color = slint::Color::from_argb_u8(0, 0, 0, 0);
+            d.has_value = false;
         }
         all.push(d);
     }
@@ -813,7 +844,13 @@ mod tests {
         assert!(!l.zones_open);
         s[1].value = Some(Value::Text("Off".into()));
         let secs = model::sections(&d, &s, true, &RowState::default());
-        assert!(secs[1].zones_open, "mixed zones start open");
+        assert!(secs[1].zones_open, "mixed zones start in Advanced");
+        assert!(secs[1].zones_mixed);
+        // A mode the user picked wins over the zones.
+        let mut rs = RowState::default();
+        rs.advanced.insert(d.id.clone(), false);
+        let secs = model::sections(&d, &s, true, &rs);
+        assert!(!secs[1].zones_open);
     }
 
     fn keyboard() -> DeviceSummary {
