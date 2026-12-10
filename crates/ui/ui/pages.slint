@@ -605,33 +605,120 @@ export component DevicePage {
 export component UnknownPage {
     in property <UnknownData> device;
     in property <[SectionData]> identification;
-    in property <[UnknownData]> others;
+    // Every device without a module, and which one is shown below.
+    in property <[UnknownData]> all;
+    in property <int> selected;
     in property <OfferData> offer;
+    callback pick(int);
     property <bool> copied;
     VerticalLayout {
         spacing: Theme.gap-section;
-        HorizontalLayout {
-            spacing: 20px;
-            Ring {
-                base: 64;
-                glyph: Icons.cpu;
+        VerticalLayout {
+            spacing: 6px;
+            Text {
+                text: "Other devices";
+                font-size: Theme.fs-display;
+                font-weight: 650;
+                letter-spacing: -0.02 * Theme.fs-display;
+                color: Theme.text-1;
             }
+            Text {
+                text: (root.all.length == 1 ? "1 connected device has" : root.all.length + " connected devices have")
+                    + " no module yet. Pick one to look for a module for it, or to capture what it sends and help add support.";
+                color: Theme.text-2;
+                font-size: 13px * Theme.text-scale;
+                wrap: word-wrap;
+            }
+        }
+        // All of them, so the count in the sidebar matches what's here.
+        GroupSurface {
+            clip: true;
             VerticalLayout {
-                spacing: 2px;
-                alignment: center;
-                Text {
-                    text: root.device.name;
-                    font-size: Theme.fs-display;
-                    font-weight: 650;
-                    color: Theme.text-1;
-                    wrap: word-wrap;
-                }
-                Text {
-                    text: (root.device.maker != "" ? root.device.maker + " · " : "") + "No module yet";
-                    color: Theme.text-2;
-                    font-size: Theme.fs-body;
+                for u[i] in root.all: VerticalLayout {
+                    if i > 0: HorizontalLayout {
+                        padding-left: Theme.pad-row-x;
+                        Rectangle { height: 1px; background: Theme.stroke-divider; }
+                    }
+                    Rectangle {
+                        min-height: 60px * Theme.text-scale;
+                        background: i == root.selected ? Theme.selected : pick-ta.has-hover ? Theme.hover : transparent;
+                        accessible-role: list-item;
+                        accessible-label: u.name + ", " + u.usb;
+                        accessible-item-selected: i == root.selected;
+                        accessible-action-default => { root.pick(i); }
+                        pick-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.pick(i); }
+                        }
+                        HorizontalLayout {
+                            padding-left: 16px;
+                            padding-right: 16px;
+                            spacing: 14px;
+                            VerticalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    width: 36px;
+                                    height: 36px;
+                                    border-radius: 10px;
+                                    background: Theme.hover;
+                                    Icon {
+                                        source: Icons.cpu;
+                                        size: 18px;
+                                        tint: Theme.text-2;
+                                    }
+                                }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                spacing: 2px;
+                                horizontal-stretch: 1;
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    Text {
+                                        text: u.name;
+                                        color: Theme.text-1;
+                                        font-size: Theme.fs-body;
+                                        font-weight: 600;
+                                    }
+                                    Text {
+                                        text: u.usb;
+                                        color: Theme.text-3;
+                                        font-family: Theme.mono;
+                                        font-size: Theme.fs-code;
+                                        vertical-alignment: center;
+                                        horizontal-stretch: 1;
+                                    }
+                                }
+                                Text {
+                                    text: (u.maker != "" ? u.maker + " · " : "") + "Usage page " + u.usage-page + " · " + u.interfaces + (u.interfaces == "1" ? " interface" : " interfaces");
+                                    color: Theme.text-3;
+                                    font-size: Theme.fs-caption;
+                                    overflow: elide;
+                                }
+                            }
+                            if i == root.selected: Icon {
+                                source: Icons.check;
+                                tint: Theme.accent-text;
+                                size: 16px;
+                                y: (parent.height - self.height) / 2;
+                            }
+                            if i != root.selected: Icon {
+                                source: Icons.chevron-right;
+                                tint: Theme.text-3;
+                                size: 16px;
+                                y: (parent.height - self.height) / 2;
+                            }
+                        }
+                    }
                 }
             }
+        }
+        Text {
+            text: root.device.name + " " + root.device.usb;
+            font-size: Theme.fs-title;
+            font-weight: 600;
+            color: Theme.text-1;
+            wrap: word-wrap;
         }
         // A module for it: look in the registry when asked (D9), then
         // offer the one that fits with what it may open.
@@ -767,52 +854,6 @@ export component UnknownPage {
                                 text: "Open on GitHub";
                                 clicked => { Actions.open-url("https://github.com/eduard-lt/openperiph-app/issues/new?template=support-my-device.yml&title=Support+my+device:+" + root.device.usb); }
                             }
-                        }
-                    }
-                }
-            }
-        }
-        if root.others.length > 0: VerticalLayout {
-            spacing: 8px;
-            SectionTitle { text: "Other devices without a module"; }
-            Rectangle {
-                border-radius: Theme.r-group;
-                background: Theme.group;
-                border-width: 1px;
-                border-color: Theme.stroke-layer;
-                VerticalLayout {
-                    for u[i] in root.others: Rectangle {
-                        min-height: Theme.h-row;
-                        background: other-ta.has-hover ? Theme.hover : transparent;
-                        accessible-role: button;
-                        accessible-label: u.name + ", " + u.usb;
-                        accessible-action-default => { PageActions.go("unknown-other", i); }
-                        HorizontalLayout {
-                            padding-left: 16px;
-                            padding-right: 16px;
-                            spacing: 12px;
-                            Text {
-                                text: u.name;
-                                color: Theme.text-1;
-                                font-size: Theme.fs-body;
-                                vertical-alignment: center;
-                                horizontal-stretch: 1;
-                            }
-                            Text {
-                                text: u.usb;
-                                color: Theme.text-2;
-                                font-family: Theme.mono;
-                                font-size: Theme.fs-code;
-                                vertical-alignment: center;
-                            }
-                            Icon {
-                                source: Icons.chevron-right;
-                                tint: Theme.text-2;
-                                y: (parent.height - self.height) / 2;
-                            }
-                        }
-                        other-ta := TouchArea {
-                            clicked => { PageActions.go("unknown-other", i); }
                         }
                     }
                 }

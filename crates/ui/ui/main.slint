@@ -590,8 +590,10 @@ export component MainWindow inherits Window {
                                     if root.service == "ok" && root.page == "unknown" && root.current < root.unknown.length: UnknownPage {
                                         device: root.unknown[root.current];
                                         identification: root.unknown-sections;
-                                        others: root.unknown-others;
+                                        all: root.unknown;
+                                        selected: root.current;
                                         offer: root.unknown-offer;
+                                        pick(i) => { root.go("unknown", i); }
                                     }
                                     if root.service == "ok" && root.page == "lighting": LightingPage {
                                         all: root.lighting-all;

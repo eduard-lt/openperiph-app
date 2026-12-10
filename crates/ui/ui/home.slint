@@ -201,7 +201,8 @@ component Card {
                                     glyph: Icons.for-kind(root.card.device.kind);
                                     has-battery: root.card.device.has-battery;
                                     percent: root.card.device.percent;
-                                    charging: false;
+                                    charging: root.card.device.charging;
+                                    surface: Theme.glass ? #22242B : Theme.group;
                                     offline: root.card.device.offline;
                                     crit-at: root.crit-at;
                                 }
@@ -244,20 +245,6 @@ component Card {
                                 font-weight: 600;
                                 vertical-alignment: center;
                                 accessible-role: none;
-                            }
-                            if root.card.device.charging: VerticalLayout {
-                                alignment: center;
-                                Rectangle {
-                                    width: 24px * Theme.text-scale;
-                                    height: self.width;
-                                    border-radius: self.width / 2;
-                                    background: Theme.ok-subtle;
-                                    Icon {
-                                        source: Icons.zap;
-                                        tint: Theme.ok-text;
-                                        size: 12px;
-                                    }
-                                }
                             }
                             if root.low: VerticalLayout {
                                 alignment: center;
