@@ -4,7 +4,7 @@ One small, open app for your mice, keyboards, headsets and monitors, from any br
 
 Vendor apps (G HUB, Synapse, GG, monitor utilities) use hundreds of MB to show a battery level and change a DPI value. OpenPeriph is a tiny background service written in Rust, with a UI that only runs while its window is open. You install support only for the hardware you own.
 
-> **Status: first release, v0.1.0 (Windows and Linux).** A background service with a tray icon, a settings window that runs only while open, and a CLI. macOS, code signing and the contributor guide come before v1.0. See [CHANGELOG.md](CHANGELOG.md) and [PLAN.md](PLAN.md).
+> **Status: first release, v0.1.0 (Windows and Linux).** A background service with a tray icon, a settings window that runs only while open, and a CLI. macOS, code signing and screenshots with a generated device list come before v1.0. See [CHANGELOG.md](CHANGELOG.md) and [PLAN.md](PLAN.md).
 
 ## Install
 
