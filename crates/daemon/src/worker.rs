@@ -34,6 +34,13 @@ const STACK_SIZE: usize = 256 * 1024;
 /// someone using it), less often when nobody is. One short exchange each.
 const OFFLINE_POLL_ACTIVE: Duration = Duration::from_secs(2);
 const OFFLINE_POLL: Duration = Duration::from_secs(15);
+/// Watched settings are read every [`Watch::fast`] while there was input
+/// this recently (or a watched setting changed this recently: the next
+/// press of a burst), so a DPI button press shows within ~0.2 s.
+const WATCH_FAST_FOR: Duration = Duration::from_secs(3);
+/// After that, every [`Watch::every`] until nobody has touched the PC for
+/// this long; then not at all.
+const WATCH_IDLE_AFTER: Duration = Duration::from_secs(30);
 
 /// Re-reading settings a device changes on its own ([`Device::watched`]).
 #[derive(Clone)]
@@ -42,6 +49,9 @@ pub struct Watch {
     pub enabled: Arc<AtomicBool>,
     /// Whether the user gave input within the given time (keyboard, mouse).
     pub active: Arc<dyn Fn(Duration) -> bool + Send + Sync>,
+    /// Read this often while the user is busy (see [`WATCH_FAST_FOR`]).
+    pub fast: Duration,
+    /// Otherwise this often, until the PC is idle.
     pub every: Duration,
 }
 
@@ -49,6 +59,7 @@ impl std::fmt::Debug for Watch {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Watch")
             .field("enabled", &self.enabled.load(Ordering::Relaxed))
+            .field("fast", &self.fast)
             .field("every", &self.every)
             .finish()
     }
@@ -61,6 +72,7 @@ impl Watch {
         Self {
             enabled: Arc::new(AtomicBool::new(false)),
             active: Arc::new(|_| false),
+            fast: Duration::from_millis(150),
             every: Duration::from_secs(2),
         }
     }
@@ -128,6 +140,8 @@ impl Worker {
                     events,
                     waker,
                     last: None,
+                    watch_changed: None,
+                    watch_ok: true,
                 }
                 .run()
             })?;
@@ -180,6 +194,10 @@ struct Loop {
     events: Sender<Event>,
     waker: Waker,
     last: Option<Battery>,
+    /// When a watched setting last changed on the device.
+    watch_changed: Option<Instant>,
+    /// The last watched read worked (the device is awake).
+    watch_ok: bool,
 }
 
 impl Loop {
@@ -200,7 +218,8 @@ impl Loop {
             let watching = !watched.is_empty() && self.watch.enabled.load(Ordering::Relaxed);
             if watching && now >= next_watch {
                 // Only while someone is using the PC: no reads when idle.
-                if (self.watch.active)(self.watch.every) {
+                let pace = self.watch_pace(now);
+                if pace.is_some() {
                     let answered = self.check_watched(watched);
                     // Switched off or asleep, or answering again after
                     // that: check the battery now rather than at the next
@@ -210,7 +229,8 @@ impl Loop {
                         next_poll = now;
                     }
                 }
-                next_watch = now + self.watch.every;
+                // Idle: look again whether someone is back at `every`.
+                next_watch = now + self.watch_pace(now).unwrap_or(self.watch.every);
             }
             // Off or asleep and nobody using the PC: look only every
             // OFFLINE_POLL, but notice within OFFLINE_POLL_ACTIVE when someone
@@ -336,6 +356,25 @@ impl Loop {
             }
         }
         debug!(device = %name, "worker stopped");
+    }
+
+    /// How often to read watched settings now; `None` while the PC is idle.
+    fn watch_pace(&self, now: Instant) -> Option<Duration> {
+        let burst = self
+            .watch_changed
+            .is_some_and(|t| now.saturating_duration_since(t) < WATCH_FAST_FOR);
+        if !burst && !(self.watch.active)(WATCH_IDLE_AFTER) {
+            return None;
+        }
+        // Asleep or off: no need to hurry, waking it is noticed at `every`.
+        if !self.watch_ok {
+            return Some(self.watch.every);
+        }
+        if burst || (self.watch.active)(WATCH_FAST_FOR) {
+            Some(self.watch.fast)
+        } else {
+            Some(self.watch.every)
+        }
     }
 
     fn busy(&self) {
@@ -517,10 +556,12 @@ impl Loop {
                 Some(prev) if prev != value => {
                     debug!(device = %self.device.info().id, setting = id, %value, "changed on the device");
                     self.changed((*id).to_owned(), value, ChangeSource::Device, Some(prev));
+                    self.watch_changed = Some(Instant::now());
                 }
                 _ => {}
             }
         }
+        self.watch_ok = ok;
         ok
     }
 

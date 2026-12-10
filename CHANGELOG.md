@@ -41,6 +41,12 @@ First release. Windows and Linux.
 - Optional update check (off by default, Settings › Updates): at most once
   a day while the window is open, compares the latest GitHub release with the
   running version and links to its release page. Nothing is downloaded.
+- Razer Basilisk V3 Pro: DPI stages (how many, each stage's DPI, the
+  current stage), in the Sensor section and kept in profiles.
+- The DPI button shows on screen within about 0.2 s: settings a device
+  changes by itself are read every 150 ms while the PC is in use (every 2 s
+  after a few seconds without input, never when idle). Rapid presses update
+  one overlay, which says what the DPI was before the first press.
 
 ### Not yet
 
