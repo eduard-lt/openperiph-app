@@ -36,6 +36,9 @@ First release, not tagged yet. Windows and Linux.
   PKGBUILD, with udev rules giving the logged-in user access to HID devices
   and I2C buses for DDC/CI, a desktop entry, and a systemd user unit for the
   service.
+- Optional update check (off by default, Settings › Updates): at most once
+  a day while the window is open, compares the latest GitHub release with the
+  running version and links to its release page. Nothing is downloaded.
 
 ### Not yet
 

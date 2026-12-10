@@ -4245,6 +4245,7 @@ dependencies = [
  "openperiph-ipc",
  "openperiph-registry",
  "raw-window-handle",
+ "serde_json",
  "slint",
  "slint-build",
  "windows-sys 0.61.2",

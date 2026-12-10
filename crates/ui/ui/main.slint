@@ -170,6 +170,10 @@ export component MainWindow inherits Window {
     in property <[UnknownData]> unknown-others;
     // Settings page
     in property <[SectionData]> app-sections;
+    // A newer release found by the update check ("" = none): Settings' About
+    // row and a quiet "Update" note on the Settings entry.
+    in property <string> update-version;
+    in property <string> update-url;
     // "device" | "unknown" | "modules" | "settings"
     in-out property <string> page: "device";
     in-out property <int> current: 0;
@@ -338,6 +342,7 @@ export component MainWindow inherits Window {
                         icon: Icons.settings-2;
                         rail: root.narrow;
                         name: "Settings";
+                        meta: root.update-version != "" ? "Update" : "";
                         current: root.page == "settings";
                         focused: sidebar.has-focus && root.nav-kb && root.nav-focus == root.nav-count - 1;
                         clicked => {
@@ -442,6 +447,8 @@ export component MainWindow inherits Window {
                                         sections: root.app-sections;
                                         version: root.version;
                                         low: root.low-battery;
+                                        update-version: root.update-version;
+                                        update-url: root.update-url;
                                     }
                                     }
                                 }
