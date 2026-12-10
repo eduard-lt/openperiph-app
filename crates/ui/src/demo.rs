@@ -14,6 +14,8 @@ pub struct Demo {
     pub unknown: Vec<UnknownDevice>,
     pub config: Config,
     pub backups: Vec<BackupInfo>,
+    /// `--state swap`: the mouse while it's away.
+    pub parked: Option<(DeviceSummary, Vec<SettingState>)>,
 }
 
 /// A 75% VIA keyboard with a definition, for the Keymap and Macros pages.
@@ -527,6 +529,7 @@ impl Demo {
                 kind: "original".into(),
                 taken: 1_796_000_000,
             }],
+            parked: None,
         }
     }
 
