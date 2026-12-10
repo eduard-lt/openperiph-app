@@ -113,8 +113,10 @@ impl Worker {
         waker: Waker,
     ) -> std::io::Result<Self> {
         let (cmd_tx, cmd_rx) = mpsc::channel();
+        // The module in the name, so a profiler or `scripts/budget.ps1`
+        // shows which device a thread's CPU time belongs to.
         let thread = std::thread::Builder::new()
-            .name(format!("device-{id}"))
+            .name(format!("device-{id}-{}", device.info().module))
             .stack_size(STACK_SIZE)
             .spawn(move || {
                 Loop {
