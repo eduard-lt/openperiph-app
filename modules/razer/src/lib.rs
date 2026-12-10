@@ -475,28 +475,16 @@ impl Device for Mouse {
             .lights
             .iter()
             .flat_map(|l| lighting::settings(l.zone, &offered, true));
-        let mut all = vec![
-            SettingDescriptor::new(
-                "dpi",
-                "DPI",
-                SettingKind::Range {
-                    min: 100,
-                    max: self.model.dpi_max,
-                    step: 50,
-                },
-            )
-            .section("Sensor")
-            .unit("DPI")
-            .describe("Pointer speed of the sensor")
-            .icon("gauge"),
-            SettingDescriptor::new(
-                "dpi_stages",
-                "DPI stages",
-                SettingKind::Choice(STAGE_NAMES.iter().map(|n| n.to_string()).collect()),
-            )
-            .section("Sensor")
-            .describe("The DPI button steps through these"),
-        ];
+        // Profiles are put back in this order, and a current stage write
+        // moves the DPI to that stage's: so DPI comes after the stages here,
+        // and `order` still shows it first in the window.
+        let mut all = vec![SettingDescriptor::new(
+            "dpi_stages",
+            "DPI stages",
+            SettingKind::Choice(STAGE_NAMES.iter().map(|n| n.to_string()).collect()),
+        )
+        .section("Sensor")
+        .describe("The DPI button steps through these")];
         for (i, (id, label)) in STAGE_IDS.iter().zip(STAGE_LABELS).enumerate() {
             let mut s = SettingDescriptor::new(
                 id,
@@ -523,6 +511,20 @@ impl Device for Mouse {
             )
             .section("Sensor")
             .describe("Sets DPI to that stage, like pressing the DPI button"),
+            SettingDescriptor::new(
+                "dpi",
+                "DPI",
+                SettingKind::Range {
+                    min: 100,
+                    max: self.model.dpi_max,
+                    step: 50,
+                },
+            )
+            .section("Sensor")
+            .order(-1)
+            .unit("DPI")
+            .describe("Pointer speed of the sensor")
+            .icon("gauge"),
             SettingDescriptor::new(
                 "polling_rate",
                 "Polling rate",
@@ -770,12 +772,16 @@ mod tests {
     fn real_capture_with_dpi_stages() {
         // `openperiph capture 1532:00ab` (2026-12-09): five stages, the
         // third current, while DPI was set to 2200 from OpenPeriph. The
-        // first stage read answers busy once.
+        // first stage read answers busy once. Captured when DPI was the
+        // first setting, so it is read first here too.
         let mut m = mouse(include_str!("../fixtures/basilisk-v3-pro-stages.txt"));
         m.battery().unwrap();
-        for s in m.settings() {
-            let v = m.get(s.id).unwrap();
-            let want = match s.id {
+        let mut ids: Vec<_> = m.settings().iter().map(|s| s.id).collect();
+        ids.retain(|id| *id != "dpi");
+        ids.insert(0, "dpi");
+        for id in ids {
+            let v = m.get(id).unwrap();
+            let want = match id {
                 "dpi" => Value::Int(2200),
                 "dpi_stages" => Value::Text("5".into()),
                 "dpi_stage" => Value::Text("3".into()),
@@ -786,7 +792,7 @@ mod tests {
                 "dpi_stage_5" => Value::Int(2200),
                 _ => continue,
             };
-            assert_eq!(v, want, "{}", s.id);
+            assert_eq!(v, want, "{id}");
         }
     }
 
@@ -901,6 +907,21 @@ mod tests {
     }
 
     #[test]
+    fn a_profile_puts_dpi_back_after_the_current_stage() {
+        // Picking a stage moves the DPI, so a profile's own DPI must be
+        // written after it; the window still shows DPI first.
+        let m = mouse("");
+        let all = m.settings();
+        let at = |id: &str| all.iter().position(|s| s.id == id).unwrap();
+        assert!(at("dpi") > at("dpi_stage"));
+        let sensor: Vec<_> = all.iter().filter(|s| s.section == "Sensor").collect();
+        let min = sensor.iter().map(|s| s.order).min().unwrap();
+        let first: Vec<_> = sensor.iter().filter(|s| s.order == min).collect();
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].id, "dpi");
+    }
+
+    #[test]
     fn a_current_stage_past_the_count_is_refused() {
         let mut m = mouse(&stages_reply(1, &[400, 800]));
         let err = m.set("dpi_stage", Value::Text("4".into())).unwrap_err();
@@ -925,7 +946,6 @@ mod tests {
         assert_eq!(
             ids,
             [
-                "dpi",
                 "dpi_stages",
                 "dpi_stage_1",
                 "dpi_stage_2",
@@ -933,6 +953,7 @@ mod tests {
                 "dpi_stage_4",
                 "dpi_stage_5",
                 "dpi_stage",
+                "dpi",
                 "polling_rate",
                 "logo_effect",
                 "logo_color",
