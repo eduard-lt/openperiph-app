@@ -190,6 +190,8 @@ components:
 
 Mockups: [`design/mockups/`](design/mockups/index.html) (open `index.html` through any local web server; every screen has light and dark). The CSS there (`tokens.css`, `ui.css`) is the reference implementation of this file. Product context: [PRODUCT.md](PRODUCT.md).
 
+**Design rules for contributors:** [`design/rules/index.html`](design/rules/index.html) is the short rulebook every UI change must follow: the window skeleton, spacing, the Clear and Glass looks, which control to use for what, how controls read and write settings, wording, accessibility, and a PR checklist. Read it before touching the UI.
+
 ## Overview
 
 A peripheral utility that feels like part of Windows 11, not a gamer dashboard. No RGB-lit panels, no product renders, no per-vendor screens: one generic device page renders every device from the settings schema its module provides.

@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenPeriph design rules</title>
+<meta name="claude:search" content="The design rules for the OpenPeriph desktop app: the two looks (Clear and Glass), the window skeleton, every control and when to use it, how changes are written, copy rules and a checklist for contributors. Dark, indigo-accented reference page with live control specimens, like a component library or style guide.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;650;700&display=swap">
+<style>
+/* VOICE: calm reference manual, plain and exact, like the app itself.
+   IDEA: the app's own settings window, opened up: each rule sits beside the control it governs.
+   PICTURE: the window skeleton drawn to scale, and live specimens of each control in both looks.
+   COLOUR and TYPE: OpenPeriph tokens (mica, layer, group, indigo accent), Inter with tabular numerals.
+   LAYOUT: one 1080 px column; rules on the left, specimens on the right; stacks under 760 px. */
+:root{color-scheme:light dark;
+--mica:light-dark(#EEF0F5,#1B1D23);--layer:light-dark(#F7F8FB,#202329);--group:light-dark(#FFFFFF,#2A2D35);
+--ctl:light-dark(#FFFFFF,#343843);--ctl-s:light-dark(#D3D6DF,#4A4E5A);--div:light-dark(#ECEEF3,#353843);--stroke:light-dark(#E1E4EC,#31343D);
+--t1:light-dark(#1A1C22,#F2F3F7);--t2:light-dark(#5A5F6E,#B4B8C5);--t3:light-dark(#656A7A,#9499A8);
+--acc:light-dark(#4F5BD5,#8B95FF);--on-acc:light-dark(#FFFFFF,#10133A);--acc-sub:light-dark(#E8EAFB,#30344A);--acc-t:light-dark(#3F4BC4,#A3ABFF);
+--ok:light-dark(#1F7A45,#6FD898);--warn:light-dark(#9A5B00,#F3BE62);--warn-sub:light-dark(#FBF0DC,#3D3221);--crit:light-dark(#C0262D,#FF8A8A);
+--track:light-dark(#D5D9E3,#454956);--on:#30D158}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--mica);color:var(--t1);font:15px/1.6 Inter,"Segoe UI Variable Text",system-ui,sans-serif;font-feature-settings:"tnum" 1;overflow-x:clip}
+::selection{background:var(--acc);color:var(--on-acc)}
+a{color:var(--acc-t);text-underline-offset:3px}
+.wrap{max-width:1080px;margin:0 auto;padding:0 max(4vw,16px)}
+header.top{padding:56px 0 28px}
+h1{font-size:clamp(32px,4.4vw,46px);line-height:1.05;letter-spacing:-.02em;margin:0 0 14px;font-weight:650;text-wrap:balance}
+h2{font-size:26px;line-height:1.15;letter-spacing:-.015em;margin:0 0 6px;font-weight:650}
+h3{font-size:16px;margin:0 0 6px;font-weight:600}
+.lead{font-size:17px;color:var(--t2);max-width:62ch;margin:0}
+nav.toc{position:sticky;top:0;z-index:5;background:var(--mica);border-bottom:1px solid var(--stroke)}
+nav.toc .wrap{display:flex;gap:4px;overflow-x:auto;padding-block:8px}
+nav.toc a{flex:none;padding:6px 12px;border-radius:999px;color:var(--t2);text-decoration:none;font-size:13px}
+nav.toc a:hover{background:var(--group);color:var(--t1)}
+section{padding:44px 0;border-top:1px solid var(--stroke)}
+section>.wrap>p.sub{color:var(--t2);margin:0 0 24px;max-width:66ch}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px}
+.card{background:var(--group);border-radius:14px;box-shadow:inset 0 0 0 1px var(--stroke);padding:20px 22px}
+.card p,.card li{color:var(--t2)}.card p{margin:0 0 8px}
+ul.rules{margin:0;padding-left:18px}ul.rules li{margin:6px 0}
+ul.rules b{color:var(--t1);font-weight:600}
+code{font:13px/1.5 "Cascadia Mono",Consolas,ui-monospace,monospace;background:var(--acc-sub);color:var(--acc-t);padding:1px 6px;border-radius:5px;overflow-wrap:anywhere}
+pre{font:13px/1.55 "Cascadia Mono",Consolas,ui-monospace,monospace;background:var(--layer);border-radius:10px;padding:14px 16px;overflow-x:auto;margin:10px 0 0;box-shadow:inset 0 0 0 1px var(--stroke)}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th{text-align:left;font-weight:600;color:var(--t3);font-size:12px;padding:8px 10px;border-bottom:1px solid var(--div)}
+td{padding:10px;border-bottom:1px solid var(--div);vertical-align:top;color:var(--t2)}td:first-child{color:var(--t1);font-weight:500;white-space:nowrap}
+table.wrap td:first-child{white-space:normal;width:55%}
+.tag{display:inline-block;font-size:11px;font-weight:600;padding:1px 8px;border-radius:999px;background:var(--acc-sub);color:var(--acc-t)}
+/* skeleton drawing */
+.skel{display:grid;grid-template-columns:160px minmax(0,1fr);gap:10px;background:#16181D;border-radius:14px;padding:10px;min-height:340px;position:relative;overflow:hidden}
+.skel.clear{background:#1B1D23}
+.skel .side{border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:6px;color:#C9CCD6;font-size:12px}
+.skel.glassy .side{background:rgba(255,255,255,.09);box-shadow:inset 0 1px 0 rgba(255,255,255,.2),inset 0 0 0 1px rgba(255,255,255,.08)}
+.skel.clear .side{background:#1B1D23;border-radius:0}
+.skel .item{height:26px;border-radius:999px;background:rgba(255,255,255,.06)}.skel .item.on{background:rgba(255,255,255,.18)}
+.skel .page{padding:10px 16px;display:flex;flex-direction:column;gap:10px;color:#F2F3F7;font-size:12px}
+.skel.clear .page{background:#202329;border-radius:8px 0 0 0}
+.skel .grp{border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;gap:8px}
+.skel.glassy .grp{background:rgba(40,43,52,.6);box-shadow:inset 0 1px 0 rgba(255,255,255,.18),inset 0 0 0 1px rgba(255,255,255,.08)}
+.skel.clear .grp{background:#2A2D35}
+.skel .row{display:flex;justify-content:space-between;align-items:center;height:24px;border-bottom:1px solid rgba(255,255,255,.07)}.skel .row:last-child{border:0}
+.skel .glow{position:absolute;width:300px;height:220px;border-radius:50%;background:radial-gradient(closest-side,#BF5AF288,transparent);right:-40px;top:-60px;pointer-events:none}
+.lab{font-size:11px;color:#9499A8}
+.dim{display:inline-block;font:11px Consolas,monospace;color:#FFD60A}
+/* control specimens: Clear and Glass side by side */
+.spec{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);border-radius:14px;overflow:hidden;box-shadow:inset 0 0 0 1px var(--stroke);margin-top:12px}
+.spec>div{padding:18px;display:flex;flex-direction:column;gap:12px;align-items:flex-start;color:#F2F3F7}
+.spec .c{background:#202329}.spec .g{background:radial-gradient(260px 160px at 80% 0%,#BF5AF255,transparent),radial-gradient(220px 160px at 0% 100%,#4F5BD555,transparent),#16181D}
+.spec .cap{font-size:11px;color:#9499A8;margin-bottom:-4px}
+.seg{display:inline-flex;padding:3px;gap:2px;border-radius:999px;background:#1B1D23}.g .seg{background:rgba(255,255,255,.08)}
+.seg span{height:28px;padding:0 11px;display:flex;align-items:center;border-radius:999px;font-size:13px;color:#B4B8C5}
+.seg span.on{background:#3C404C;color:#fff;font-weight:600;box-shadow:inset 0 0 0 1px #4A4E5A}.g .seg span.on{background:rgba(255,255,255,.2);box-shadow:inset 0 1px 0 rgba(255,255,255,.25)}
+.btn{height:36px;padding:0 18px;border-radius:999px;display:inline-flex;align-items:center;font-size:13px;font-weight:500;border:0}
+.btn.p{background:#8B95FF;color:#10133A;font-weight:600}.btn.r{background:#343843;color:#F2F3F7}.g .btn.r{background:rgba(255,255,255,.12)}
+.btn.t{background:rgba(139,149,255,.22);color:#C3C8FF;font-weight:600}.btn.pl{background:none;color:#A3ABFF;padding:0 8px}
+.sl{position:relative;width:100%;height:6px;border-radius:3px;background:#454956;margin:12px 0}.g .sl{background:rgba(255,255,255,.16)}
+.sl i{position:absolute;inset:0 30% 0 0;border-radius:3px;background:#8B95FF}.sl b{position:absolute;left:calc(70% - 19px);top:-9px;width:38px;height:24px;border-radius:999px;background:#F4F5F8;box-shadow:0 2px 6px rgba(0,0,0,.35)}
+.sl.lens b{left:calc(70% - 38px);top:-20px;width:76px;height:46px;background:rgba(255,255,255,.06);backdrop-filter:blur(10px);box-shadow:inset 0 2px 0 rgba(255,255,255,.55),inset 0 0 0 1.5px rgba(255,255,255,.35),0 12px 26px rgba(0,0,0,.45)}
+.sw{width:52px;height:30px;border-radius:999px;background:var(--on);position:relative;flex:none}.sw::after{content:"";position:absolute;right:3px;top:3px;width:24px;height:24px;border-radius:50%;background:#fff}
+.sw.off{background:#454956}.sw.off::after{right:auto;left:3px}
+.dots{display:flex;gap:9px}.dots i{width:24px;height:24px;border-radius:50%}.dots i.on{box-shadow:0 0 0 2px #202329,0 0 0 4px #F2F3F7}
+.chip{display:inline-flex;align-items:center;height:24px;padding:0 10px;border-radius:999px;font-size:12px;font-weight:500;background:#30344A;color:#A3ABFF}.chip.w{background:#3D3221;color:#F3BE62}
+.grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+.check li{list-style:none;position:relative;padding-left:28px;margin:10px 0;color:var(--t2)}
+.check li::before{content:"";position:absolute;left:0;top:4px;width:16px;height:16px;border-radius:5px;box-shadow:inset 0 0 0 1.5px var(--t3)}
+footer{padding:40px 0 64px;color:var(--t3);font-size:13px}
+@media(max-width:760px){.two,.grid3,.spec{grid-template-columns:minmax(0,1fr)}.skel{grid-template-columns:96px minmax(0,1fr)}td:first-child{white-space:normal}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<header class="top"><div class="wrap">
+<h1>OpenPeriph design rules</h1>
+<p class="lead">How the OpenPeriph window is built: its two looks, its skeleton, each control and when to use it, how a change reaches the device, and how we write. Read this before you add a page or a control. If something here is wrong, fix this page in the same pull request.</p>
+<p class="lead" style="margin-top:12px;font-size:14px">Tokens and exact values live in <a href="../../DESIGN.md">DESIGN.md</a>. The rust-glass prototype is in <a href="../../prototypes/glass-lighting/">prototypes/glass-lighting</a>. Product context is in <a href="../../PRODUCT.md">PRODUCT.md</a>.</p>
+</div></header>
+
+<nav class="toc" aria-label="Sections"><div class="wrap">
+<a href="#principles">Principles</a><a href="#looks">Two looks</a><a href="#skeleton">Skeleton</a><a href="#controls">Controls</a><a href="#behaviour">Behaviour</a><a href="#lighting">Lighting</a><a href="#copy">Words</a><a href="#access">Accessibility</a><a href="#checklist">Checklist</a>
+</div></nav>
+
+<section id="principles"><div class="wrap">
+<h2>Principles</h2>
+<p class="sub">Every rule below comes from one of these. When two rules disagree, the one higher in this list wins.</p>
+<div class="grid3">
+<div class="card"><h3>Quiet by default</h3><p>People open the window for seconds: to check a battery or change one setting. Nothing moves, glows or asks for attention unless it means something.</p></div>
+<div class="card"><h3>Generic over special</h3><p>Every device is drawn from the settings its module describes. There are no vendor screens, logos or colours. A new device needs a module, never UI work.</p></div>
+<div class="card"><h3>Honest about the device</h3><p>Say when a value is “last set” rather than read, when a device is busy and why, and when a write didn’t stick. Never show a value we don’t have.</p></div>
+<div class="card"><h3>Changes apply at once</h3><p>There are no Save buttons. A value is written when it changes, read back, and put back with a message if the device didn’t keep it.</p></div>
+<div class="card"><h3>Simple first, detail on request</h3><p>Show the common case (Basic). Put the full control (Advanced) one switch away, never on the same screen as the simple one.</p></div>
+<div class="card"><h3>Easy to read beats pretty</h3><p>Clear is the default look because it is the easiest to scan. Glass adds atmosphere, never information: a screen must work the same in both.</p></div>
+</div>
+</div></section>
+
+<section id="looks"><div class="wrap">
+<h2>Two looks: Clear and Glass</h2>
+<p class="sub">One layout, two materials. The user picks in Settings › Appearance. Layout, spacing, controls, words and behaviour are identical; only surfaces and motion change. Design and test every screen in both.</p>
+<div class="two">
+<div class="card"><h3>Clear (default)</h3>
+<ul class="rules">
+<li><b>Solid surfaces.</b> Mica sidebar, layer page, group cards. Nothing is see-through.</li>
+<li><b>No backdrop.</b> The page sits on a flat colour.</li>
+<li><b>Tinted lenses.</b> Thumbs still lift while dragged, but they are opaque.</li>
+<li>In rust-glass: <code>theme.reduce_transparency = true</code>, <code>theme.glass_tint = 1.0</code>, groups with <code>ui.card</code>.</li>
+</ul></div>
+<div class="card"><h3>Glass</h3>
+<ul class="rules">
+<li><b>Floating glass sidebar</b>, inset 12 px from the window edge.</li>
+<li><b>Backdrop glow</b> in the colour of the selected device’s light (accent when it has none). It is the only decoration, and it carries meaning.</li>
+<li><b>Clear lenses</b> on slider, switch and segment thumbs while dragged.</li>
+<li>In rust-glass: <code>theme.glass_tint = 0.25</code>, sidebar with <code>Panel</code>, groups with <code>ui.glass_panel(theme.thick, …)</code>.</li>
+</ul></div>
+</div>
+<div class="card" style="margin-top:20px"><h3>Glass rules (both looks)</h3>
+<ul class="rules">
+<li><b>Glass belongs on floating things:</b> the sidebar, toolbars, menus, popovers, sheets and lifted thumbs. Page content is never glass in Clear.</li>
+<li><b>Never glass on glass.</b> A control inside a glass panel draws as a plain fill (rust-glass does this for you; don’t fight it).</li>
+<li><b>Glass needs something behind it.</b> Draw the backdrop first, then the page, then floating glass last.</li>
+<li><b>No other gradients, glows or blur.</b> No RGB-lit panels, no product renders, no neon.</li>
+<li><b>Respect the system.</b> Windows “Transparency effects” off forces Clear; “Animation effects” off sets <code>theme.reduce_motion</code>; high contrast sets <code>theme.increase_contrast</code>.</li>
+</ul></div>
+</div></section>
+
+<section id="skeleton"><div class="wrap">
+<h2>The window skeleton</h2>
+<p class="sub">Every page is the same shape: a sidebar of devices on the left, one centred column of content on the right. The column holds sections; a section holds a group; a group holds rows.</p>
+<div class="two">
+<div>
+<div class="skel glassy" role="img" aria-label="Glass look: floating sidebar, page column with a header, a section heading with a Basic and Advanced switch, and a group of rows">
+<span class="glow"></span>
+<div class="side"><span class="lab">Devices</span><span class="item on"></span><span class="item"></span><span class="item"></span><span style="flex:1"></span><span class="item"></span><span class="lab">sidebar 248 · inset 12</span></div>
+<div class="page"><span class="lab">header: name 28/650 · maker · kind · battery</span><b style="font-size:16px">Basilisk V3 Pro</b>
+<div style="display:flex;justify-content:space-between;align-items:end"><span><b>Lighting</b><br><span class="lab">one line on what it does</span></span><span class="seg" style="transform:scale(.8);transform-origin:right"><span class="on">Basic</span><span>Advanced</span></span></div>
+<div class="grp"><div class="row"><span>Colour</span><span class="lab">swatches</span></div><div class="row"><span>Effect</span><span class="lab">segmented</span></div><div class="row"><span>Brightness</span><span class="lab">slider</span></div></div>
+<span class="lab">column ≤ 680 · 36 between sections · 12 heading → group</span></div>
+</div>
+<p class="lab" style="color:var(--t3);margin:8px 2px 0">Glass look. Clear is the same with a flush mica sidebar and solid cards.</p>
+</div>
+<div class="card">
+<table>
+<thead><tr><th>Part</th><th>Rule</th></tr></thead>
+<tbody>
+<tr><td>Sidebar</td><td>248 px. Devices in discovery order, then Lighting, Modules, Settings at the bottom. Below 860 px it becomes a 64 px rail of battery rings.</td></tr>
+<tr><td>Column</td><td>Max 680 px, centred, 28–32 px top padding. Pages with a wide object (the keyboard) may widen to fit it, never past 900 px.</td></tr>
+<tr><td>Header</td><td>Battery ring, name (28 px, 650), “Maker · Kind”, battery % and a state chip on the right.</td></tr>
+<tr><td>Section</td><td>Heading (16 px, 600) with one optional line under it, and at most one control on its right (a mode switch). 36 px between sections.</td></tr>
+<tr><td>Group</td><td>One card of rows, 12 px under its heading. Rows are split by a 1 px divider inset 20 px.</td></tr>
+<tr><td>Row</td><td>Min 64 px, padding 12 × 20. Label (and description) left, control right. Sliders and swatch rows stack: label line, then the control full width.</td></tr>
+<tr><td>Spacing</td><td>4 px grid: 4, 8, 12, 16, 20, 24, 32, 36, 48. Tight inside a group, generous between groups. More space above a heading than below it.</td></tr>
+</tbody></table>
+</div>
+</div>
+</div></section>
+
+<section id="controls"><div class="wrap">
+<h2>Controls</h2>
+<p class="sub">Use the control rust-glass provides; don’t draw your own unless nothing fits (colour swatches are the one exception today). Each specimen shows Clear on the left and Glass on the right.</p>
+
+<div class="two">
+<div class="card"><h3>Segmented control</h3>
+<ul class="rules"><li><b>For 2–5 short choices</b> that are all worth seeing (effect, polling rate, Basic/Advanced).</li><li><b>More than 5, or long labels:</b> use a combo box (<code>ComboBox</code>).</li><li>Writes on change. Labels are nouns, sentence case, no units in each label if a heading has them.</li></ul>
+<pre>ui.add(Segmented::new(&amp;mut i, &amp;names).width(w))</pre>
+<div class="spec"><div class="c"><span class="seg"><span>Off</span><span>Static</span><span class="on">Breathing</span></span></div><div class="g"><span class="seg"><span>Off</span><span>Static</span><span class="on">Breathing</span></span></div></div>
+</div>
+<div class="card"><h3>Slider</h3>
+<ul class="rules"><li><b>For a range</b> where the rough position matters more than the exact number (brightness, volume, DPI).</li><li><b>Always show the value</b> as text at the row’s end, with its unit (“85 %”).</li><li>Writes while dragging, at most every 80 ms, and once more on release.</li><li>Name it for screen readers: <code>ctx.access_label(r.id, "Brightness")</code>.</li></ul>
+<div class="spec"><div class="c"><span class="cap">At rest</span><div class="sl"><i></i><b></b></div></div><div class="g"><span class="cap">While dragging</span><div class="sl lens"><i></i><b></b></div></div></div>
+</div>
+<div class="card"><h3>Buttons</h3>
+<ul class="rules"><li><b>Prominent:</b> the one main action of a view (Continue, Assign). At most one per view.</li><li><b>Regular:</b> secondary actions (Backups…, Back).</li><li><b>Tinted:</b> a positive action inside a panel that isn’t the main one.</li><li><b>Plain:</b> low-weight links (Show as code, Undo). <b>Icon</b> only with a tooltip and an accessible name.</li><li>Label = verb + object. “…” when it opens something that asks more.</li></ul>
+<div class="spec"><div class="c"><span style="display:flex;gap:8px;flex-wrap:wrap"><span class="btn p">Continue</span><span class="btn r">Backups…</span><span class="btn pl">Undo</span></span></div><div class="g"><span style="display:flex;gap:8px;flex-wrap:wrap"><span class="btn p">Continue</span><span class="btn r">Backups…</span><span class="btn t">Assign</span></span></div></div>
+</div>
+<div class="card"><h3>Switch, chips and swatches</h3>
+<ul class="rules"><li><b>Switch</b> (<code>Toggle</code>) for on/off that applies at once. A checkbox only in lists you confirm later (onboarding modules).</li><li><b>Chips</b> are status, never buttons: Verified (accent), Community (warn), battery state. They sit <b>right-aligned</b>, in the same column on every row.</li><li><b>Swatches:</b> 8 presets and a picker (<code>ui.color_picker</code>) for any colour.</li></ul>
+<div class="spec"><div class="c"><span style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span class="sw"></span><span class="sw off"></span><span class="chip">Verified</span><span class="chip w">Community</span></span></div><div class="g"><span class="dots"><i class="on" style="background:#BF5AF2"></i><i style="background:#FF453A"></i><i style="background:#FF9F0A"></i><i style="background:#30D158"></i><i style="background:#0A84FF"></i><i style="background:#F2F3F7"></i></span></div></div>
+</div>
+</div>
+<div class="card" style="margin-top:20px"><h3>Everything else</h3>
+<table><thead><tr><th>Need</th><th>Use</th><th>Rule</th></tr></thead><tbody>
+<tr><td>Pick one of many</td><td><code>ComboBox</code></td><td>Options over 5, or labels too long for segments.</td></tr>
+<tr><td>Exact number</td><td><code>Stepper</code> or <code>DragValue</code></td><td>When the exact value matters (DPI stage, delay in ms). Show the unit.</td></tr>
+<tr><td>Text, search</td><td><code>ui.text_edit</code>, <code>ui.search_field</code></td><td>Check as typed, show the error under the field in crit text, write on Enter or blur.</td></tr>
+<tr><td>A list of places</td><td><code>nav_list</code></td><td>Only in the sidebar.</td></tr>
+<tr><td>Confirm a destructive step</td><td><code>alert</code></td><td>Title is the question, body says what changes, last button is the action. Only for steps that can’t be undone.</td></tr>
+<tr><td>Something finished</td><td><code>ctx.toast</code></td><td>Short past tense: “Saved on the keyboard”. Never for errors that need action.</td></tr>
+<tr><td>Work in progress</td><td><code>ProgressBar</code>, <code>Spinner</code></td><td>Progress when we know how far; a spinner only beside the thing that waits.</td></tr>
+<tr><td>Battery</td><td>battery ring (gauge)</td><td>Green over 30 %, amber 16–30 %, red 15 % and under, always with the number.</td></tr>
+<tr><td>More options</td><td><code>MenuButton</code>, <code>context_menu</code></td><td>Close the menu when an item is chosen.</td></tr>
+</tbody></table>
+</div>
+</div></section>
+
+<section id="behaviour"><div class="wrap">
+<h2>Behaviour</h2>
+<p class="sub">How a change travels from a control to the device, and what the user sees on the way.</p>
+<div class="two">
+<div class="card"><h3>Writing a value</h3>
+<ul class="rules">
+<li><b>Write on change.</b> No Save, Apply or OK. The window sends <code>Request::Set</code> to the service as the value changes.</li>
+<li><b>Throttle drags</b> to one write every 80 ms, then the final value.</li>
+<li><b>Read back.</b> If the device didn’t keep a value, put the old one back and say so in a line under the row.</li>
+<li><b>Follow the service.</b> Apply <code>Event::SettingChanged</code> as it arrives, so the tray, the CLI and the window agree.</li>
+<li><b>Last set.</b> A device that can’t report its value shows the last one written, with “last set” beside it.</li>
+</ul></div>
+<div class="card"><h3>Showing and hiding</h3>
+<ul class="rules">
+<li><b>Hide, don’t disable,</b> a control that does nothing in the current state (Colour under Spectrum). Its value is kept and comes back.</li>
+<li><b>Disable</b> only what will work again soon without the user (a busy device), and say why next to it.</li>
+<li><b>Never move focus</b> when rows appear or disappear.</li>
+<li><b>Keep state per device:</b> Basic/Advanced, the open zone, the scroll position.</li>
+<li><b>Errors live where they happen:</b> under the row or field, in crit text, naming the problem and the fix.</li>
+</ul></div>
+</div>
+</div></section>
+
+<section id="lighting"><div class="wrap">
+<h2>Lighting: Basic and Advanced</h2>
+<p class="sub">The pattern to copy wherever a device has several parts that can be set together or one by one.</p>
+<div class="two">
+<div class="card"><h3>Basic</h3><ul class="rules"><li>One <b>Colour</b>, <b>Effect</b> and <b>Brightness</b> for the whole device. A change writes every zone.</li><li>Effect offers only the effects every zone has, matched by common name (Static ↔ Solid Color, Spectrum ↔ Cycle All).</li><li>Colour is hidden under Off and Spectrum.</li><li>If the zones differ, say so under the group: “The zones differ. A change here sets every zone.”</li></ul></div>
+<div class="card"><h3>Advanced</h3><ul class="rules"><li>One group per zone, titled with the zone and a dot in its colour; each has its own Effect, Colour and Brightness.</li><li>A device <b>starts in Advanced when its zones differ</b>, so nothing is overwritten unseen.</li><li>Under the groups: “Switching back to Basic sets one colour and effect on every zone.”</li><li>A device with one zone has no switch; it shows one group named after the zone.</li></ul></div>
+</div>
+</div></section>
+
+<section id="copy"><div class="wrap">
+<h2>Words</h2>
+<div class="two">
+<div class="card"><ul class="rules">
+<li><b>Plain, short, factual.</b> Say what happens, not how clever it is.</li>
+<li><b>Sentence case</b> everywhere: “Polling rate”, not “Polling Rate”.</li>
+<li><b>Units with a space</b> and tabular numerals: “85 %”, “1000 Hz”, “1,600 DPI”.</li>
+<li><b>Device names without the maker</b> in lists (“Basilisk V3 Pro”); the full name in tooltips and screen-reader names.</li>
+<li><b>Brands only as text</b> to say what something works with. Never logos or brand colours.</li>
+</ul></div>
+<div class="card"><table class="wrap"><thead><tr><th>Write</th><th>Not</th></tr></thead><tbody>
+<tr><td>Start with Windows</td><td>Enable auto-launch on system startup</td></tr>
+<tr><td>The keyboard didn’t keep the change, so it was put back.</td><td>Error: write failed (0x1F)</td></tr>
+<tr><td>Community modules aren’t reviewed, so they start off.</td><td>⚠ Warning! Untrusted modules!</td></tr>
+<tr><td>Saved on the keyboard</td><td>Success!</td></tr>
+</tbody></table></div>
+</div>
+</div></section>
+
+<section id="access"><div class="wrap">
+<h2>Accessibility</h2>
+<div class="card"><ul class="rules">
+<li><b>Everything works from the keyboard.</b> Tab moves between controls, arrows move sliders, segments and lists, Enter and Space press, Esc goes back or closes.</li>
+<li><b>Every control has a name and value</b> for screen readers. Controls without their own text get <code>ctx.access_label</code>; <code>SettingsRow</code> names its trailing controls for you.</li>
+<li><b>Contrast:</b> text 4.5:1 and control edges 3:1 in both looks and both themes. Over glass, check against the brightest backdrop the glow can make.</li>
+<li><b>Never colour alone:</b> battery states have a number, selected swatches have a ring, errors have words.</li>
+<li><b>Follow Windows settings:</b> text size, light/dark, accent colour, animation effects, transparency effects and contrast themes.</li>
+</ul></div>
+</div></section>
+
+<section id="checklist"><div class="wrap">
+<h2>Checklist for a UI pull request</h2>
+<p class="sub">Copy it into the pull request description and tick what you checked.</p>
+<div class="two">
+<ul class="check card" style="margin:0">
+<li>Uses the skeleton: section → group → row, column ≤ 680 px, 4 px spacing grid.</li>
+<li>Uses rust-glass controls, chosen by the table above. One prominent button at most.</li>
+<li>No Save button. Writes on change, throttles drags, reads back, shows errors in place.</li>
+<li>Hidden, not disabled, when a control does nothing in the current state.</li>
+<li>No vendor names in code paths, no logos or brand colours.</li>
+</ul>
+<ul class="check card" style="margin:0">
+<li>Looked at in Clear and Glass, light and dark, at 100 % and 200 % text size.</li>
+<li>Works with the keyboard alone; every control has a screen-reader name.</li>
+<li>Contrast checked over the brightest Glass backdrop.</li>
+<li>Words follow the rules: sentence case, units with a space, plain errors.</li>
+<li>Screenshots of both looks in the pull request. This page and DESIGN.md updated if a rule changed.</li>
+</ul>
+</div>
+</div></section>
+
+<footer><div class="wrap">OpenPeriph design rules · design/rules/index.html · open it in any browser, no server needed.</div></footer>
+</body>
+</html>
