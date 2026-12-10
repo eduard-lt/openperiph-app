@@ -699,6 +699,39 @@ impl Device for ViaKeyboard {
         let snap = store.load_backup(&self.info.id, name)?;
         self.restore_snapshot(&snap)
     }
+
+    fn backup_value(&mut self, name: &str, id: &str) -> Result<Value> {
+        if id != KEYMAP {
+            bail!("a backup's '{id}' can't be shown, only its keymap");
+        }
+        let store = self
+            .store
+            .clone()
+            .ok_or_else(|| anyhow!("there is no backup folder"))?;
+        let snap = store.load_backup(&self.info.id, name)?;
+        let km = self.keymap.as_ref().ok_or_else(no_keymap)?;
+        let cells = snap.rows as usize * snap.cols as usize;
+        if (snap.protocol, snap.layers, snap.rows, snap.cols)
+            != (self.protocol, km.layers, km.rows, km.cols)
+            || snap.keymap.len() != snap.layers as usize
+            || snap.keymap.iter().any(|l| l.len() != cells)
+        {
+            bail!("this backup was made with a different keymap layout or firmware");
+        }
+        // Matrix order → the keys' order, as `get` gives it.
+        let cols = snap.cols as usize;
+        Ok(Value::Keymap(
+            snap.keymap
+                .iter()
+                .map(|layer| {
+                    km.keys
+                        .iter()
+                        .map(|k| layer[k.row as usize * cols + k.col as usize])
+                        .collect()
+                })
+                .collect(),
+        ))
+    }
 }
 
 #[cfg(test)]

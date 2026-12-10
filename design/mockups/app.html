@@ -57,9 +57,13 @@ function renderSidebar(r) {
     html += navItem(`device/${d.slug}`, `${ring(dd, 28)}<span class="name">${esc(d.name)}</span>${meta}`, cur,
       `${d.name}, ${batteryText(dd)}`);
   }
+  // Lighting: only when a device has lighting roles (DESIGN.md › Lighting).
+  if (devs.some((d) => (d.settings || []).some((s) => s.lighting))) {
+    html += navItem('lighting', `${icon('lightbulb', 'icon-20')}<span class="name">Lighting</span>`, r.kind === 'lighting');
+  }
   if (!empty) html += navItem(`unknown/${UNKNOWN[0].slug}`,
-    `${icon('help', 'icon-20')}<span class="name">Unknown devices</span><span class="count num" aria-hidden="true">${UNKNOWN.length}</span>`,
-    r.kind === 'unknown', `Unknown devices, ${UNKNOWN.length}`);
+    `${icon('cpu', 'icon-20')}<span class="name">Other devices</span><span class="count neutral num" aria-hidden="true">${UNKNOWN.length}</span>`,
+    r.kind === 'unknown', `Other devices, ${UNKNOWN.length}`);
   html += `<div class="spacer"></div>`;
   html += navItem('modules', `${icon('package', 'icon-20')}<span class="name">Modules</span>`, r.kind === 'modules');
   html += navItem('settings', `${icon('settings', 'icon-20')}<span class="name">Settings</span>`, r.kind === 'settings');
@@ -102,7 +106,7 @@ function deviceHeader(d) {
     `<span class="sub">${esc(d.offline ? '' : d.connection || '')}</span>`;
   return `<header class="page-header">${ring(d, 72)}
     <div class="titles"><h1>${esc(d.name)}</h1>
-      <span class="sub">${esc(d.maker)} · ${esc(d.kind)} · <span style="white-space:nowrap"><code>${esc(d.module)}</code>&nbsp;module</span></span>
+      <span class="sub">${esc(d.maker)} · ${esc(d.kind)}</span>
       <div class="status">${charge}${chips}</div></div></header>`;
 }
 
@@ -176,11 +180,17 @@ function pageUnknown(r) {
   const u = UNKNOWN.find((x) => x.slug === r.slug) || UNKNOWN[0];
   const cmd = `openperiph capture ${u.usb}`;
   return `<header class="page-header">${ring({ icon: u.icon, battery: null }, 72)}
-      <div class="titles"><h1>${esc(u.name)}</h1><span class="sub">${esc(u.maker)} · Unknown device</span>
-      <div class="status"><span class="chip">No module supports this device yet</span></div></div></header>
-    <div class="banner info" role="note">${icon('package')}<div class="text"><strong>A community module may support it</strong>
-      <p>“MSI Mystic Light” matches this USB ID. Community modules aren’t reviewed by the OpenPeriph maintainers.</p>
-      <div class="actions"><a class="btn" href="#modules/available">View in Modules</a></div></div></div>
+      <div class="titles"><h1>${esc(u.name)}</h1><span class="sub">${esc(u.maker)} · No module yet</span></div></header>
+    ${r.variant === 'found'
+      ? `<div class="banner info" role="note">${icon('package')}<div class="text"><strong>“MSI Mystic Light” supports this device</strong>
+      <p>Community module. It will be able to talk to MSI devices (USB 1462), and nothing else.</p>
+      <div class="actions"><button class="btn primary">${icon('download')} Install MSI Mystic Light</button></div></div></div>`
+      : r.variant === 'none'
+      ? `<div class="banner" role="note">${icon('package')}<div class="text"><strong>No module supports it yet</strong>
+      <p>The module registry has nothing for this device. You can help add support below.</p></div></div>`
+      : `<div class="banner info" role="note">${icon('package')}<div class="text"><strong>Look for a module</strong>
+      <p>Modules add support for devices. The module registry may have one for this device.</p>
+      <div class="actions"><a class="btn primary" href="#unknown/${u.slug}/found">Look for a module</a></div></div></div>`}
     ${renderSections([
       { label: 'USB ID', kind: 'Info', value: u.usb, section: 'Identification', mono: true, copy: true, description: 'Vendor ID and product ID' },
       { label: 'Usage page', kind: 'Info', value: u.usagePage, section: 'Identification', mono: true },
@@ -228,10 +238,10 @@ function pageModules(r) {
       <div style="display:flex;align-items:flex-end;gap:8px;border-bottom:1px solid var(--stroke-layer)">
       <div class="tabs" role="tablist" aria-label="Modules" style="flex:1;border:0">
         <button role="tab" id="t-inst" aria-controls="p-inst" aria-selected="${!avail}" tabindex="${avail ? -1 : 0}">Installed <span class="num" style="color:var(--text-3)">${MODULES.installed.length}</span></button>
-        <button role="tab" id="t-av" aria-controls="p-av" aria-selected="${avail}" tabindex="${avail ? 0 : -1}">Available <span class="num" style="color:var(--text-3)">${MODULES.available.length}</span></button>
+        <button role="tab" id="t-av" aria-controls="p-av" aria-selected="${avail}" tabindex="${avail ? 0 : -1}">Available${avail ? ` <span class="num" style="color:var(--text-3)">${MODULES.available.length}</span>` : ''}</button>
       </div>
       <button class="btn subtle" style="margin-bottom:4px">${icon('file')} Install from file…</button>
-      <button class="btn subtle" style="margin-bottom:4px">${icon('refresh')} Check for updates</button></div>
+      <button class="btn subtle" style="margin-bottom:4px">${icon('refresh')} Check for module updates</button></div>
       <div id="p-inst" role="tabpanel" aria-labelledby="t-inst" ${avail ? 'hidden' : ''} style="padding-top:16px">
         <div class="group">${MODULES.installed.map((m) => moduleRow(m, false)).join('')}</div>
       </div>
@@ -253,7 +263,7 @@ function pageSettings() {
     { label: 'Alert at', section: 'Notifications', kind: { Range: { min: 5, max: 50, step: 5 } }, value: 15, unit: '%' },
     { label: 'Show alerts as', section: 'Notifications', kind: { Choice: ['On screen', 'Windows'] }, value: 'On screen', description: 'An overlay above the taskbar, or a Windows notification' },
     { label: 'Show changes made on the device', section: 'Notifications', kind: 'Toggle', value: true, description: 'For example DPI when you press the mouse’s DPI button' },
-    { label: 'Check for updates', section: 'Updates', kind: 'Toggle', value: false,
+    { label: 'Check for app updates', section: 'Updates', kind: 'Toggle', value: false,
       description: 'Off by default. When on, compares versions with GitHub once a day. Never downloads by itself.' },
   ];
   return `<header class="page-header"><div class="titles"><h1 class="title">Settings</h1></div></header>
@@ -268,6 +278,25 @@ function pageSettings() {
     </div></section>`;
 }
 
+// One lighting for every device (DESIGN.md › Lighting). Effects are the
+// common ones some device has; a device without the chosen one is named.
+function pageLighting() {
+  const lit = DEVICES.filter((d) => (d.settings || []).some((s) => s.lighting));
+  const L = ALL_LIGHTING;
+  const rows = [
+    { label: 'Effect', kind: { Choice: ['Off', 'Static', 'Breathing', 'Spectrum'] }, value: L.effect },
+    { label: 'Colour', kind: { Color: {} }, value: L.color },
+  ];
+  const devs = lit.map((d) => ({ label: d.name, kind: 'Toggle', value: L.follow[d.slug] !== false,
+    description: L.follow[d.slug] !== false ? 'Follows all-device lighting' : 'Own lighting' }));
+  const hid = nextId('sec');
+  const did = nextId('sec');
+  return `<header class="page-header"><div class="titles"><h1 class="title">Lighting</h1>
+      <span class="sub">One effect and colour for every device that follows it. Each change is saved to the device’s active profile.</span></div></header>
+    <section class="section" aria-labelledby="${hid}"><h2 id="${hid}">All devices</h2><div class="group">${rows.map(renderSetting).join('')}</div></section>
+    <section class="section" aria-labelledby="${did}"><h2 id="${did}">Devices</h2><div class="group">${devs.map(renderSetting).join('')}</div></section>`;
+}
+
 function pageEmpty() {
   return `<div class="empty" style="padding-top:120px"><div class="mark">${icon('search', 'icon-24')}</div>
     <h2>No devices found</h2>
@@ -276,7 +305,7 @@ function pageEmpty() {
     <a class="btn" href="#modules/available">Browse modules</a></div></div>`;
 }
 
-const PAGES = { unknown: pageUnknown, modules: pageModules, settings: pageSettings, empty: pageEmpty };
+const PAGES = { lighting: pageLighting, unknown: pageUnknown, modules: pageModules, settings: pageSettings, empty: pageEmpty };
 function render() {
   const r = route();
   renderSidebar(r.kind === 'keymap' || r.kind === 'macros' ? { kind: 'device', slug: r.slug } : r);

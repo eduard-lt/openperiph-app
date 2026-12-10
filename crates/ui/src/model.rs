@@ -78,6 +78,7 @@ pub fn device_data(d: &DeviceSummary) -> DeviceData {
     DeviceData {
         id: ss(&d.id),
         name: ss(&d.name),
+        short: ss(short_name(&d.name, d.manufacturer.as_deref())),
         maker: ss(d.manufacturer.as_deref().unwrap_or("")),
         kind: ss(kind_name(d.kind)),
         module: ss(&d.module),
@@ -113,6 +114,26 @@ pub fn device_data(d: &DeviceSummary) -> DeviceData {
     }
 }
 
+/// The name without its maker in front, for the sidebar, where the maker
+/// only pushes the model out of view ("Razer Basilisk V3 Pro" → "Basilisk
+/// V3 Pro"). The full name stays in the header and the accessible name.
+pub fn short_name(name: &str, maker: Option<&str>) -> String {
+    let Some(maker) = maker.map(str::trim).filter(|m| !m.is_empty()) else {
+        return name.to_owned();
+    };
+    match name.get(..maker.len()) {
+        Some(head) if head.eq_ignore_ascii_case(maker) => {
+            let rest = name[maker.len()..].trim_start();
+            if rest.is_empty() || !name[maker.len()..].starts_with(' ') {
+                name.to_owned()
+            } else {
+                rest.to_owned()
+            }
+        }
+        _ => name.to_owned(),
+    }
+}
+
 fn usb(id: Option<(u16, u16)>) -> String {
     id.map(|(v, p)| format!("{v:04x}:{p:04x}"))
         .unwrap_or_default()
@@ -125,6 +146,27 @@ pub struct RowState {
     pub failed: HashMap<String, String>,
     /// Setting ids with a write on its way.
     pub pending: Vec<String>,
+    /// Setting ids whose last write the device took, shown as "Saved" for
+    /// a moment (DESIGN.md › Row states).
+    pub saved: Vec<String>,
+    /// The profile changes go to ("Saved to Default"); "" = none.
+    pub saved_to: String,
+}
+
+/// The status beside a row's label: "Applying…" while a write is out,
+/// "Saved to Default" just after, else "".
+pub fn row_status(rs: &RowState, id: &str) -> String {
+    if rs.pending.iter().any(|p| p == id) {
+        "Applying…".into()
+    } else if rs.saved.iter().any(|p| p == id) {
+        if rs.saved_to.is_empty() {
+            "Saved".into()
+        } else {
+            format!("Saved to {}", rs.saved_to)
+        }
+    } else {
+        String::new()
+    }
 }
 
 /// One row from one setting.
@@ -140,6 +182,7 @@ pub fn setting_data(device: &str, st: &SettingState, enabled: bool, rs: &RowStat
         has_value: st.value.is_some(),
         enabled,
         pending: rs.pending.contains(&s.id),
+        status: ss(row_status(rs, &s.id)),
         failed: ss(rs.failed.get(&s.id).map(String::as_str).unwrap_or("")),
         selected: -1,
         ..Default::default()
@@ -234,7 +277,7 @@ pub fn sections(
             order.push(&st.setting.section);
         }
     }
-    order
+    let out = order
         .into_iter()
         .map(|name| {
             let mut items: Vec<&SettingState> = states
@@ -259,9 +302,12 @@ pub fn sections(
                 } else {
                     ss("")
                 },
+                ..Default::default()
             }
         })
-        .collect()
+        .collect();
+    // Several lighting zones become one "Lighting" section.
+    crate::lighting::combine(device, states, out, enabled, rs)
 }
 
 /// The "Active profile" Choice row for a device, or `None` if it has no
@@ -346,6 +392,7 @@ fn section(title: &str, r: Vec<SettingData>) -> SectionData {
         rows: rows(r),
         more: rows(vec![]),
         foot: ss(""),
+        ..Default::default()
     }
 }
 
@@ -519,7 +566,7 @@ pub fn app_sections(c: &Config, rs: &RowState) -> Vec<SectionData> {
     let row = |s: SettingState| setting_data(APP, &s, true, rs);
     let updates = row(toggle(
         "check_updates",
-        "Check for updates",
+        "Check for app updates",
         Some("Off by default. When on, compares versions with GitHub once a day. Never downloads by itself."),
         c.check_updates,
     ));
@@ -734,6 +781,7 @@ mod tests {
             profiles: None,
             definition: None,
             busy: false,
+            lighting: Vec::new(),
         }
     }
 
@@ -1089,5 +1137,33 @@ mod tests {
             names: vec!["Default".into()],
         });
         assert!(!profile_data(&d, &ProfileUi::default(), true).can_delete);
+    }
+
+    #[test]
+    fn sidebar_names_drop_the_maker() {
+        assert_eq!(
+            short_name("Razer Basilisk V3 Pro", Some("Razer")),
+            "Basilisk V3 Pro"
+        );
+        assert_eq!(short_name("RAZER Basilisk", Some("Razer")), "Basilisk");
+        // Not a word of its own, or nothing left: kept.
+        assert_eq!(short_name("Razerblade 15", Some("Razer")), "Razerblade 15");
+        assert_eq!(short_name("Razer", Some("Razer")), "Razer");
+        assert_eq!(short_name("G502 HERO", Some("Logitech")), "G502 HERO");
+        assert_eq!(short_name("G502 HERO", None), "G502 HERO");
+    }
+
+    #[test]
+    fn rows_say_applying_then_saved() {
+        let mut rs = RowState::default();
+        assert_eq!(row_status(&rs, "dpi"), "");
+        rs.pending.push("dpi".into());
+        assert_eq!(row_status(&rs, "dpi"), "Applying…");
+        rs.pending.clear();
+        rs.saved.push("dpi".into());
+        assert_eq!(row_status(&rs, "dpi"), "Saved");
+        rs.saved_to = "Game".into();
+        assert_eq!(row_status(&rs, "dpi"), "Saved to Game");
+        assert_eq!(row_status(&rs, "polling"), "");
     }
 }

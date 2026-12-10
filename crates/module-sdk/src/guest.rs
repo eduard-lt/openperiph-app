@@ -293,9 +293,44 @@ fn value_from_wit(v: wit::Value) -> core_api::Value {
     }
 }
 
+thread_local! {
+    /// Lighting roles of the settings described so far, by id.
+    static ROLES: RefCell<Vec<(String, core_api::LightingRole)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The `lighting.roles` export: the roles of every setting described so far.
+pub fn lighting_roles() -> Vec<(
+    String,
+    bindings::exports::openperiph::module::lighting::Role,
+)> {
+    use bindings::exports::openperiph::module::lighting::Role;
+    ROLES.with(|r| {
+        r.borrow()
+            .iter()
+            .map(|(id, role)| {
+                let role = match role {
+                    core_api::LightingRole::Effect => Role::Effect,
+                    core_api::LightingRole::Color => Role::Color,
+                    core_api::LightingRole::Brightness => Role::Brightness,
+                };
+                (id.clone(), role)
+            })
+            .collect()
+    })
+}
+
 /// `None` for kinds WIT 0.1.0 doesn't have (keymaps, macros).
 fn setting_to_wit(s: core_api::SettingDescriptor) -> Option<wit::Setting> {
     use core_api::SettingKind as K;
+    if let Some(role) = s.lighting {
+        ROLES.with(|r| {
+            let mut r = r.borrow_mut();
+            match r.iter_mut().find(|(id, _)| id == s.id) {
+                Some(x) => x.1 = role,
+                None => r.push((s.id.to_owned(), role)),
+            }
+        });
+    }
     Some(wit::Setting {
         id: s.id.into(),
         label: s.label.into(),

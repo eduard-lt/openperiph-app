@@ -124,6 +124,28 @@ mod tests {
     }
 
     #[test]
+    fn all_device_lighting_round_trips() {
+        let dir = temp_dir("lighting-config");
+        let path = dir.join("config.toml");
+        let mut c = Config::default();
+        c.lighting.effect = "Static".into();
+        c.lighting.color = "#BF5AF2".into();
+        c.lighting.follow.insert("via:320f:5055:0".into(), false);
+        save(&c, &path).unwrap();
+        let back = load(&path).unwrap().unwrap();
+        assert_eq!(back, c);
+        assert!(!back.lighting.follows("via:320f:5055:0"));
+        assert!(
+            back.lighting.follows("razer:1532:00ab:1"),
+            "unlisted follows"
+        );
+        // Files written before it still load.
+        let old: Config = toml::from_str("notifications = true").unwrap();
+        assert!(old.lighting.effect.is_empty() && old.lighting.follow.is_empty());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn partial_file_uses_defaults() {
         let c: Config = toml::from_str("notifications = false").unwrap();
         assert!(!c.notifications);

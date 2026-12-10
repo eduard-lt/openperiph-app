@@ -237,6 +237,7 @@ fn dev(
         profiles: None,
         definition: None,
         busy: false,
+        lighting: Vec::new(),
     }
 }
 
@@ -554,6 +555,17 @@ impl Demo {
                 })
             }
             Request::RestoreBackup { .. } => Ok(Reply::Done),
+            // The demo's backups all hold the keymap it started with.
+            Request::BackupValue { id, .. } if id == "keymap" => {
+                let (_, states) = keyboard();
+                states
+                    .into_iter()
+                    .find(|x| x.setting.id == "keymap")
+                    .and_then(|x| x.value)
+                    .map(|value| Reply::Value { value })
+                    .ok_or_else(|| "no keymap".into())
+            }
+            Request::BackupValue { id, .. } => Err(format!("a backup's '{id}' can't be shown")),
             Request::UseProfile { device, name } => self.profiles(&device, |p| {
                 if !p.names.contains(&name) {
                     return Err(format!("no profile '{name}'"));

@@ -218,6 +218,8 @@ struct Entry {
     offline: bool,
     /// Descriptors of the device's quick settings (asked once, at open).
     quick: Vec<openperiph_ipc::Setting>,
+    /// Descriptors of its lighting settings (asked once, at open).
+    lighting: Vec<openperiph_ipc::Setting>,
     /// Has settings that can be changed, so it has profiles.
     profiles: bool,
     /// The last apply couldn't finish; try again when the device answers.
@@ -245,6 +247,7 @@ impl Entry {
             },
             definition: self.definition.clone(),
             busy: false,
+            lighting: self.lighting.clone(),
         }
     }
 
@@ -507,6 +510,11 @@ impl Service {
             .filter(|s| s.quick)
             .map(openperiph_ipc::Setting::from)
             .collect();
+        let lighting = descriptors
+            .iter()
+            .filter(|s| s.lighting.is_some())
+            .map(openperiph_ipc::Setting::from)
+            .collect();
         let has_profiles = descriptors
             .iter()
             .any(|s| s.kind != openperiph_core::SettingKind::Info && !s.kind.stored_on_device());
@@ -528,6 +536,7 @@ impl Service {
                     battery: None,
                     offline: false,
                     quick,
+                    lighting,
                     profiles: has_profiles,
                     retry_apply: false,
                     definition,
@@ -989,6 +998,9 @@ impl Service {
             Request::RestoreBackup { device, name } => {
                 self.to_worker(&device, reply, |r| Command::Restore(name, r))
             }
+            Request::BackupValue { device, name, id } => {
+                self.to_worker(&device, reply, |r| Command::BackupValue(name, id, r))
+            }
             other => return Some((other, reply)),
         }
         None
@@ -1012,7 +1024,8 @@ impl Service {
                 | Command::Set(_, _, r)
                 | Command::Backups(r)
                 | Command::Backup(r)
-                | Command::Restore(_, r) => r,
+                | Command::Restore(_, r)
+                | Command::BackupValue(_, _, r) => r,
                 Command::Apply(_) => return,
             };
             reply.err(format!("'{device}' is not available"));
@@ -1250,6 +1263,7 @@ fn busy_devices(
             profiles: None,
             definition: None,
             busy: true,
+            lighting: Vec::new(),
         });
     }
     out
@@ -2892,7 +2906,7 @@ mod tests {
                     proptest::sample::select(&[
                         "GetSettings", "Get", "Set", "UseProfile", "NewProfile", "RenameProfile",
                         "DeleteProfile", "RemoveModule", "InspectModule", "ListBackups", "Backup",
-                        "RestoreBackup", "RemoveDefinition", "ListDevices", "Hello",
+                        "RestoreBackup", "BackupValue", "RemoveDefinition", "ListDevices", "Hello",
                     ][..]),
                     proptest::sample::select(&["m1", "d1", "", "nope", "m1 "][..]),
                     ".{0,8}",

@@ -17,6 +17,7 @@
 
 mod demo;
 mod keymap;
+mod lighting;
 mod model;
 mod modules;
 mod onboarding;
@@ -117,6 +118,11 @@ struct State {
     current: usize,
     /// The device whose settings are shown, and its settings once loaded.
     settings: Option<(String, Option<Loaded>)>,
+    /// Settings last read from each device while the window is open, so a
+    /// page visited again shows them at once while they're read again.
+    cache: HashMap<String, Vec<SettingState>>,
+    /// The shown settings came from `cache` and are being read again.
+    refreshing: bool,
     rows: RowState,
     app_rows: RowState,
     /// The device page's Profile group: editing state and last error.
@@ -324,9 +330,29 @@ fn reload_devices(first: bool) {
         let Ok(Reply::Devices { devices, unknown }) = r else {
             return;
         };
+        // The unknown device on screen, if any: once a module for it is
+        // installed it comes back as a device, and its page opens.
+        let mut adopted = None;
         let target = STATE.with(|s| {
             let mut s = s.borrow_mut();
             let keep = s.settings.as_ref().map(|x| x.0.clone());
+            let shown = (s.page == "unknown")
+                .then(|| {
+                    s.unknown
+                        .get(s.current)
+                        .map(|u| (u.vendor_id, u.product_id))
+                })
+                .flatten();
+            if let Some(usb) = shown {
+                if !unknown.iter().any(|u| (u.vendor_id, u.product_id) == usb) {
+                    adopted = Some(
+                        devices
+                            .iter()
+                            .position(|d| d.usb_id == Some(usb))
+                            .unwrap_or(0),
+                    );
+                }
+            }
             s.devices = devices;
             s.unknown = unknown;
             let wanted = if first {
@@ -339,6 +365,10 @@ fn reload_devices(first: bool) {
         render_sidebar();
         if let Some(ui) = window() {
             ui.set_service(ss("ok"));
+            if let Some(i) = adopted {
+                ui.invoke_go(ss("device"), i as i32);
+                return;
+            }
             let page = ui.get_page().to_string();
             let device_page = matches!(page.as_str(), "device" | "keymap" | "macros");
             let idx = match (device_page, target) {
@@ -388,7 +418,11 @@ fn render_sidebar() {
         let threshold = s.config.low_battery_percent;
         ui.set_crit_at(if threshold == 0 { 15 } else { threshold as i32 });
         ui.set_low_battery(model::any_low(&s.devices, threshold));
+        ui.set_has_lighting(!lighting::lit(&s.devices).is_empty());
     });
+    if window().is_some_and(|ui| ui.get_page() == "lighting") {
+        render_lighting();
+    }
 }
 
 /// Battery changes: the sidebar and header, without touching the rows.
@@ -436,6 +470,7 @@ fn render_device_page() {
             _ => vec![],
         };
         ui.set_profile(model::profile_data(&d, &s.profile, enabled));
+        ui.set_refreshing(s.refreshing && state.state != "loading");
         ui.set_page_state(state);
         ui.set_sections(model(sections));
         ui.set_about(model(model::about(&d)));
@@ -563,7 +598,7 @@ fn refresh_row(device: &str, id: &str) {
     });
     let Some(row) = row else { return };
     for sec in sections.iter() {
-        for m in [sec.rows, sec.more] {
+        for m in section_models(&sec) {
             for i in 0..m.row_count() {
                 if m.row_data(i).is_some_and(|r| r.id == row.id) {
                     m.set_row_data(i, row.clone());
@@ -573,7 +608,18 @@ fn refresh_row(device: &str, id: &str) {
     }
     if device != APP {
         show_dependent_rows(device, id, &sections);
+        sync_all_zones(device, &sections);
     }
+}
+
+/// A section's row lists, the zones of a Lighting section included.
+fn section_models(sec: &SectionData) -> Vec<ModelRc<SettingData>> {
+    let mut v = vec![sec.rows.clone(), sec.more.clone()];
+    for z in sec.zones.iter() {
+        v.push(z.rows);
+        v.push(z.more);
+    }
+    v
 }
 
 /// Show or hide the rows that depend on setting `id` (`shown_when`), such
@@ -601,6 +647,12 @@ fn show_dependent_rows(device: &str, id: &str, current: &ModelRc<SectionData>) {
         };
         sync_rows(&sec.rows, &new.rows);
         sync_rows(&sec.more, &new.more);
+        for z in sec.zones.iter() {
+            if let Some(nz) = new.zones.iter().find(|n| n.title == z.title) {
+                sync_rows(&z.rows, &nz.rows);
+                sync_rows(&z.more, &nz.more);
+            }
+        }
     }
 }
 
@@ -665,6 +717,7 @@ fn render_unknown(index: usize) {
                 .map(|(_, u)| model::unknown_data(u))
                 .collect(),
         ));
+        ui.set_unknown_offer(modules::offer(u, &s.registry, &s.modules));
     });
 }
 
@@ -778,6 +831,13 @@ fn wire(ui: &MainWindow) {
             system::open(&dir.to_string_lossy());
         }
     });
+    pa.on_run_setup(|| {
+        if let Ok(exe) = std::env::current_exe() {
+            if let Err(e) = std::process::Command::new(exe).arg("--onboarding").spawn() {
+                eprintln!("openperiph-ui: setup: {e}");
+            }
+        }
+    });
     pa.on_rescan(|| {
         if let Some(b) = backend() {
             b.call(Request::Rescan, |_| reload_devices(false));
@@ -821,6 +881,7 @@ fn wire(ui: &MainWindow) {
     pa.on_module_remove(|id, confirmed| modules::remove(&id, confirmed));
     pa.on_module_remove_cancel(|_| modules::remove_cancel());
     pa.on_modules_check(modules::check);
+    pa.on_unknown_find(modules::check);
     pa.on_module_file(modules::from_file);
     pa.on_module_file_answer(modules::file_answer);
     pa.on_start_service(|| {
@@ -889,6 +950,15 @@ fn wire(ui: &MainWindow) {
 }
 
 fn choice_option(device: &str, id: &str, index: usize) -> Option<String> {
+    if device == lighting::ALL_DEVICES {
+        return STATE.with(|s| lighting::page_choice(&s.borrow().devices, index));
+    }
+    if lighting::all_role(id).is_some() {
+        return STATE.with(|s| match &s.borrow().settings {
+            Some((_, Some(Ok(states)))) => lighting::all_choice(states, id, index),
+            _ => None,
+        });
+    }
     if device == APP {
         return model::app_choice_options(id)
             .get(index)
@@ -916,9 +986,14 @@ fn navigate(page: SharedString, index: i32) {
     match page.as_str() {
         "device" => load_device(index),
         "keymap" | "macros" => keymap::open(index, &page),
-        "unknown" => render_unknown(index),
+        "unknown" => {
+            render_unknown(index);
+            // Which modules are installed, for the offer.
+            modules::reload();
+        }
         "modules" => modules::reload(),
         "settings" => render_app(),
+        "lighting" => render_lighting(),
         _ => {}
     }
 }
@@ -927,7 +1002,14 @@ fn load_device(index: usize) {
     let Some(id) = STATE.with(|s| {
         let mut s = s.borrow_mut();
         let id = s.devices.get(index)?.id.clone();
-        s.settings = Some((id.clone(), None));
+        // Keep what the page showed (with any changes made on it) for the
+        // next visit.
+        if let Some((prev, Some(Ok(states)))) = s.settings.take() {
+            s.cache.insert(prev, states);
+        }
+        let cached = s.cache.get(&id).cloned();
+        s.refreshing = cached.is_some();
+        s.settings = Some((id.clone(), cached.map(Ok)));
         s.rows = RowState::default();
         s.profile = ProfileUi::default();
         s.definition = DefinitionUi::default();
@@ -952,7 +1034,10 @@ fn load_device(index: usize) {
             let mut s = s.borrow_mut();
             match &mut s.settings {
                 Some((cur, slot)) if *cur == id => {
+                    // A read that failed after a cached one worked: keep
+                    // showing the error (the values may be stale).
                     *slot = Some(r);
+                    s.refreshing = false;
                     true
                 }
                 _ => false,
@@ -970,6 +1055,20 @@ fn set_value(device: &str, id: &str, value: Value) {
     if device == APP {
         return set_app(id, value);
     }
+    if device == lighting::ALL_DEVICES {
+        return set_all_lighting(id, value);
+    }
+    if lighting_change(device, id) {
+        // "All zones": the same value to every zone.
+        let targets = STATE.with(|s| match &s.borrow().settings {
+            Some((_, Some(Ok(states)))) => lighting::targets(states, id),
+            _ => vec![],
+        });
+        for t in targets {
+            set_value(device, &t, value.clone());
+        }
+        return;
+    }
     let key = (device.to_owned(), id.to_owned());
     let previous = STATE.with(|s| {
         let mut s = s.borrow_mut();
@@ -984,10 +1083,10 @@ fn set_value(device: &str, id: &str, value: Value) {
             st.value.replace(value.clone())
         };
         s.rows.failed.remove(id);
+        s.rows.saved.retain(|x| x != id);
         Some(prev)
     });
     let Some(previous) = previous else { return };
-    refresh_row(device, id);
 
     // One write at a time per setting; while one is out, keep only the newest.
     let busy = STATE.with(|s| {
@@ -1004,10 +1103,14 @@ fn set_value(device: &str, id: &str, value: Value) {
             }
         }
     });
+    refresh_row(device, id);
     if !busy {
         send(key, value, previous);
     }
 }
+
+/// How long "Saved to …" stays beside a row after a write.
+const SAVED_FOR: Duration = Duration::from_millis(1500);
 
 fn send(key: (String, String), value: Value, previous: Option<Value>) {
     let Some(b) = backend() else { return };
@@ -1043,13 +1146,164 @@ fn send(key: (String, String), value: Value, previous: Option<Value>) {
                     }
                 }
             }
+            if r.is_ok() && queued.is_none() {
+                let to = s
+                    .devices
+                    .iter()
+                    .find(|d| d.id == key.0)
+                    .and_then(|d| d.profiles.as_ref())
+                    .map(|p| p.active.clone())
+                    .unwrap_or_default();
+                s.rows.saved_to = to;
+                if !s.rows.saved.contains(&key.1) {
+                    s.rows.saved.push(key.1.clone());
+                }
+            }
             queued
         });
         match next {
             Some(v) => send(key, v, previous),
-            None => refresh_row(&key.0, &key.1),
+            None => {
+                refresh_row(&key.0, &key.1);
+                let (device, id) = key;
+                slint::Timer::single_shot(SAVED_FOR, move || {
+                    let gone = STATE.with(|s| {
+                        let mut s = s.borrow_mut();
+                        let before = s.rows.saved.len();
+                        s.rows.saved.retain(|x| *x != id);
+                        before != s.rows.saved.len()
+                    });
+                    if gone {
+                        refresh_row(&device, &id);
+                    }
+                });
+            }
         }
     });
+}
+
+// ---------------------------------------------------------------------------
+// Lighting (DESIGN.md › Lighting; the logic is in lighting.rs)
+// ---------------------------------------------------------------------------
+
+/// A change to a device's own lighting: the device stops following the
+/// Lighting page. Returns whether `id` is an "All zones" row (which writes
+/// to every zone instead).
+fn lighting_change(device: &str, id: &str) -> bool {
+    let changed = STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        let lit = match &s.settings {
+            Some((cur, Some(Ok(states)))) if cur == device => lighting::is_lighting(states, id),
+            _ => false,
+        };
+        lit && lighting::own_change(&mut s.config.lighting, device)
+    });
+    if changed {
+        save_config();
+    }
+    lighting::all_role(id).is_some()
+}
+
+/// Send the app config to the service (it owns config.toml).
+fn save_config() {
+    let Some(b) = backend() else { return };
+    let config = STATE.with(|s| s.borrow().config.clone());
+    b.call(Request::SetConfig { config }, |r| {
+        if let Err(e) = r {
+            eprintln!("saving the lighting choice failed: {e}");
+        }
+    });
+}
+
+/// A change on the Lighting page: remember it, then write it to each
+/// device that follows (or the one just switched on). Each write is an
+/// ordinary `Set`, so it lands in the device's active profile.
+fn set_all_lighting(id: &str, value: Value) {
+    let (to, devices, chosen) = STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        let devices = s.devices.clone();
+        let to = lighting::change(&mut s.config.lighting, &devices, id, &value);
+        for d in &to {
+            s.app_rows.failed.remove(d);
+        }
+        (to, devices, s.config.lighting.clone())
+    });
+    save_config();
+    render_lighting();
+    let Some(b) = backend() else { return };
+    for id in to {
+        let Some(d) = devices.iter().find(|d| d.id == id && !d.offline) else {
+            continue;
+        };
+        let word = model::kind_word(d.kind);
+        for req in lighting::requests(&d.id, lighting::writes(&chosen, d)) {
+            let (device, word) = (d.id.clone(), word);
+            b.call(req, move |r| {
+                if r.is_err() {
+                    STATE.with(|s| {
+                        s.borrow_mut().app_rows.failed.insert(
+                            device,
+                            format!("The {word} didn't accept the lighting. Try again."),
+                        )
+                    });
+                    render_lighting();
+                }
+            });
+        }
+    }
+}
+
+/// The Lighting page, updated in place (keeps keyboard focus).
+fn render_lighting() {
+    let Some(ui) = window() else { return };
+    let (all, rows, note) = STATE.with(|s| {
+        let s = s.borrow();
+        lighting::page(&s.config.lighting, &s.devices, &s.app_rows)
+    });
+    update_rows(&ui.get_lighting_all(), all, |m| ui.set_lighting_all(m));
+    update_rows(&ui.get_lighting_devices(), rows, |m| {
+        ui.set_lighting_devices(m)
+    });
+    ui.set_lighting_note(ss(note));
+}
+
+/// A device page's "All zones" rows, after a zone changed.
+fn sync_all_zones(device: &str, sections: &ModelRc<SectionData>) {
+    let fresh = STATE.with(|s| {
+        let s = s.borrow();
+        let d = s.devices.iter().find(|d| d.id == device)?;
+        let (_, Some(Ok(states))) = s.settings.as_ref()? else {
+            return None;
+        };
+        Some(lighting::all_data(device, states, !d.offline, &s.rows))
+    });
+    let Some(fresh) = fresh else { return };
+    for sec in sections.iter() {
+        if sec.zones.row_count() > 0 {
+            update_rows(&sec.rows, fresh.clone(), |_| {});
+        }
+    }
+}
+
+/// Make `m` show `new`: rows added and removed in place, changed rows
+/// replaced. `replace` gets a new model when `m` isn't a `VecModel` yet.
+fn update_rows(
+    m: &ModelRc<SettingData>,
+    new: Vec<SettingData>,
+    replace: impl FnOnce(ModelRc<SettingData>),
+) {
+    if m.as_any().downcast_ref::<VecModel<SettingData>>().is_none() {
+        return replace(model(new));
+    }
+    sync_rows(m, &model(new.clone()));
+    for i in 0..m.row_count() {
+        let Some(r) = m.row_data(i) else { continue };
+        if let Some(n) = new.iter().find(|n| n.id == r.id) {
+            if *n != r {
+                m.set_row_data(i, n.clone());
+            }
+        }
+    }
 }
 
 fn set_app(id: &str, value: Value) {
@@ -1100,6 +1354,7 @@ fn on_event(e: Event) {
             // another definition): its settings may differ, so read them.
             STATE.with(|s| {
                 let mut s = s.borrow_mut();
+                s.cache.remove(&device.id);
                 if s.settings.as_ref().is_some_and(|x| x.0 == device.id) {
                     s.settings = None;
                 }

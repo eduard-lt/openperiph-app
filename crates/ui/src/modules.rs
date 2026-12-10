@@ -9,11 +9,11 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use openperiph_ipc::{HidInterface, ModuleInfo, PackageInfo, Reply, Request};
+use openperiph_ipc::{HidInterface, ModuleInfo, PackageInfo, Reply, Request, UnknownDevice};
 use openperiph_registry::fetch::Source;
 use openperiph_registry::{Entry, Index, Interface, Key, Tier};
 
-use crate::{backend, reload_devices, ss, window, ModuleData, STATE};
+use crate::{backend, reload_devices, ss, window, ModuleData, OfferData, STATE};
 
 /// The registry as the Modules page sees it.
 #[derive(Default)]
@@ -70,16 +70,157 @@ pub fn permissions_text(p: &[String]) -> String {
     if p.is_empty() {
         "nothing".into()
     } else {
-        p.join("; ")
+        p.iter()
+            .map(|x| permission_line(x))
+            .collect::<Vec<_>>()
+            .join("; ")
     }
 }
 
-fn entry_permissions(e: &Entry) -> String {
-    e.hid
+/// The service's "HID: vendor 1532, product 00ab" in words, brand first:
+/// "Razer devices (USB 1532:00ab)". Anything else is kept as it is.
+pub fn permission_line(p: &str) -> String {
+    let Some(rest) = p.strip_prefix("HID: ") else {
+        return p.to_owned();
+    };
+    let (mut vendor, mut product, mut page) = (None, None, None);
+    for part in rest.split(", ") {
+        match part.split_once(' ') {
+            Some(("vendor", v)) => vendor = u16::from_str_radix(v, 16).ok(),
+            Some(("product", v)) => product = Some(v),
+            Some(("page", v)) => page = Some(v),
+            _ => {}
+        }
+    }
+    let usb = match (vendor, product) {
+        (Some(v), Some(p)) => format!("USB {v:04x}:{p}"),
+        (Some(v), None) => format!("USB {v:04x}"),
+        _ => String::new(),
+    };
+    match (vendor, page) {
+        (Some(v), _) => match brand(v) {
+            Some(b) => format!("{b} devices ({usb})"),
+            None => format!("devices from {usb}"),
+        },
+        (None, Some(pg)) => format!("devices with HID page {pg}, any maker"),
+        (None, None) => "any HID device's standard reports".into(),
+    }
+}
+
+/// The maker behind a USB vendor id, for saying what a module may open.
+pub fn brand(vendor_id: u16) -> Option<&'static str> {
+    Some(match vendor_id {
+        0x046D => "Logitech",
+        0x1532 => "Razer",
+        0x1038 => "SteelSeries",
+        0x1B1C => "Corsair",
+        0x0951 | 0x03F0 => "HyperX",
+        0x1E7D => "ROCCAT",
+        0x3434 => "Keychron",
+        0x258A => "Sinowealth",
+        0x1462 => "MSI",
+        0x0B05 => "ASUS",
+        _ => return None,
+    })
+}
+
+/// What a registry module may open, in words: "Razer devices (USB 1532)".
+pub fn access_words(e: &Entry) -> String {
+    let mut out: Vec<String> = Vec::new();
+    for h in &e.hid {
+        let w = match (h.vendor_id, h.product_id) {
+            (None, _) => "any USB device".to_owned(),
+            (Some(v), None) => match brand(v) {
+                Some(b) => format!("{b} devices (USB {v:04x})"),
+                None => format!("devices from USB vendor {v:04x}"),
+            },
+            (Some(v), Some(p)) => match brand(v) {
+                Some(b) => format!("one {b} device (USB {v:04x}:{p:04x})"),
+                None => format!("one USB device ({v:04x}:{p:04x})"),
+            },
+        };
+        if !out.contains(&w) {
+            out.push(w);
+        }
+    }
+    match out.len() {
+        0 => "nothing".into(),
+        1 => out.remove(0),
+        _ => {
+            let last = out.pop().unwrap_or_default();
+            format!("{} and {last}", out.join(", "))
+        }
+    }
+}
+
+/// The interfaces an unknown device has ("if0 ff00/0001" each).
+fn unknown_interfaces(u: &UnknownDevice) -> Vec<Interface> {
+    u.interfaces
         .iter()
-        .map(|h| format!("HID: {}", h.describe()))
-        .collect::<Vec<_>>()
-        .join("; ")
+        .filter_map(|i| i.split_whitespace().nth(1))
+        .filter_map(|up| {
+            let (p, u) = up.split_once('/')?;
+            Some((
+                u16::from_str_radix(p, 16).ok()?,
+                u16::from_str_radix(u, 16).ok()?,
+            ))
+        })
+        .map(|(usage_page, usage)| Interface {
+            vendor_id: u.vendor_id,
+            product_id: u.product_id,
+            usage_page,
+            usage,
+        })
+        .collect()
+}
+
+/// The unknown device page's offer: a registry module that fits it and
+/// isn't installed (verified ones first, then the maker's suggested one).
+pub fn offer(u: &UnknownDevice, r: &Registry, installed: &[ModuleInfo]) -> OfferData {
+    let state = |st: &str| OfferData {
+        state: ss(st),
+        ..Default::default()
+    };
+    match r.state.as_str() {
+        "loading" => return state("loading"),
+        "error" => {
+            return OfferData {
+                error: ss(&r.message),
+                ..state("error")
+            }
+        }
+        "ready" => {}
+        _ => return state("ask"),
+    }
+    let ifs = unknown_interfaces(u);
+    let mut fits: Vec<&Entry> = r
+        .index
+        .iter()
+        .flat_map(|i| i.usable())
+        .filter(|e| !installed.iter().any(|m| m.id == e.id))
+        .filter(|e| !e.fits(&ifs).is_empty())
+        .collect();
+    fits.sort_by_key(|e| {
+        (
+            !matches!(e.tier, Tier::Verified),
+            u.suggested_module.as_deref() != Some(e.id.as_str()),
+        )
+    });
+    let Some(e) = fits.first() else {
+        return state("none");
+    };
+    OfferData {
+        state: ss("found"),
+        id: ss(&e.id),
+        name: ss(&e.name),
+        tier: ss(match e.tier {
+            Tier::Verified => "Verified",
+            Tier::Community => "Community",
+        }),
+        access: ss(access_words(e)),
+        busy: ss(r.busy.get(&e.id).map(String::as_str).unwrap_or("")),
+        error: ss(r.errors.get(&e.id).map(String::as_str).unwrap_or("")),
+    }
 }
 
 fn installed_row(m: &ModuleInfo, r: &Registry) -> ModuleData {
@@ -122,7 +263,7 @@ fn available_row(e: &Entry, r: &Registry) -> ModuleData {
             Tier::Community => "Community",
         }),
         description: ss(&e.description),
-        permissions: ss(entry_permissions(e)),
+        permissions: ss(access_words(e)),
         used: ss(if fits.is_empty() {
             "No matching device connected".to_owned()
         } else {
@@ -156,6 +297,11 @@ pub fn render() {
         available.sort_by_key(|m| (!m.fits, m.tier != "Verified", m.name.to_lowercase()));
         ui.set_available(crate::model(available));
         ui.set_registry(ss(&r.state));
+        if s.page == "unknown" {
+            if let Some(u) = s.unknown.get(s.current) {
+                ui.set_unknown_offer(offer(u, r, &s.modules));
+            }
+        }
         ui.set_registry_message(ss(&r.message));
         ui.set_file_error(ss(&r.file_error));
         ui.set_file_shown(r.file.is_some());
@@ -460,7 +606,58 @@ mod tests {
             fit_names(&entry(), &here),
             ["Razer Basilisk V3 Pro", "1532:00aa"]
         );
-        assert_eq!(entry_permissions(&entry()), "HID: 1532 0001");
+        assert_eq!(access_words(&entry()), "Razer devices (USB 1532)");
+    }
+
+    #[test]
+    fn says_what_a_module_may_open_brand_first() {
+        assert_eq!(
+            permission_line("HID: vendor 1532, page ff00"),
+            "Razer devices (USB 1532)"
+        );
+        assert_eq!(
+            permission_line("HID: vendor abcd, product 0001"),
+            "devices from USB abcd:0001"
+        );
+        assert_eq!(
+            permission_line("HID: any vendor, page ff60, usage 0061"),
+            "devices with HID page ff60, any maker"
+        );
+        assert_eq!(
+            permission_line("Monitors over DDC/CI"),
+            "Monitors over DDC/CI"
+        );
+        assert_eq!(permissions_text(&[]), "nothing");
+    }
+
+    #[test]
+    fn offers_the_registry_module_that_fits_an_unknown_device() {
+        let u = UnknownDevice {
+            vendor_id: 0x1532,
+            product_id: 0x00ab,
+            name: "Razer Basilisk V3 Pro".into(),
+            interfaces: vec!["if0 0001/0002".into(), "if1 000c/0001".into()],
+            suggested_module: Some("razer".into()),
+        };
+        let mut r = Registry::default();
+        assert_eq!(offer(&u, &r, &[]).state, "ask");
+        r.state = "loading".into();
+        assert_eq!(offer(&u, &r, &[]).state, "loading");
+        r.state = "ready".into();
+        r.index = Some(Index {
+            format: 1,
+            modules: vec![entry()],
+        });
+        let o = offer(&u, &r, &[]);
+        assert_eq!(o.state, "found");
+        assert_eq!(o.id, "razer");
+        assert_eq!(o.access, "Razer devices (USB 1532)");
+        // Another product's interfaces don't fit (page 000c only).
+        let other = UnknownDevice {
+            interfaces: vec!["if0 000c/0001".into()],
+            ..u.clone()
+        };
+        assert_eq!(offer(&other, &r, &[]).state, "none");
     }
 
     #[test]

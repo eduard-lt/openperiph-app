@@ -5,7 +5,7 @@
 //! always shown.
 
 use anyhow::{anyhow, bail, Result};
-use openperiph_core::{intern, SettingDescriptor, SettingKind, Value};
+use openperiph_core::{intern, LightingRole, SettingDescriptor, SettingKind, Value};
 
 use crate::definition::{Control, MenuItem};
 
@@ -73,6 +73,9 @@ pub fn settings(items: &[MenuItem], owner: &str) -> Result<Vec<MenuSetting>> {
             Control::Color => d.icon("contrast"),
             Control::Toggle { .. } => d,
         };
+        if let Some(role) = role(item) {
+            d = d.lighting(role);
+        }
         out.push(MenuSetting {
             id,
             item: item.clone(),
@@ -94,6 +97,18 @@ pub fn settings(items: &[MenuItem], owner: &str) -> Result<Vec<MenuSetting>> {
         }
     }
     Ok(out)
+}
+
+/// The lighting role of a menu item: the effect dropdown, the brightness
+/// range and any colour (QMK's ids end in `_effect`, `_brightness`). A
+/// numbered effect (a Range) has no names to share, so it gets none.
+fn role(item: &MenuItem) -> Option<LightingRole> {
+    match &item.control {
+        Control::Dropdown(_) if item.id.ends_with("_effect") => Some(LightingRole::Effect),
+        Control::Range { .. } if item.id.ends_with("_brightness") => Some(LightingRole::Brightness),
+        Control::Color => Some(LightingRole::Color),
+        _ => None,
+    }
 }
 
 /// `WAVE_MODE` → `Wave`, `COLOUR_CLOUD_MODE` → `Colour cloud`. Labels with
@@ -427,6 +442,21 @@ mod tests {
         );
         assert_eq!(d[2].label, "Effect speed");
         assert_eq!(d[3].kind, SettingKind::Color);
+    }
+
+    #[test]
+    fn lighting_menus_carry_their_roles() {
+        let s = qk75();
+        let roles: Vec<_> = s.iter().map(|m| m.descriptor.lighting).collect();
+        assert_eq!(
+            roles,
+            [
+                Some(LightingRole::Brightness),
+                Some(LightingRole::Effect),
+                None, // effect speed
+                Some(LightingRole::Color),
+            ]
+        );
     }
 
     #[test]

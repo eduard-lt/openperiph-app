@@ -48,11 +48,11 @@ Object.assign(DEVICES.find((x) => x.slug === 'qk75'), {
   settings: [
     { id: 'keymap', label: 'Keymap', section: 'Keys', kind: { Keymap: { layers: 4 } }, value: null },
     { id: 'macros', label: 'Macros', section: 'Keys', kind: { Macro: { count: 16, bytes: 1024 } }, value: { used: 3, bytes: 142 } },
-    { id: 'ch3_1', label: 'Brightness', section: 'Backlight', kind: { Range: { min: 0, max: 9, step: 1 } }, value: 6 },
-    { id: 'ch3_2', label: 'Effect', section: 'Backlight', kind: { Choice: ['Off', 'Static', 'Breathing', 'Wave', 'Spectrum', 'Reactive', 'Rain'] }, value: 'Wave' },
+    { id: 'ch3_1', label: 'Brightness', section: 'Backlight', lighting: 'brightness', kind: { Range: { min: 0, max: 9, step: 1 } }, value: 6 },
+    { id: 'ch3_2', label: 'Effect', section: 'Backlight', lighting: 'effect', kind: { Choice: ['Off', 'Static', 'Breathing', 'Wave', 'Spectrum', 'Reactive', 'Rain'] }, value: 'Wave' },
     { id: 'ch3_3', label: 'Speed', section: 'Backlight', kind: { Range: { min: 0, max: 4, step: 1 } }, value: 2,
       shownWhen: { setting: 'ch3_2', values: ['Breathing', 'Wave', 'Spectrum', 'Reactive', 'Rain'] } },
-    { id: 'ch3_4', label: 'Colour', section: 'Backlight', kind: { Color: {} }, value: '#FF8A00',
+    { id: 'ch3_4', label: 'Colour', section: 'Backlight', lighting: 'color', kind: { Color: {} }, value: '#FF8A00',
       shownWhen: { setting: 'ch3_2', values: ['Static', 'Breathing', 'Reactive'] } },
     { id: 'protocol', label: 'VIA protocol', section: 'Keyboard', kind: 'Info', value: '11' },
   ],
@@ -145,7 +145,7 @@ function pageKeymap(r) {
     ? `<p class="err" role="alert">${icon('alertCircle')}The keyboard didn’t keep the change to Del on layer 1, so it was put back. The keymap shown is what the keyboard has.</p>`
     : `<p class="saved" role="status">${icon('check')} Saved to the keyboard</p>`;
   let body = `<header class="page-header"><div class="titles">
-      <span class="sub crumbs"><a href="#device/qk75">${esc(d.name)}</a> ›</span><h1 class="title">Keymap</h1></div>
+      <a class="btn subtle back" href="#device/qk75" aria-label="Back to ${esc(d.name)}" title="Back (Esc)">${icon('chevronLeft')} ${esc(d.name)}</a><h1 class="title">Keymap</h1></div>
       <button class="btn subtle" title="Undo (Ctrl+Z)">${icon('undo')} Undo</button>
       <a class="btn" href="#keymap/qk75/backups">${icon('history')} Backups…</a></header>
     <div class="segmented layers" role="radiogroup" aria-label="Layer">${[0, 1, 2, 3].map((n) =>
@@ -206,7 +206,7 @@ function pageMacros(r) {
     <input class="textfield mono" type="text" value="${esc(m)}" placeholder="Empty" aria-label="Macro M${i}"${bad && i === 3 ? ' aria-invalid="true" aria-describedby="m-err"' : ''}>
     ${bad && i === 3 ? `<p class="err" id="m-err" role="alert">${icon('alertCircle')}A { isn’t closed. Write \\{ for a literal brace.</p>` : ''}</div>`).join('');
   return `<header class="page-header"><div class="titles">
-      <span class="sub crumbs"><a href="#device/qk75">${esc(d.name)}</a> ›</span><h1 class="title">Macros</h1>
+      <a class="btn subtle back" href="#device/qk75" aria-label="Back to ${esc(d.name)}" title="Back (Esc)">${icon('chevronLeft')} ${esc(d.name)}</a><h1 class="title">Macros</h1>
       <span class="sub">A macro types text or presses keys when you press its key (assign M0–M15 in the keymap).</span></div></header>
     <div class="meter-row"><span>142 of 1,024 bytes</span><div class="meter" role="meter" aria-valuemin="0" aria-valuemax="1024" aria-valuenow="142" aria-label="Macro memory used"><i style="width:14%"></i></div></div>
     <div class="group">${rows}</div>

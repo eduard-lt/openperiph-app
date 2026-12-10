@@ -45,6 +45,15 @@ macro_rules! export_module {
             }
         }
 
+        impl $crate::bindings::exports::openperiph::module::lighting::Guest for __OpenPeriphExport {
+            fn roles() -> ::std::vec::Vec<(
+                ::std::string::String,
+                $crate::bindings::exports::openperiph::module::lighting::Role,
+            )> {
+                $crate::lighting_roles()
+            }
+        }
+
         $crate::bindings::__export_periph_module!(__OpenPeriphExport with_types_in $crate::bindings);
     };
 }

@@ -77,6 +77,10 @@ a { color: var(--accent-text); text-underline-offset: 3px; }
 .nav-item .meta { font-size: var(--fs-caption); color: var(--text-2); }
 .nav-item .count { font-size: var(--fs-caption); line-height: 1; align-self: center; min-width: calc(20px * var(--text-scale)); height: calc(20px * var(--text-scale)); padding: 0 6px; border-radius: var(--r-pill);
   background: var(--accent-subtle); color: var(--accent-text); display: grid; place-items: center; font-weight: var(--fw-semibold); }
+/* Other devices: a count, not an alert. */
+.nav-item .count.neutral { background: var(--control); border: 1px solid var(--control-stroke); color: var(--text-2); }
+/* Saving feedback beside a row's label. */
+.row .saving { display: inline-flex; align-items: center; gap: 4px; margin-left: 8px; font-size: var(--fs-caption); color: var(--ok-text); }
 .sidebar .spacer { flex: 1; }
 
 /* ---------- Battery ring (signature) ---------- */
@@ -132,6 +136,13 @@ a { color: var(--accent-text); text-underline-offset: 3px; }
 .section > .foot { font-size: var(--fs-caption); line-height: var(--lh-caption); color: var(--text-2); padding: 2px 4px 0;
   display: flex; gap: 6px; align-items: flex-start; }
 .section > .foot .icon { width: calc(14px * var(--text-scale)); height: calc(14px * var(--text-scale)); margin-top: 1px; }
+.section > .disclosure { display: flex; align-items: center; gap: 8px; }
+.section > .disclosure .desc { font-size: var(--fs-caption); color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.section > .zones { display: flex; flex-direction: column; gap: 16px; padding-left: 12px; }
+.section > .zones[hidden] { display: none; }
+.zone { display: flex; flex-direction: column; gap: 6px; }
+.zone > h3 { font-size: var(--fs-caption); font-weight: var(--fw-semibold); color: var(--text-2); padding: 0 4px; }
+.sw.mixed { background: transparent !important; }
 .group { background: var(--bg-group); border: 1px solid var(--stroke-layer); border-radius: var(--r-group); }
 .row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; min-height: var(--h-row); padding: 10px 16px; }
 .row + .row { border-top: 1px solid var(--stroke-divider); }
@@ -144,19 +155,19 @@ a { color: var(--accent-text); text-underline-offset: 3px; }
 .row .last-set { font-size: var(--fs-caption); color: var(--text-3); }
 
 /* ---------- Buttons ---------- */
-.btn { height: var(--h-control); padding: 0 14px; border-radius: var(--r-control); border: 1px solid var(--stroke-layer);
-  background: var(--bg-group); color: var(--text-1); display: inline-flex; align-items: center; gap: 8px;
+.btn { height: var(--h-control); padding: 0 14px; border-radius: var(--r-control); border: 1px solid var(--control-stroke);
+  background: var(--control); color: var(--text-1); display: inline-flex; align-items: center; gap: 8px;
   font-weight: var(--fw-medium); cursor: default; white-space: nowrap; text-decoration: none;
   transition: background var(--dur-fast) var(--ease-std); }
-.btn:hover { background: color-mix(in srgb, var(--bg-group) 100%, var(--text-1) 4%); }
-.btn:active { background: var(--bg-pressed); }
-.btn.primary { background: var(--accent); border-color: transparent; color: var(--on-accent); }
+.btn:hover { background: var(--control-hover); }
+.btn:active { background: var(--control-pressed); }
+.btn.primary { background: var(--accent); border-color: color-mix(in srgb, var(--accent) 80%, black); color: var(--on-accent); }
 .btn.primary:hover { background: var(--accent-hover); }
 .btn.primary:active { background: var(--accent-pressed); }
 .btn.subtle { background: transparent; border-color: transparent; }
 .btn.subtle:hover { background: var(--bg-hover); }
 .btn.danger { color: var(--crit-text); }
-.btn[disabled] { opacity: 0.45; pointer-events: none; }
+.btn[disabled] { opacity: 0.4; }
 .icon-btn { width: var(--h-control); height: var(--h-control); padding: 0; justify-content: center; }
 
 /* ---------- Toggle → Switch ---------- */

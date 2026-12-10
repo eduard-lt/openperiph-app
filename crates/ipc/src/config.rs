@@ -1,6 +1,8 @@
 //! `config.toml`: the service's settings, shared with the UI's Settings page
 //! (`GetConfig` / `SetConfig`). The service owns the file.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -28,6 +30,31 @@ pub struct Config {
     /// First-run setup (onboarding) was shown. Until it is, the service
     /// opens it when it starts.
     pub onboarded: bool,
+    /// One lighting for every device (the window's Lighting page). Kept
+    /// last: it is a TOML table.
+    pub lighting: AllLighting,
+}
+
+/// The window's "Lighting" page: one effect and colour for every device
+/// that follows it. Writes still go to each device's active profile; this
+/// only remembers the choice and who follows it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AllLighting {
+    /// A common effect name ("Off", "Static", "Breathing", "Spectrum"),
+    /// empty until one is chosen.
+    pub effect: String,
+    /// "#RRGGBB", empty until one is chosen.
+    pub color: String,
+    /// Device id → follows the all-device lighting. A device that isn't
+    /// listed follows it; changing its own lighting sets it to false.
+    pub follow: BTreeMap<String, bool>,
+}
+
+impl AllLighting {
+    pub fn follows(&self, device: &str) -> bool {
+        self.follow.get(device).copied().unwrap_or(true)
+    }
 }
 
 impl Default for Config {
@@ -44,6 +71,7 @@ impl Default for Config {
             show_device_changes: true,
             check_updates: false,
             onboarded: false,
+            lighting: AllLighting::default(),
         }
     }
 }

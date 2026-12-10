@@ -154,9 +154,37 @@ interface module {
     discover: func(candidates: list<hid-candidate>) -> result<list<device>, string>;
 }
 
+/// Optional: the lighting role of settings (effect, colour or brightness of
+/// the zone named by the setting's section). Added after the first modules
+/// were published, so it is a separate export: a module without it still
+/// loads, and its settings simply have no lighting role.
+interface lighting {
+    enum role { effect, color, brightness }
+
+    /// The role of each lighting setting, by setting id, for the settings
+    /// this module has described so far (call after `device.settings`).
+    roles: func() -> list<tuple<string, role>>;
+}
+
+/// What modules build against.
 world periph-module {
     import hid;
     import host;
     import storage;
     export module;
+    export lighting;
+}
+
+/// What the host requires of every module: `periph-module` without the
+/// optional exports, so modules built before them keep loading.
+world periph-module-base {
+    import hid;
+    import host;
+    import storage;
+    export module;
+}
+
+/// The host's handle on the optional `lighting` export.
+world lighting-roles {
+    export lighting;
 }

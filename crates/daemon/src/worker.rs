@@ -90,6 +90,8 @@ pub enum Command {
     /// Take a backup now; answers with the list.
     Backup(Responder),
     Restore(String, Responder),
+    /// One setting as a backup holds it: (backup, setting id).
+    BackupValue(String, String, Responder),
 }
 
 /// Saved values to put back on a device: when it appears, comes back on,
@@ -125,8 +127,10 @@ impl Worker {
         waker: Waker,
     ) -> std::io::Result<Self> {
         let (cmd_tx, cmd_rx) = mpsc::channel();
+        // The module in the name, so a profiler or `scripts/budget.ps1`
+        // shows which device a thread's CPU time belongs to.
         let thread = std::thread::Builder::new()
-            .name(format!("device-{id}"))
+            .name(format!("device-{id}-{}", device.info().module))
             .stack_size(STACK_SIZE)
             .spawn(move || {
                 Loop {
@@ -418,6 +422,10 @@ impl Loop {
                     Err(e) => reply.err(format!("{e:#}")),
                 }
             }
+            Command::BackupValue(name, id, reply) => match self.device.backup_value(&name, &id) {
+                Ok(value) => reply.ok(Reply::Value { value }),
+                Err(e) => reply.err(format!("{e:#}")),
+            },
             Command::Restore(name, reply) => match self.device.restore(&name) {
                 Ok(()) => {
                     info!(device = %self.device.info().id, backup = %name, "restored");
