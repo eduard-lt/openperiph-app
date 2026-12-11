@@ -326,6 +326,7 @@ fn run(opts: Options) -> anyhow::Result<()> {
     }
 
     ui.show()?;
+    merge_title_bar(&ui);
     apply_appearance();
     ui.run()?;
     // Closing the window ends the process, threads and all.
@@ -896,6 +897,42 @@ fn render_unknown(index: usize) {
                 .collect(),
         ));
         ui.set_unknown_offer(modules::offer(u, &s.registry, &s.modules));
+    });
+}
+
+/// Windows: the title bar becomes part of the window (system.rs ›
+/// merge_title_bar) and the app draws its caption buttons.
+/// `OPENPERIPH_TITLE_PREVIEW=1` draws them anywhere, for screenshots.
+fn merge_title_bar(ui: &MainWindow) {
+    let weak = ui.as_weak();
+    let merged = system::merge_title_bar(ui.window(), move |maximized| {
+        if let Some(ui) = weak.upgrade() {
+            ui.set_zoomed(maximized);
+        }
+    });
+    let preview = std::env::var_os("OPENPERIPH_TITLE_PREVIEW").is_some();
+    ui.set_merged_title_bar(merged || preview);
+    let weak = ui.as_weak();
+    ui.on_title_minimize(move || {
+        if let Some(ui) = weak.upgrade() {
+            ui.window().set_minimized(true);
+        }
+    });
+    let weak = ui.as_weak();
+    ui.on_title_maximize(move || {
+        if let Some(ui) = weak.upgrade() {
+            let w = ui.window();
+            let to = !w.is_maximized();
+            w.set_maximized(to);
+            ui.set_zoomed(to);
+        }
+    });
+    let weak = ui.as_weak();
+    ui.on_title_close(move || {
+        if let Some(ui) = weak.upgrade() {
+            ui.window()
+                .dispatch_event(slint::platform::WindowEvent::CloseRequested);
+        }
     });
 }
 

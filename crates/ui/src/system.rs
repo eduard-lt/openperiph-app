@@ -95,6 +95,10 @@ mod other {
     pub fn open(_: &str) {}
     pub fn style_window(_: &slint::Window, _: bool, _: [u8; 3], _: [u8; 3]) {}
     pub fn style_popup(_: &slint::Window, _: [u8; 3]) {}
+    /// Elsewhere the system draws the title bar.
+    pub fn merge_title_bar(_: &slint::Window, _: impl Fn(bool) + 'static) -> bool {
+        false
+    }
     pub fn work_area() -> Option<(i32, i32, i32, i32)> {
         None
     }
@@ -115,17 +119,21 @@ mod other {
 mod win {
     use super::{Appearance, HighContrast};
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    use windows_sys::Win32::Foundation::{HWND, RECT};
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
     use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
-    use windows_sys::Win32::Graphics::Gdi::GetSysColor;
+    use windows_sys::Win32::Graphics::Gdi::{GetSysColor, ScreenToClient};
     use windows_sys::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
     use windows_sys::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
+    use windows_sys::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
     use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        AllowSetForegroundWindow, GetWindowLongPtrW, SetForegroundWindow, SetWindowLongPtrW,
-        ShowWindow, SystemParametersInfoW, GWL_EXSTYLE, SPI_GETCLIENTAREAANIMATION,
-        SPI_GETHIGHCONTRAST, SPI_GETWORKAREA, SW_RESTORE, SW_SHOWNORMAL, WS_EX_APPWINDOW,
-        WS_EX_TOOLWINDOW,
+        AllowSetForegroundWindow, GetClientRect, GetWindowLongPtrW, IsZoomed, SetForegroundWindow,
+        SetWindowLongPtrW, SetWindowPos, ShowWindow, SystemParametersInfoW, GWL_EXSTYLE, HTCAPTION,
+        HTCLIENT, HTTOP, NCCALCSIZE_PARAMS, SIZE_MAXIMIZED, SIZE_RESTORED, SM_CXPADDEDBORDER,
+        SM_CYSIZEFRAME, SPI_GETCLIENTAREAANIMATION, SPI_GETHIGHCONTRAST, SPI_GETWORKAREA,
+        SWP_FRAMECHANGED, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_RESTORE, SW_SHOWNORMAL,
+        WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST, WM_SIZE, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
     };
 
     // DWM attributes (dwmapi.h), Windows 11.
@@ -245,6 +253,122 @@ mod win {
         set_attr(h, DWMWA_USE_IMMERSIVE_DARK_MODE, dark as u32);
         set_attr(h, DWMWA_CAPTION_COLOR, colorref(caption));
         set_attr(h, DWMWA_TEXT_COLOR, colorref(text));
+    }
+
+    /// Height of the app's own title strip and width of its caption
+    /// buttons, in logical px (main.slint › title-h, caption buttons).
+    const TITLE_H: f32 = 40.0;
+    const BUTTONS_W: f32 = 3.0 * 46.0;
+    const TITLE_SUBCLASS: usize = 0x0F_7E;
+
+    type OnMaximize = Option<Box<dyn Fn(bool)>>;
+
+    thread_local! {
+        static ON_MAXIMIZE: std::cell::RefCell<OnMaximize> =
+            const { std::cell::RefCell::new(None) };
+    }
+
+    /// The title bar merged into the app (round 2, like Harbor): the window
+    /// keeps its frame, shadow, snapping and resize edges, but the client
+    /// area reaches the top. The top 40 px drag the window (and double-click
+    /// to maximise); the app draws its own minimise, maximise and close at
+    /// the top right. `on_max` hears when the window is maximised or
+    /// restored, to swap the maximise glyph. Returns false when it couldn't.
+    pub fn merge_title_bar(w: &slint::Window, on_max: impl Fn(bool) + 'static) -> bool {
+        let Some(h) = hwnd(w) else { return false };
+        ON_MAXIMIZE.with(|f| *f.borrow_mut() = Some(Box::new(on_max)));
+        // SAFETY: our own window, on its thread; the proc removes itself on
+        // WM_NCDESTROY.
+        let ok = unsafe { SetWindowSubclass(h, Some(title_proc), TITLE_SUBCLASS, 0) } != 0;
+        if ok {
+            // Recompute the frame now that WM_NCCALCSIZE answers differently.
+            unsafe {
+                SetWindowPos(
+                    h,
+                    std::ptr::null_mut(),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER,
+                )
+            };
+        }
+        ok
+    }
+
+    /// The resize border's height at the window's DPI.
+    unsafe fn frame_y(h: HWND) -> i32 {
+        let dpi = GetDpiForWindow(h);
+        GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi)
+    }
+
+    unsafe extern "system" fn title_proc(
+        h: HWND,
+        msg: u32,
+        wp: WPARAM,
+        lp: LPARAM,
+        _id: usize,
+        _data: usize,
+    ) -> LRESULT {
+        match msg {
+            // Keep the default left, right and bottom borders; give the
+            // caption to the client. Maximised windows hang their frame off
+            // screen, so step the top back in by it.
+            WM_NCCALCSIZE if wp != 0 => {
+                let p = lp as *mut NCCALCSIZE_PARAMS;
+                let top = (*p).rgrc[0].top;
+                let r = DefSubclassProc(h, msg, wp, lp);
+                if r != 0 {
+                    return r;
+                }
+                (*p).rgrc[0].top = top + if IsZoomed(h) != 0 { frame_y(h) } else { 0 };
+                0
+            }
+            WM_NCHITTEST => {
+                let r = DefSubclassProc(h, msg, wp, lp);
+                if r != HTCLIENT as LRESULT {
+                    return r;
+                }
+                let mut pt = POINT {
+                    x: (lp & 0xFFFF) as i16 as i32,
+                    y: ((lp >> 16) & 0xFFFF) as i16 as i32,
+                };
+                ScreenToClient(h, &mut pt);
+                let scale = GetDpiForWindow(h) as f32 / 96.0;
+                if IsZoomed(h) == 0 && pt.y < frame_y(h) {
+                    return HTTOP as LRESULT;
+                }
+                let mut rc: RECT = std::mem::zeroed();
+                GetClientRect(h, &mut rc);
+                if (pt.y as f32) < TITLE_H * scale
+                    && (pt.x as f32) < rc.right as f32 - BUTTONS_W * scale
+                {
+                    return HTCAPTION as LRESULT;
+                }
+                r
+            }
+            WM_SIZE => {
+                let r = DefSubclassProc(h, msg, wp, lp);
+                let maximized = wp == SIZE_MAXIMIZED as WPARAM;
+                if wp == SIZE_MAXIMIZED as WPARAM || wp == SIZE_RESTORED as WPARAM {
+                    // After winit has handled the resize, not inside it.
+                    slint::Timer::single_shot(std::time::Duration::ZERO, move || {
+                        ON_MAXIMIZE.with(|f| {
+                            if let Some(f) = f.borrow().as_ref() {
+                                f(maximized);
+                            }
+                        });
+                    });
+                }
+                r
+            }
+            WM_NCDESTROY => {
+                RemoveWindowSubclass(h, Some(title_proc), TITLE_SUBCLASS);
+                DefSubclassProc(h, msg, wp, lp)
+            }
+            _ => DefSubclassProc(h, msg, wp, lp),
+        }
     }
 
     /// The tray popup: rounded Windows 11 corners, a hairline border, and no
