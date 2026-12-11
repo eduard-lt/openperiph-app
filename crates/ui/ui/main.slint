@@ -420,35 +420,40 @@ export component MainWindow inherits Window {
             }
             reject
         }
-        // Lit by your gear (round 2, direction C): the backdrop takes the
-        // shown device's light, its first lit zone large at the top right and
-        // a second zone's colour (or the accent) low at the left. Glass shows
-        // it through its panels; Clear keeps a faint wash behind the page.
-        // Nothing lit: the accent, quieter. The only decoration in the app,
-        // and it carries meaning (design/rules › Two looks).
+        // Lit by your gear (test drive, 2026-12-11): the keyboard's light
+        // from the top right, a little softer, and the mouse's from the top
+        // left, on every page. Glass shows it through its panels; Clear
+        // keeps a faint wash. Neither lit: the accent, quieter. The only
+        // decoration in the app, and it carries meaning.
         if !Theme.high-contrast: Rectangle {
-            property <float> k: (Theme.glass ? 1 : 0.45) * (Theme.has-device-glow ? 1 : 0.6) * (Theme.dark ? 1 : 0.8);
-            property <color> second: Theme.has-device-glow-2 ? Theme.device-glow-2 : Theme.accent;
+            property <float> k: (Theme.glass ? 1 : 0.45) * (Theme.dark ? 1 : 0.8);
+            property <bool> any: Theme.has-keyboard-glow || Theme.has-mouse-glow;
+            property <color> right: Theme.has-keyboard-glow ? Theme.keyboard-glow : Theme.accent;
+            property <color> left: Theme.has-mouse-glow ? Theme.mouse-glow : Theme.accent;
+            property <float> kr: self.k * (Theme.has-keyboard-glow ? 0.75 : self.any ? 0 : 0.5);
+            property <float> kl: self.k * (Theme.has-mouse-glow ? 1 : self.any ? 0 : 0.35);
             x: 0;
             y: 0;
             width: root.width;
             height: root.height;
             clip: true;
+            // The keyboard, top right.
             Rectangle {
-                width: max(root.width, root.height) * 1.5;
+                width: max(root.width, root.height) * 1.3;
                 height: self.width;
-                x: root.width * 0.70 - self.width / 2;
-                y: root.height * 0.10 - self.height / 2;
-                background: @radial-gradient(circle, Theme.glow.with-alpha(0.40 * parent.k) 0%, Theme.glow.with-alpha(0.22 * parent.k) 22%, Theme.glow.with-alpha(0.07 * parent.k) 45%, Theme.glow.with-alpha(0) 68%);
-                animate background { duration: Theme.slow; }
+                x: root.width * 0.85 - self.width / 2;
+                y: -self.height * 0.38;
+                background: @radial-gradient(circle, parent.right.with-alpha(0.42 * parent.kr) 0%, parent.right.with-alpha(0.22 * parent.kr) 24%, parent.right.with-alpha(0.06 * parent.kr) 48%, parent.right.with-alpha(0) 68%);
+                animate background { duration: Theme.fast; }
             }
+            // The mouse, top left.
             Rectangle {
-                width: max(root.width, root.height) * 1.2;
+                width: max(root.width, root.height) * 1.3;
                 height: self.width;
-                x: root.width * 0.08 - self.width / 2;
-                y: root.height * 0.95 - self.height / 2;
-                background: @radial-gradient(circle, parent.second.with-alpha(0.26 * parent.k) 0%, parent.second.with-alpha(0.08 * parent.k) 40%, parent.second.with-alpha(0) 68%);
-                animate background { duration: Theme.slow; }
+                x: root.width * 0.12 - self.width / 2;
+                y: -self.height * 0.38;
+                background: @radial-gradient(circle, parent.left.with-alpha(0.42 * parent.kl) 0%, parent.left.with-alpha(0.22 * parent.kl) 24%, parent.left.with-alpha(0.06 * parent.kl) 48%, parent.left.with-alpha(0) 68%);
+                animate background { duration: Theme.fast; }
             }
             // A soft vignette at the bottom, so the light reads as coming
             // from the gear above rather than a flat tint.
@@ -668,15 +673,23 @@ export component MainWindow inherits Window {
                     clip: true;
                     accessible-role: none;
 
-                    // Clear: a faint wash of the device's light at the top,
-                    // over the solid page.
-                    if !Theme.glass && Theme.has-device-glow && !Theme.high-contrast: Rectangle {
-                        width: max(parent.width, 900px) * 1.2;
+                    // Clear: a faint wash of the keyboard's light (right)
+                    // and the mouse's (left) at the top of the solid page.
+                    if !Theme.glass && Theme.has-keyboard-glow && !Theme.high-contrast: Rectangle {
+                        width: max(parent.width, 900px) * 1.1;
                         height: self.width * 0.6;
-                        x: parent.width * 0.62 - self.width / 2;
+                        x: parent.width * 0.85 - self.width / 2;
                         y: -self.height * 0.45;
-                        background: @radial-gradient(circle, Theme.glow.with-alpha(Theme.dark ? 0.16 : 0.11) 0%, Theme.glow.with-alpha(Theme.dark ? 0.05 : 0.035) 40%, Theme.glow.with-alpha(0) 70%);
-                        animate background { duration: Theme.slow; }
+                        background: @radial-gradient(circle, Theme.keyboard-glow.with-alpha(Theme.dark ? 0.12 : 0.08) 0%, Theme.keyboard-glow.with-alpha(Theme.dark ? 0.04 : 0.025) 40%, Theme.keyboard-glow.with-alpha(0) 70%);
+                        animate background { duration: Theme.fast; }
+                    }
+                    if !Theme.glass && Theme.has-mouse-glow && !Theme.high-contrast: Rectangle {
+                        width: max(parent.width, 900px) * 1.1;
+                        height: self.width * 0.6;
+                        x: parent.width * 0.1 - self.width / 2;
+                        y: -self.height * 0.45;
+                        background: @radial-gradient(circle, Theme.mouse-glow.with-alpha(Theme.dark ? 0.16 : 0.11) 0%, Theme.mouse-glow.with-alpha(Theme.dark ? 0.05 : 0.035) 40%, Theme.mouse-glow.with-alpha(0) 70%);
+                        animate background { duration: Theme.fast; }
                     }
 
                     scroller := Flickable {

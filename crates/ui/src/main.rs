@@ -651,6 +651,7 @@ fn render_device_page() {
                 .collect(),
         ));
     });
+    update_backdrop();
 }
 
 /// A zone's chip label: its section without a trailing "lighting"
@@ -662,6 +663,43 @@ fn zone_label(section: &str) -> &str {
         t[..n - 9].trim_end()
     } else {
         t
+    }
+}
+
+/// The window's backdrop, lit by the gear (test drive, 2026-12-11): the
+/// first lit keyboard's colour from the top right, a little softer, and
+/// the first lit mouse's from the top left. Read from the latest values
+/// (the shown page's, else the cache), so a colour change shows at once.
+pub fn update_backdrop() {
+    let Some(ui) = window() else { return };
+    let (mouse, keyboard) = STATE.with(|s| {
+        let s = s.borrow();
+        let states_of = |id: &str| -> Option<&Vec<SettingState>> {
+            match &s.settings {
+                Some((cur, Some(Ok(v)))) if cur == id => Some(v),
+                _ => s.cache.get(id),
+            }
+        };
+        let first = |kind: openperiph_ipc::DeviceKind| {
+            s.devices
+                .iter()
+                .filter(|d| d.kind == kind && !d.offline)
+                .find_map(|d| states_of(&d.id).and_then(|v| lighting::glow(v)))
+        };
+        (
+            first(openperiph_ipc::DeviceKind::Mouse),
+            first(openperiph_ipc::DeviceKind::Keyboard),
+        )
+    });
+    let t = ui.global::<Theme>();
+    let rgb = |[r, g, b]: [u8; 3]| slint::Color::from_rgb_u8(r, g, b);
+    t.set_has_mouse_glow(mouse.is_some());
+    if let Some(c) = mouse {
+        t.set_mouse_glow(rgb(c));
+    }
+    t.set_has_keyboard_glow(keyboard.is_some());
+    if let Some(c) = keyboard {
+        t.set_keyboard_glow(rgb(c));
     }
 }
 
@@ -1377,6 +1415,7 @@ fn set_value(device: &str, id: &str, value: Value) {
         }
     });
     refresh_row(device, id);
+    update_backdrop();
     if !busy {
         send(key, value, previous);
     }
@@ -1509,7 +1548,19 @@ fn set_all_lighting(id: &str, value: Value) {
             continue;
         };
         let word = model::kind_word(d.kind);
-        for req in lighting::requests(&d.id, lighting::writes(&chosen, d)) {
+        let writes = lighting::writes(&chosen, d);
+        // Show the new light in the backdrop at once.
+        STATE.with(|s| {
+            if let Some(v) = s.borrow_mut().cache.get_mut(&d.id) {
+                for (sid, val) in &writes {
+                    if let Some(st) = v.iter_mut().find(|x| &x.setting.id == sid) {
+                        st.value = Some(val.clone());
+                    }
+                }
+            }
+        });
+        update_backdrop();
+        for req in lighting::requests(&d.id, writes) {
             let (device, word) = (d.id.clone(), word);
             b.call(req, move |r| {
                 if r.is_err() {

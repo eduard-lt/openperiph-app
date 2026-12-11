@@ -180,6 +180,7 @@ pub fn render() {
         (cards, summary(&s.devices, crit))
     });
     ui.set_home_summary(ss(summary));
+    crate::update_backdrop();
     let sections = sections(&cards);
     if ui.get_home_sections().iter().ne(sections.iter().cloned()) {
         ui.set_home_sections(model_of(sections));
