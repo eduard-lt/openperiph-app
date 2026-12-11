@@ -4,7 +4,7 @@
 
 import { Theme } from "theme.slint";
 import { Icons } from "icons.slint";
-import { HomeCard, SettingData, Actions } from "types.slint";
+import { HomeCard, HomeSection, SettingData, Actions } from "types.slint";
 import { Button, Ring, Chip, Icon, Slider, Segmented, MenuButton, Switch, FocusRing } from "controls.slint";
 import { GroupSurface } from "rows.slint";
 
@@ -314,12 +314,15 @@ component Card {
 
 export component HomePage {
     in property <[HomeCard]> cards;
+    in property <[HomeSection]> sections;
     in property <string> summary;
     in property <int> crit-at: 15;
     callback open(int);
 
-    // Two columns while a card still fits its name, state and control.
-    property <int> cols: root.width < 640px * Theme.text-scale ? 1 : 2;
+    // As many columns as fit cards of at least ~310 px (one to three), so
+    // Home fills a wide window instead of leaving it empty.
+    property <int> cols: root.width < 640px * Theme.text-scale ? 1
+        : root.width < 980px * Theme.text-scale ? 2 : 3;
     // Equal columns, whatever the names in them.
     property <length> card-w: (root.width - (root.cols - 1) * 14px) / root.cols;
 
@@ -342,24 +345,28 @@ export component HomePage {
                 wrap: word-wrap;
             }
         }
-        VerticalLayout {
-            spacing: 14px;
-            for r in Math.ceil(root.cards.length / root.cols): HorizontalLayout {
+        for sec in root.sections: VerticalLayout {
+            spacing: 12px;
+            Text {
+                text: sec.title;
+                font-size: 16px * Theme.text-scale;
+                font-weight: 600;
+                color: Theme.text-1;
+                accessible-role: AccessibleRole.text;
+            }
+            VerticalLayout {
                 spacing: 14px;
-                Card {
-                    width: root.card-w;
-                    card: root.cards[r * root.cols];
-                    crit-at: root.crit-at;
-                    open => { root.open(root.cards[r * root.cols].index); }
-                }
-                if root.cols == 2 && r * 2 + 1 < root.cards.length: Card {
-                    width: root.card-w;
-                    card: root.cards[r * 2 + 1];
-                    crit-at: root.crit-at;
-                    open => { root.open(root.cards[r * 2 + 1].index); }
-                }
-                if root.cols == 2 && r * 2 + 1 >= root.cards.length: Rectangle {
-                    width: root.card-w;
+                for r in Math.ceil(sec.count / root.cols): HorizontalLayout {
+                    spacing: 14px;
+                    alignment: start;
+                    for c in root.cols: VerticalLayout {
+                        width: root.card-w;
+                        if r * root.cols + c < sec.count: Card {
+                            card: root.cards[sec.start + r * root.cols + c];
+                            crit-at: root.crit-at;
+                            open => { root.open(root.cards[sec.start + r * root.cols + c].index); }
+                        }
+                    }
                 }
             }
         }

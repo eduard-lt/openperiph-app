@@ -95,6 +95,9 @@ mod other {
     pub fn open(_: &str) {}
     pub fn style_window(_: &slint::Window, _: bool, _: [u8; 3], _: [u8; 3]) {}
     pub fn style_popup(_: &slint::Window, _: [u8; 3]) {}
+    pub fn window_ready(_: &slint::Window) -> bool {
+        true
+    }
     /// Elsewhere the system draws the title bar.
     pub fn merge_title_bar(_: &slint::Window, _: impl Fn(bool) + 'static) -> bool {
         false
@@ -253,6 +256,12 @@ mod win {
         set_attr(h, DWMWA_USE_IMMERSIVE_DARK_MODE, dark as u32);
         set_attr(h, DWMWA_CAPTION_COLOR, colorref(caption));
         set_attr(h, DWMWA_TEXT_COLOR, colorref(text));
+    }
+
+    /// Whether the native window exists yet: winit creates it once the
+    /// event loop runs, not in `show()`.
+    pub fn window_ready(w: &slint::Window) -> bool {
+        hwnd(w).is_some()
     }
 
     /// Height of the app's own title strip and width of its caption

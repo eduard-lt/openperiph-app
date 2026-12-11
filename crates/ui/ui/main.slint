@@ -2,7 +2,7 @@
 
 import { Theme } from "theme.slint";
 import { Icons } from "icons.slint";
-import { HomeCard, LitZone, SettingData, SectionData, DeviceData, ModuleData, UnknownData, OfferData, PageState, ProfileData, Actions } from "types.slint";
+import { HomeCard, HomeSection, LitZone, SettingData, SectionData, DeviceData, ModuleData, UnknownData, OfferData, PageState, ProfileData, Actions } from "types.slint";
 import { Button, Caption, Chip, Icon, Ring, AppMark, FocusRing, Tip, TipArea, TipBubble } from "controls.slint";
 import { SettingRow, Group } from "rows.slint";
 import { DevicePage, UnknownPage, ModulesPage, SettingsPage, CenterState, PageActions } from "pages.slint";
@@ -180,6 +180,46 @@ component NavItem {
     if root.focused: FocusRing { width: 100%; height: 100%; }
 }
 
+// The sidebar's foot: opens it to names and levels, or closes it to the
+// rail. A chevron that points the way it will move.
+component NavToggle {
+    in property <bool> open;
+    callback clicked;
+    height: 36px;
+    accessible-role: button;
+    accessible-label: root.open ? "Collapse sidebar" : "Expand sidebar";
+    accessible-action-default => { root.clicked(); }
+    Rectangle {
+        x: root.open ? 0 : (parent.width - self.width) / 2;
+        width: root.open ? parent.width : 48px;
+        border-radius: root.open ? Theme.r-nav : 14px;
+        background: ta.pressed ? Theme.pressed : ta.has-hover ? Theme.hover : transparent;
+        animate background { duration: Theme.fast; }
+        HorizontalLayout {
+            padding-left: root.open ? 12px : 0;
+            spacing: 12px;
+            alignment: root.open ? start : center;
+            VerticalLayout {
+                alignment: center;
+                Icon {
+                    source: root.open ? Icons.chevron-left : Icons.chevron-right;
+                    size: 16px;
+                    tint: Theme.text-2;
+                }
+            }
+            if root.open: Text {
+                text: "Collapse";
+                color: Theme.text-2;
+                font-size: Theme.fs-caption;
+                vertical-alignment: center;
+            }
+        }
+    }
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
 // A Windows 11 caption button (46 × 40), drawn by the app now that the
 // title bar is part of it. Close turns red on hover, like the system's.
 component CaptionButton {
@@ -268,6 +308,7 @@ export component MainWindow inherits Window {
     in property <bool> has-lighting;
     // Home: one card per device, and the line under the title.
     in property <[HomeCard]> home-cards;
+    in property <[HomeSection]> home-sections;
     in property <string> home-summary;
     in property <[SettingData]> lighting-all;
     in property <[SettingData]> lighting-devices;
@@ -300,10 +341,16 @@ export component MainWindow inherits Window {
     property <bool> narrow: root.width < 860px;
     // Direction C: the sidebar is an icon rail (devices as rings, pages as
     // icons, names in tooltips).
-    property <length> rail-w: 68px;
+    // The sidebar: names and levels (open), or a 68 px rail of rings and
+    // icons. The toggle at its foot switches; narrow windows always rail.
+    in-out property <bool> nav-open: true;
+    callback nav-toggle();
+    property <bool> rail-mode: root.narrow || !root.nav-open;
+    property <length> rail-w: root.rail-mode ? 68px : 232px * min(Theme.text-scale, 1.4);
     // The page column's width (DESIGN.md: max 680, padding 32 / 20 narrow).
     // The page column (mockups: max 680 with 40 px padding, so 600 of content).
-    property <length> column: min((root.page == "keymap" || root.page == "macros" || root.page == "home" ? 716px : 600px) * max(1, Theme.text-scale * 0.8),
+    // Home grows with the window (up to three columns of cards).
+    property <length> column: min((root.page == "home" ? 1180px : root.page == "keymap" || root.page == "macros" ? 716px : 600px) * max(1, Theme.text-scale * 0.8),
         root.width - root.rail-w - (root.narrow ? 40px : 80px) - 4px);
     changed column => { Theme.row-width = self.column - 2px; }
     init => { Theme.row-width = self.column - 2px; }
@@ -461,24 +508,35 @@ export component MainWindow inherits Window {
                     y: 0;
                     width: parent.width;
                     height: parent.height;
-                    padding-left: 0;
-                    padding-right: 0;
+                    padding-left: root.rail-mode ? 0 : 10px;
+                    padding-right: root.rail-mode ? 0 : 10px;
                     padding-top: 0;
                     padding-bottom: 12px;
                     spacing: 2px;
-                    // The app mark, in the title bar's row.
+                    // The app mark, in the title bar's row (with the name
+                    // when the sidebar is open).
                     HorizontalLayout {
                         height: 52px;
-                        alignment: center;
+                        alignment: root.rail-mode ? center : start;
+                        padding-left: root.rail-mode ? 0 : 12px;
+                        spacing: 10px;
                         VerticalLayout {
                             alignment: center;
                             AppMark { size: 20px; low: root.low-battery; }
+                        }
+                        if !root.rail-mode: Text {
+                            text: "OpenPeriph";
+                            color: Theme.text-1;
+                            font-size: Theme.fs-body;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                            accessible-role: none;
                         }
                     }
                     // Home: every device at a glance, the landing page.
                     NavItem {
                         icon: Icons.house;
-                        rail: true;
+                        rail: root.rail-mode;
                         name: "Home";
                         current: root.page == "home";
                         focused: sidebar.has-focus && root.nav-kb && root.nav-focus == 0;
@@ -487,7 +545,7 @@ export component MainWindow inherits Window {
                             root.go("home", 0);
                         }
                     }
-                    if false: HorizontalLayout {
+                    if !root.rail-mode: HorizontalLayout {
                         padding-left: 10px;
                         padding-top: 14px;
                         padding-bottom: 6px;
@@ -500,7 +558,7 @@ export component MainWindow inherits Window {
                         }
                     }
                     Rectangle { height: 6px; }
-                    if false: HorizontalLayout {
+                    if !root.rail-mode && root.devices.length == 0: HorizontalLayout {
                         padding-left: 10px;
                         height: 40px;
                         Text {
@@ -510,26 +568,38 @@ export component MainWindow inherits Window {
                             vertical-alignment: center;
                         }
                     }
-                    for d[i] in root.devices: NavItem {
-                        is-device: true;
-                        device: d;
-                        rail: true;
-                        name: d.short;
-                        full: d.name;
-                        meta: d.offline ? "Off"
-                            : d.has-battery ? d.percent + " %" + (d.charging ? " · Charging" : d.percent <= root.crit-at ? " · Low" : "")
-                            : d.kind;
-                        current: root.device-page && root.current == i;
-                        focused: sidebar.has-focus && root.nav-kb && root.nav-focus == i + 1;
-                        crit-at: root.crit-at;
-                        clicked => {
-                            root.nav-kb = false;
-                            root.go("device", i);
+                    // The devices scroll when the window is too short for
+                    // all of them; the pages below stay put.
+                    Flickable {
+                        vertical-stretch: 1;
+                        min-height: 52px;
+                        content-height: dev-list.preferred-height;
+                        dev-list := VerticalLayout {
+                            width: parent.width;
+                            alignment: start;
+                            spacing: 2px;
+                            for d[i] in root.devices: NavItem {
+                                is-device: true;
+                                device: d;
+                                rail: root.rail-mode;
+                                name: d.short;
+                                full: d.name;
+                                meta: d.offline ? "Off"
+                                    : d.has-battery ? d.percent + " %" + (d.charging ? " · Charging" : d.percent <= root.crit-at ? " · Low" : "")
+                                    : d.kind;
+                                current: root.device-page && root.current == i;
+                                focused: sidebar.has-focus && root.nav-kb && root.nav-focus == i + 1;
+                                crit-at: root.crit-at;
+                                clicked => {
+                                    root.nav-kb = false;
+                                    root.go("device", i);
+                                }
+                            }
                         }
                     }
                     if root.has-lighting: NavItem {
                         icon: Icons.lightbulb;
-                        rail: true;
+                        rail: root.rail-mode;
                         name: "Lighting";
                         current: root.page == "lighting";
                         focused: sidebar.has-focus && root.nav-kb && root.nav-focus == root.devices.length + 1;
@@ -540,7 +610,7 @@ export component MainWindow inherits Window {
                     }
                     if root.unknown.length > 0: NavItem {
                         icon: Icons.cpu;
-                        rail: true;
+                        rail: root.rail-mode;
                         name: "Other devices";
                         count: root.unknown.length;
                         current: root.page == "unknown";
@@ -550,10 +620,9 @@ export component MainWindow inherits Window {
                             root.go("unknown", 0);
                         }
                     }
-                    Rectangle { vertical-stretch: 1; }
                     NavItem {
                         icon: Icons.package;
-                        rail: true;
+                        rail: root.rail-mode;
                         name: "Modules";
                         current: root.page == "modules";
                         focused: sidebar.has-focus && root.nav-kb && root.nav-focus == root.nav-count - 2;
@@ -564,7 +633,7 @@ export component MainWindow inherits Window {
                     }
                     NavItem {
                         icon: Icons.settings-2;
-                        rail: true;
+                        rail: root.rail-mode;
                         name: "Settings";
                         meta: root.update-version != "" ? "Update" : "";
                         current: root.page == "settings";
@@ -573,6 +642,12 @@ export component MainWindow inherits Window {
                             root.nav-kb = false;
                             root.go("settings", 0);
                         }
+                    }
+                    // Open or close the sidebar (not when the window is too
+                    // narrow for it to open).
+                    if !root.narrow: NavToggle {
+                        open: root.nav-open;
+                        clicked => { root.nav-toggle(); }
                     }
                 }
             }
@@ -660,6 +735,7 @@ export component MainWindow inherits Window {
                                     }
                                     if root.service == "ok" && root.page == "home" && root.devices.length > 0: HomePage {
                                         cards: root.home-cards;
+                                        sections: root.home-sections;
                                         summary: root.home-summary;
                                         crit-at: root.crit-at;
                                         open(i) => { root.go("device", i); }
@@ -738,8 +814,9 @@ export component MainWindow inherits Window {
                 }
             }
         }
-        // The merged title bar: the app's name and the caption buttons.
-        if root.merged-title-bar: Text {
+        // The merged title bar: the app's name (in the sidebar when it's
+        // open) and the caption buttons.
+        if root.merged-title-bar && root.rail-mode: Text {
             x: root.rail-w + 16px;
             y: (root.title-h - self.height) / 2;
             text: "OpenPeriph";

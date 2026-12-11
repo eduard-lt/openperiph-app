@@ -112,6 +112,13 @@ export struct DeviceData {
 }
 
 // Home: one card per device (index = its place in the device list).
+// Home: a run of cards of one kind (cards are sorted by section).
+export struct HomeSection {
+    title: string,
+    start: int,
+    count: int,
+}
+
 export struct HomeCard {
     index: int,
     device: DeviceData,

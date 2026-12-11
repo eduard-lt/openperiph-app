@@ -326,8 +326,17 @@ fn run(opts: Options) -> anyhow::Result<()> {
     }
 
     ui.show()?;
-    merge_title_bar(&ui);
     apply_appearance();
+    // The native window appears once the event loop runs: style it then.
+    when_window_ready(ui.as_weak(), 0);
+    let weak = ui.as_weak();
+    ui.on_nav_toggle(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        let open = !ui.get_nav_open();
+        ui.set_nav_open(open);
+        STATE.with(|s| s.borrow_mut().config.sidebar_open = open);
+        save_config();
+    });
     ui.run()?;
     // Closing the window ends the process, threads and all.
     std::process::exit(0);
@@ -900,6 +909,20 @@ fn render_unknown(index: usize) {
     });
 }
 
+/// Merge the title bar and apply the window colours once the native
+/// window exists (tried every 20 ms, for up to 4 s).
+fn when_window_ready(weak: slint::Weak<MainWindow>, tries: u32) {
+    let Some(ui) = weak.upgrade() else { return };
+    if system::window_ready(ui.window()) || tries >= 200 {
+        merge_title_bar(&ui);
+        apply_appearance();
+        return;
+    }
+    slint::Timer::single_shot(Duration::from_millis(20), move || {
+        when_window_ready(weak, tries + 1)
+    });
+}
+
 /// Windows: the title bar becomes part of the window (system.rs ›
 /// merge_title_bar) and the app draws its caption buttons.
 /// `OPENPERIPH_TITLE_PREVIEW=1` draws them anywhere, for screenshots.
@@ -955,6 +978,7 @@ fn apply_appearance() {
         None => ([0xEE, 0xF0, 0xF5], [0x1A, 0x1C, 0x22]),
     };
     system::style_window(ui.window(), dark, caption, text);
+    ui.set_nav_open(config.sidebar_open);
 }
 
 /// Fill the Theme global from Windows' settings and the app's. Returns
