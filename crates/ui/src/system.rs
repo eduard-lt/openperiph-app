@@ -146,6 +146,10 @@ mod win {
     const DWMWA_CAPTION_COLOR: u32 = 35;
     const DWMWA_TEXT_COLOR: u32 = 36;
     const DWMWCP_ROUND: u32 = 2;
+    /// DWMWA_BORDER_COLOR: no border at all (not even the accent colour
+    /// Windows draws when "Show accent colour on title bars and borders"
+    /// is on).
+    const DWMWA_COLOR_NONE: u32 = 0xFFFF_FFFE;
     const ASFW_ANY: u32 = u32::MAX;
 
     fn wide(s: &str) -> Vec<u16> {
@@ -256,6 +260,7 @@ mod win {
         set_attr(h, DWMWA_USE_IMMERSIVE_DARK_MODE, dark as u32);
         set_attr(h, DWMWA_CAPTION_COLOR, colorref(caption));
         set_attr(h, DWMWA_TEXT_COLOR, colorref(text));
+        set_attr(h, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE);
     }
 
     /// Whether the native window exists yet: winit creates it once the
