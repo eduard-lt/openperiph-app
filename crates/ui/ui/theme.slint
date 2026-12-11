@@ -44,6 +44,9 @@ export global Theme {
     in property <bool> has-device-glow;
     in property <color> device-glow;
     out property <color> glow: has-device-glow ? device-glow : accent;
+    // A second lit zone's colour, when it differs from the first.
+    in property <bool> has-device-glow-2;
+    in property <color> device-glow-2;
     out property <bool> glass: look-glass && !high-contrast;
 
     // ---------- Surfaces ----------

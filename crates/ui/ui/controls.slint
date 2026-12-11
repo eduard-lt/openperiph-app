@@ -1019,10 +1019,13 @@ export component Ring {
     in property <int> crit-at: 15;
     // The surface behind the ring, cut around the charging badge.
     in property <color> surface: Theme.mica;
+    // The device page hero (base 120): the level in numbers inside the ring.
+    in property <bool> show-percent;
 
     property <bool> big: root.base >= 64;
+    property <bool> hero: root.base >= 100;
     property <length> size: root.big ? root.base * 1px : root.base * 1px * Theme.ring-scale;
-    property <length> stroke: root.big ? 5px : root.base >= 40 ? 3.5px : 2.5px;
+    property <length> stroke: root.hero ? 8px : root.big ? 5px : root.base >= 40 ? 3.5px : 2.5px;
     property <bool> level-shown: root.has-battery && !root.offline;
     property <float> target: root.level-shown ? Math.clamp(root.percent / 100, 0.0001, 0.9999) : 0;
     property <float> shown: root.target;
@@ -1065,15 +1068,56 @@ export component Ring {
             y: root.c - root.r * cos(root.shown * 360deg);
         }
     }
-    Icon {
+    if root.show-percent && root.level-shown: HorizontalLayout {
+        alignment: center;
+        VerticalLayout {
+            alignment: center;
+            HorizontalLayout {
+                spacing: 1px;
+                Text {
+                    text: root.percent;
+                    font-size: root.size * 0.27;
+                    font-weight: 700;
+                    letter-spacing: -0.03 * root.size * 0.27;
+                    color: root.stale ? Theme.text-3 : Theme.text-1;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: "%";
+                    font-size: root.size * 0.12;
+                    font-weight: 600;
+                    color: Theme.text-2;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+    if !(root.show-percent && root.level-shown): Icon {
         source: root.glyph;
-        size: root.big ? 26px : root.base == 40 ? 16px * Theme.ring-scale : 13px * Theme.ring-scale;
+        size: root.hero ? 44px : root.big ? 26px : root.base == 40 ? 16px * Theme.ring-scale : 13px * Theme.ring-scale;
         tint: root.offline ? Theme.text-3 : Theme.text-2;
         x: (root.size - self.width) / 2;
         y: (root.size - self.height) / 2;
     }
     // The header says "Charging" in words; smaller rings get a green
     // badge with a bolt at the bottom right.
+    // The hero's badge glows instead of cutting into the backdrop.
+    if root.charging && root.level-shown && !root.stale && root.hero: Rectangle {
+        property <length> d: 32px;
+        x: root.size - self.d - 2px;
+        y: root.size - self.d - 2px;
+        width: self.d;
+        height: self.d;
+        border-radius: self.d / 2;
+        background: Theme.high-contrast ? Theme.text-1 : #30D158;
+        drop-shadow-blur: Theme.high-contrast ? 0 : 14px;
+        drop-shadow-color: #30D15880;
+        Icon {
+            source: Icons.zap;
+            size: 17px;
+            tint: Theme.high-contrast ? Theme.mica : #06210F;
+        }
+    }
     if root.charging && root.level-shown && !root.stale && !root.big: Rectangle {
         property <length> d: root.base >= 40 ? 16px : 13px;
         x: root.size - self.d + 3px;

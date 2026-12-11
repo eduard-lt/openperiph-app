@@ -612,16 +612,47 @@ fn render_device_page() {
         ui.set_sections(model(sections));
         ui.set_about(model(model::about(&d)));
         // Glass: the backdrop glows in the device's light colour.
-        let glow = match loaded {
-            Some(Ok(v)) => lighting::glow(v),
-            _ => None,
+        let lit = match loaded {
+            Some(Ok(v)) => lighting::lit_zones(v),
+            _ => vec![],
         };
+        let rgb = |[r, g, b]: [u8; 3]| slint::Color::from_rgb_u8(r, g, b);
         let t = ui.global::<Theme>();
-        t.set_has_device_glow(glow.is_some());
-        if let Some([r, g, b]) = glow {
-            t.set_device_glow(slint::Color::from_rgb_u8(r, g, b));
+        t.set_has_device_glow(!lit.is_empty());
+        if let Some((_, c)) = lit.first() {
+            t.set_device_glow(rgb(*c));
         }
+        // A second glow in another zone's colour, when it differs.
+        let second = lit
+            .iter()
+            .skip(1)
+            .map(|z| z.1)
+            .find(|c| Some(c) != lit.first().map(|z| &z.1));
+        t.set_has_device_glow_2(second.is_some());
+        if let Some(c) = second {
+            t.set_device_glow_2(rgb(c));
+        }
+        ui.set_lit_zones(model(
+            lit.into_iter()
+                .map(|(name, c)| LitZone {
+                    name: zone_label(&name).into(),
+                    color: rgb(c),
+                })
+                .collect(),
+        ));
     });
+}
+
+/// A zone's chip label: its section without a trailing "lighting"
+/// ("Scroll wheel lighting" → "Scroll wheel").
+fn zone_label(section: &str) -> &str {
+    let t = section.trim();
+    let n = t.len();
+    if n > 9 && t[n - 9..].eq_ignore_ascii_case(" lighting") {
+        t[..n - 9].trim_end()
+    } else {
+        t
+    }
 }
 
 /// Only the Profile group (the rows below keep their state and focus).
@@ -1689,6 +1720,14 @@ mod single {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn zone_labels_drop_lighting() {
+        assert_eq!(super::zone_label("Scroll wheel lighting"), "Scroll wheel");
+        assert_eq!(super::zone_label("Logo Lighting"), "Logo");
+        assert_eq!(super::zone_label("Lighting"), "Lighting");
+        assert_eq!(super::zone_label("Underglow"), "Underglow");
+    }
+
     use super::*;
 
     fn gone(id: &str, name: &str) -> Gone {
