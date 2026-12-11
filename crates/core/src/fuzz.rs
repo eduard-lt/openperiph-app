@@ -115,7 +115,7 @@ proptest! {
         if let Ok(v) = Value::parse_for(&kind, &raw) {
             // What the CLI accepts, the service accepts unchanged.
             if let SettingKind::Range { step, min, .. } = kind {
-                prop_assume!(step >= 1 && ((v_int(&v) - min) % step == 0));
+                prop_assume!(step >= 1 && ((v_int(&v) as i128 - min as i128) % step as i128 == 0));
             }
             prop_assert_eq!(v.clone().check_for(&kind).unwrap(), v);
         }
