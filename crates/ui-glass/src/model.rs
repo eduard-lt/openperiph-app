@@ -18,14 +18,14 @@ pub struct ButtonSpot {
 }
 
 /// Basilisk V3 Pro. The picture box is 600 x 460 points; the picture sits in
-/// it at (196, 26), 208 x 418 (the SVG notes how its own units map).
+/// it at (178, 26), 244 x 418 (the SVG notes how its own units map).
 pub const BASILISK: [ButtonSpot; 13] = [
     spot(
         "left",
         "Left click",
         true,
         40.0,
-        (256.0, 113.0),
+        (247.0, 135.0),
         "Left click",
     ),
     spot(
@@ -36,14 +36,14 @@ pub const BASILISK: [ButtonSpot; 13] = [
         (294.0, 108.0),
         "Scroll left",
     ),
-    spot("m5", "Side front", true, 208.0, (211.0, 183.0), "Forward"),
-    spot("m4", "Side back", true, 264.0, (211.0, 223.0), "Back"),
+    spot("m5", "Side front", true, 208.0, (199.0, 183.0), "Forward"),
+    spot("m4", "Side back", true, 264.0, (199.0, 223.0), "Back"),
     spot(
         "clutch",
         "Sensitivity clutch",
         true,
         152.0,
-        (209.0, 145.0),
+        (197.0, 145.0),
         "Sensitivity clutch",
     ),
     spot(
@@ -51,7 +51,7 @@ pub const BASILISK: [ButtonSpot; 13] = [
         "Bottom button",
         true,
         386.0,
-        (300.0, 395.0),
+        (300.0, 387.0),
         "Cycle profiles",
     ),
     spot(
@@ -59,7 +59,7 @@ pub const BASILISK: [ButtonSpot; 13] = [
         "Right click",
         false,
         40.0,
-        (344.0, 113.0),
+        (353.0, 135.0),
         "Right click",
     ),
     spot("up", "Scroll up", false, 92.0, (300.0, 81.0), "Scroll up"),

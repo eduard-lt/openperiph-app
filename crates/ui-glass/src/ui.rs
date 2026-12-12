@@ -25,8 +25,8 @@ const TABS: [&str; 5] = ["Buttons", "Performance", "Lighting", "Power", "Device"
 /// The picture box of the Buttons tab, and where the picture sits in it.
 const BOX: Vec2 = vec2(600.0, 460.0);
 const PICTURE: Rect = Rect {
-    min: vec2(196.0, 26.0),
-    max: vec2(404.0, 444.0),
+    min: vec2(178.0, 26.0),
+    max: vec2(422.0, 444.0),
 };
 const PICKER_W: f32 = 340.0;
 
