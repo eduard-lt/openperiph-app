@@ -16,6 +16,9 @@ use std::time::Duration;
 
 use std::collections::HashMap;
 
+mod buttons;
+use buttons::{Button, Record};
+
 use anyhow::{bail, Result};
 use openperiph_core::clock;
 use openperiph_core::lighting::{self, Effect, Part, Zone};
@@ -47,6 +50,8 @@ struct Model {
     transaction_id: u8,
     dpi_max: i64,
     lights: &'static [Light],
+    /// Buttons that can be mapped (on-board, both layers).
+    buttons: &'static [Button],
 }
 
 const MODELS: &[Model] = &[
@@ -56,6 +61,7 @@ const MODELS: &[Model] = &[
         transaction_id: 0x1F,
         dpi_max: 30_000,
         lights: BASILISK_V3_PRO_LIGHTS,
+        buttons: buttons::BASILISK_V3_PRO_BUTTONS,
     },
     Model {
         product_id: 0x00AB,
@@ -63,6 +69,7 @@ const MODELS: &[Model] = &[
         transaction_id: 0x1F,
         dpi_max: 30_000,
         lights: BASILISK_V3_PRO_LIGHTS,
+        buttons: buttons::BASILISK_V3_PRO_BUTTONS,
     },
 ];
 
@@ -178,6 +185,29 @@ fn stage_number(v: &Value) -> Result<u8> {
 /// Polling rate codes for command 0x00/0x85.
 const POLLING: &[(u8, &str)] = &[(0x08, "125 Hz"), (0x02, "500 Hz"), (0x01, "1000 Hz")];
 
+/// Scroll wheel modes (02/94 reads, 02/14 writes `01 <mode>`).
+const SCROLL_MODES: &[(u8, &str)] = &[(0x00, "Tactile"), (0x01, "Free-spin")];
+const TACTILE: &[&str] = &["Tactile"];
+
+/// The two button layers. Hypershift: what buttons do while the button set
+/// to Hypershift is held.
+const LAYERS: [&str; 2] = ["Standard", "Hypershift"];
+const STANDARD: &[&str] = &["Standard"];
+const HYPERSHIFT: &[&str] = &["Hypershift"];
+
+/// On-board profiles (05/84 reads the active one, 05/04 switches).
+const PROFILE_NAMES: [&str; MAX_PROFILES as usize] = [
+    "Profile 1",
+    "Profile 2",
+    "Profile 3",
+    "Profile 4",
+    "Profile 5",
+];
+
+/// How long a mapping table read stays good: one UI refresh reads all
+/// 25 button rows, which share two table reads.
+const MAPPING_FRESH: Duration = Duration::from_secs(2);
+
 pub struct RazerModule {
     manifest: Manifest,
     /// Time the device needs before its answer is ready (0 in tests).
@@ -191,7 +221,7 @@ impl Default for RazerModule {
                 id: "razer",
                 name: "Razer",
                 description:
-                    "Razer mice: battery, charging, DPI and DPI stages, polling rate, lighting",
+                    "Razer mice: battery, DPI and stages, polling rate, scroll modes, Hypershift buttons, power, lighting",
                 hid: vec![HidFilter {
                     vendor_id: Some(VENDOR),
                     usage_page: Some(0x0001),
@@ -245,6 +275,8 @@ impl Module for RazerModule {
                 stages: STAGE_DEFAULTS,
                 profile: None,
                 profiles_supported: true,
+                layer: 0,
+                mappings: HashMap::new(),
             }));
         }
         Ok(out)
@@ -267,6 +299,11 @@ struct Mouse {
     profile: Option<u8>,
     /// False once the mouse said it has no profile command.
     profiles_supported: bool,
+    /// The button layer shown (0 Standard, 1 Hypershift): only picks which
+    /// rows the UI shows, nothing on the mouse.
+    layer: u8,
+    /// Mapping tables by (profile, layer), with when they were read.
+    mappings: HashMap<(u8, u8), (Duration, HashMap<u8, Record>)>,
 }
 
 /// Build a request; `buf[0]` is the (unused) report id.
@@ -395,6 +432,73 @@ impl Mouse {
         Ok(())
     }
 
+    /// The mapping table of one layer of a profile, by button id. Reads
+    /// pages until one comes back short of a full page.
+    fn mapping_table(&mut self, profile: u8, layer: u8) -> Result<HashMap<u8, Record>> {
+        if let Some((at, table)) = self.mappings.get(&(profile, layer)) {
+            if clock::now().saturating_sub(*at) < MAPPING_FRESH {
+                return Ok(table.clone());
+            }
+        }
+        let mut table = HashMap::new();
+        let mut offset = 0u8;
+        for _ in 0..4 {
+            let a = self.command(0x02, 0x8E, 0x50, &[profile, layer, offset])?;
+            let page = buttons::parse_page(&a);
+            let n = page.len();
+            table.extend(page);
+            if n < buttons::PER_PAGE {
+                break;
+            }
+            offset += n as u8;
+        }
+        self.mappings
+            .insert((profile, layer), (clock::now(), table.clone()));
+        Ok(table)
+    }
+
+    /// A button setting: (button id, layer).
+    fn button(&self, id: &str) -> Option<(u8, u8)> {
+        self.model.buttons.iter().find_map(|b| {
+            if b.standard == Some(id) {
+                Some((b.id, 0))
+            } else if b.hypershift == id {
+                Some((b.id, 1))
+            } else {
+                None
+            }
+        })
+    }
+
+    fn get_button(&mut self, button: u8, layer: u8) -> Result<Value> {
+        let profile = self.refresh_profile();
+        let table = self.mapping_table(profile, layer)?;
+        let label = match table.get(&button) {
+            Some(r) => r.label(),
+            // Not listed: the mouse has nothing assigned.
+            None => buttons::DISABLED,
+        };
+        Ok(Value::Text(label.into()))
+    }
+
+    fn set_button(&mut self, button: u8, layer: u8, value: Value) -> Result<()> {
+        let Value::Text(label) = value else {
+            bail!("expected an action, not {value}");
+        };
+        if !buttons::options().contains(&label) {
+            bail!("unknown action '{label}'");
+        }
+        let profile = self.refresh_profile();
+        let Some(args) = buttons::write_args(profile, button, layer, &label) else {
+            // Other: keep what is there.
+            return Ok(());
+        };
+        self.command(0x02, 0x0C, args.len() as u8, &args)?;
+        // Read the table again next time: the mouse is the reference.
+        self.mappings.remove(&(profile, layer));
+        Ok(())
+    }
+
     /// The lighting zone a setting belongs to.
     fn light(&self, id: &str) -> Option<(u8, Part)> {
         self.model
@@ -502,8 +606,9 @@ impl Device for Mouse {
     /// Pro: nothing arrives), so the service re-reads DPI while you're active.
     ///
     /// The button also moves the current stage, so that is watched too.
+    /// The profile button switches on-board profile on the mouse itself.
     fn watched(&self) -> &'static [&'static str] {
-        &["dpi", "dpi_stage"]
+        &["dpi", "dpi_stage", "onboard_profile"]
     }
 
     fn info(&self) -> &DeviceInfo {
@@ -529,13 +634,25 @@ impl Device for Mouse {
         // Profiles are put back in this order, and a current stage write
         // moves the DPI to that stage's: so DPI comes after the stages here,
         // and `order` still shows it first in the window.
-        let mut all = vec![SettingDescriptor::new(
-            "dpi_stages",
-            "DPI stages",
-            SettingKind::Choice(STAGE_NAMES.iter().map(|n| n.to_string()).collect()),
-        )
-        .section("Sensor")
-        .describe("The DPI button steps through these")];
+        let mut all = vec![
+            // First, so applying a saved profile switches on-board profile
+            // before it writes button mappings into it.
+            SettingDescriptor::new(
+                "onboard_profile",
+                "On-board profile",
+                SettingKind::Choice(PROFILE_NAMES.iter().map(|n| n.to_string()).collect()),
+            )
+            .section("On-board profiles")
+            .describe("Stored in the mouse; buttons and DPI follow the profile in use")
+            .icon("save"),
+            SettingDescriptor::new(
+                "dpi_stages",
+                "DPI stages",
+                SettingKind::Choice(STAGE_NAMES.iter().map(|n| n.to_string()).collect()),
+            )
+            .section("Sensor")
+            .describe("The DPI button steps through these"),
+        ];
         for (i, (id, label)) in STAGE_IDS.iter().zip(STAGE_LABELS).enumerate() {
             let mut s = SettingDescriptor::new(
                 id,
@@ -584,6 +701,77 @@ impl Device for Mouse {
             .section("Sensor")
             .describe("Higher is smoother and uses more battery")
             .icon("activity"),
+            SettingDescriptor::new(
+                "scroll_mode",
+                "Scrolling mode",
+                SettingKind::Choice(SCROLL_MODES.iter().map(|m| m.1.to_string()).collect()),
+            )
+            .section("Scroll wheel")
+            .describe("Tactile steps for precision, Free-spin for speed")
+            .icon("mouse"),
+            SettingDescriptor::new("smart_reel", "Smart-Reel", SettingKind::Toggle)
+                .section("Scroll wheel")
+                .describe("Spins free when you flick the wheel, back to steps when it stops")
+                .shown_when("scroll_mode", TACTILE),
+            SettingDescriptor::new(
+                "scroll_acceleration",
+                "Scroll acceleration",
+                SettingKind::Toggle,
+            )
+            .section("Scroll wheel")
+            .describe("Scrolls further the faster you turn the wheel"),
+            SettingDescriptor::new(
+                "button_layer",
+                "Layer",
+                SettingKind::Choice(LAYERS.iter().map(|l| l.to_string()).collect()),
+            )
+            .section("Buttons")
+            .describe("Hypershift: what buttons do while the Hypershift button is held"),
+        ]);
+        let actions = buttons::options();
+        for b in self.model.buttons {
+            if let Some(id) = b.standard {
+                all.push(
+                    SettingDescriptor::new(id, b.label, SettingKind::Choice(actions.clone()))
+                        .section("Buttons")
+                        .shown_when("button_layer", STANDARD),
+                );
+            }
+        }
+        for b in self.model.buttons {
+            all.push(
+                SettingDescriptor::new(b.hypershift, b.label, SettingKind::Choice(actions.clone()))
+                    .section("Buttons")
+                    .shown_when("button_layer", HYPERSHIFT),
+            );
+        }
+        all.extend([
+            SettingDescriptor::new(
+                "sleep_after",
+                "Sleep after",
+                SettingKind::Range {
+                    min: 1,
+                    max: 15,
+                    step: 1,
+                },
+            )
+            .section("Power")
+            .unit("min")
+            .describe("Wireless: the mouse sleeps when idle this long")
+            .icon("moon"),
+            SettingDescriptor::new(
+                "low_power_below",
+                "Low power mode below",
+                SettingKind::Range {
+                    min: 5,
+                    max: 100,
+                    step: 5,
+                },
+            )
+            .section("Power")
+            .unit("%")
+            .describe("Wireless: dims and saves power when the battery is under this")
+            .icon("battery-low"),
         ]);
         all.extend(lights);
         all
@@ -593,7 +781,38 @@ impl Device for Mouse {
         if let Some((led, part)) = self.light(id) {
             return self.get_light(led, part);
         }
+        if let Some((button, layer)) = self.button(id) {
+            return self.get_button(button, layer);
+        }
         match id {
+            "onboard_profile" => Ok(Value::Text(
+                PROFILE_NAMES[self.refresh_profile() as usize - 1].into(),
+            )),
+            "scroll_mode" => {
+                let code = self.command(0x02, 0x94, 0x02, &[VARSTORE])?[1];
+                match SCROLL_MODES.iter().find(|m| m.0 == code) {
+                    Some(m) => Ok(Value::Text(m.1.into())),
+                    None => bail!("unknown scroll mode {code:#04x}"),
+                }
+            }
+            "smart_reel" => Ok(Value::Bool(
+                self.command(0x02, 0x97, 0x02, &[VARSTORE])?[1] != 0,
+            )),
+            "scroll_acceleration" => Ok(Value::Bool(
+                self.command(0x02, 0x96, 0x02, &[VARSTORE])?[1] != 0,
+            )),
+            "button_layer" => Ok(Value::Text(LAYERS[self.layer as usize].into())),
+            "sleep_after" => {
+                let a = self.command(0x07, 0x83, 0x02, &[])?;
+                let secs = u16::from_be_bytes([a[0], a[1]]) as i64;
+                Ok(Value::Int(((secs + 30) / 60).clamp(1, 15)))
+            }
+            "low_power_below" => {
+                let b = self.command(0x07, 0x81, 0x01, &[])?[0] as i64;
+                // Nearest 5 %, as the slider steps.
+                let p = (b * 100 + 127) / 255;
+                Ok(Value::Int(((p + 2) / 5 * 5).clamp(5, 100)))
+            }
             "dpi" => Ok(Value::Int(self.dpi()? as i64)),
             "dpi_stages" => Ok(Value::Text(
                 STAGE_NAMES[self.read_stages()?.count as usize - 1].into(),
@@ -620,7 +839,44 @@ impl Device for Mouse {
         if let Some((led, part)) = self.light(id) {
             return self.set_light(led, part, value);
         }
+        if let Some((button, layer)) = self.button(id) {
+            return self.set_button(button, layer, value);
+        }
         match (id, value) {
+            ("onboard_profile", Value::Text(t)) => {
+                let Some(i) = PROFILE_NAMES.iter().position(|n| *n == t) else {
+                    bail!("unknown on-board profile '{t}'");
+                };
+                self.command(0x05, 0x04, 0x01, &[i as u8 + 1])
+                    .map_err(|e| anyhow::anyhow!("the mouse has no {t} ({e})"))?;
+                self.profile = Some(i as u8 + 1);
+            }
+            ("scroll_mode", Value::Text(t)) => {
+                let Some(m) = SCROLL_MODES.iter().find(|m| m.1.eq_ignore_ascii_case(&t)) else {
+                    bail!("unknown scroll mode '{t}'");
+                };
+                self.command(0x02, 0x14, 0x02, &[VARSTORE, m.0])?;
+            }
+            ("smart_reel", Value::Bool(on)) => {
+                self.command(0x02, 0x17, 0x02, &[VARSTORE, on as u8])?;
+            }
+            ("scroll_acceleration", Value::Bool(on)) => {
+                self.command(0x02, 0x16, 0x02, &[VARSTORE, on as u8])?;
+            }
+            ("button_layer", Value::Text(t)) => {
+                let Some(i) = LAYERS.iter().position(|l| *l == t) else {
+                    bail!("unknown layer '{t}'");
+                };
+                self.layer = i as u8;
+            }
+            ("sleep_after", Value::Int(min)) => {
+                let [hi, lo] = ((min.clamp(1, 15) * 60) as u16).to_be_bytes();
+                self.command(0x07, 0x03, 0x02, &[hi, lo])?;
+            }
+            ("low_power_below", Value::Int(p)) => {
+                let b = (p.clamp(5, 100) * 255 + 50) / 100;
+                self.command(0x07, 0x01, 0x01, &[b as u8])?;
+            }
             ("dpi", Value::Int(v)) => {
                 self.refresh_profile();
                 self.write_dpi(v.clamp(100, self.model.dpi_max) as u16)?;
@@ -817,6 +1073,17 @@ mod tests {
             .is_err());
     }
 
+    /// Settings added after the fixtures were recorded.
+    const NEWER: &[&str] = &[
+        "onboard_profile",
+        "scroll_mode",
+        "smart_reel",
+        "scroll_acceleration",
+        "button_layer",
+        "sleep_after",
+        "low_power_below",
+    ];
+
     #[test]
     fn real_capture_with_dpi_stages() {
         // `openperiph capture 1532:00ab` (2026-12-09): five stages, the
@@ -831,6 +1098,10 @@ mod tests {
         ids.retain(|id| *id != "dpi");
         ids.insert(0, "dpi");
         for id in ids {
+            // Recorded before these settings existed.
+            if NEWER.contains(&id) || id.starts_with("btn_") || id.starts_with("hs_") {
+                continue;
+            }
             let v = m.get(id).unwrap();
             let want = match id {
                 "dpi" => Value::Int(2200),
@@ -1073,10 +1344,16 @@ mod tests {
     #[test]
     fn three_lighting_zones_with_effect_colour_and_brightness() {
         let m = mouse("");
-        let ids: Vec<_> = m.settings().iter().map(|s| s.id).collect();
+        let ids: Vec<_> = m
+            .settings()
+            .iter()
+            .map(|s| s.id)
+            .filter(|id| !id.starts_with("btn_") && !id.starts_with("hs_"))
+            .collect();
         assert_eq!(
             ids,
             [
+                "onboard_profile",
                 "dpi_stages",
                 "dpi_stage_1",
                 "dpi_stage_2",
@@ -1086,6 +1363,12 @@ mod tests {
                 "dpi_stage",
                 "dpi",
                 "polling_rate",
+                "scroll_mode",
+                "smart_reel",
+                "scroll_acceleration",
+                "button_layer",
+                "sleep_after",
+                "low_power_below",
                 "logo_effect",
                 "logo_color",
                 "logo_brightness",
@@ -1176,6 +1459,195 @@ mod tests {
         m.set("logo_color", Value::Color([0x12, 0x34, 0x56]))
             .unwrap();
         m.set("logo_effect", Value::Text("Static".into())).unwrap();
+    }
+
+    #[test]
+    fn scroll_wheel_settings() {
+        let mut m = mouse(
+            &[
+                exchange(0x02, 0x94, 0x02, &[VARSTORE], STATUS_OK, &[VARSTORE, 0x00]),
+                exchange(0x02, 0x14, 0x02, &[VARSTORE, 0x01], STATUS_OK, &[]),
+                exchange(0x02, 0x97, 0x02, &[VARSTORE], STATUS_OK, &[VARSTORE, 0x01]),
+                exchange(0x02, 0x17, 0x02, &[VARSTORE, 0x00], STATUS_OK, &[]),
+                exchange(0x02, 0x96, 0x02, &[VARSTORE], STATUS_OK, &[VARSTORE, 0x00]),
+                exchange(0x02, 0x16, 0x02, &[VARSTORE, 0x01], STATUS_OK, &[]),
+            ]
+            .concat(),
+        );
+        assert_eq!(m.get("scroll_mode").unwrap(), Value::Text("Tactile".into()));
+        m.set("scroll_mode", Value::Text("Free-spin".into()))
+            .unwrap();
+        assert_eq!(m.get("smart_reel").unwrap(), Value::Bool(true));
+        m.set("smart_reel", Value::Bool(false)).unwrap();
+        assert_eq!(m.get("scroll_acceleration").unwrap(), Value::Bool(false));
+        m.set("scroll_acceleration", Value::Bool(true)).unwrap();
+        // Smart-Reel only matters in Tactile.
+        let s = m.settings();
+        let reel = s.iter().find(|s| s.id == "smart_reel").unwrap();
+        assert_eq!(reel.shown_when.as_ref().unwrap().values, TACTILE);
+    }
+
+    #[test]
+    fn power_settings() {
+        let mut m = mouse(
+            &[
+                // 300 s = 5 min.
+                exchange(0x07, 0x83, 0x02, &[], STATUS_OK, &[0x01, 0x2C]),
+                exchange(0x07, 0x03, 0x02, &[0x03, 0x84], STATUS_OK, &[]),
+                // 0x4D = 30 %.
+                exchange(0x07, 0x81, 0x01, &[], STATUS_OK, &[0x4D]),
+                exchange(0x07, 0x01, 0x01, &[0x73], STATUS_OK, &[]),
+            ]
+            .concat(),
+        );
+        assert_eq!(m.get("sleep_after").unwrap(), Value::Int(5));
+        m.set("sleep_after", Value::Int(15)).unwrap();
+        assert_eq!(m.get("low_power_below").unwrap(), Value::Int(30));
+        // 45 % = 0x73.
+        m.set("low_power_below", Value::Int(45)).unwrap();
+    }
+
+    #[test]
+    fn onboard_profile() {
+        let mut m = mouse(
+            &[
+                exchange(0x05, 0x84, 0x01, &[0], STATUS_OK, &[0x02]),
+                exchange(0x05, 0x04, 0x01, &[0x01], STATUS_OK, &[]),
+                exchange(0x05, 0x04, 0x01, &[0x04], STATUS_FAILED, &[]),
+            ]
+            .concat(),
+        );
+        assert_eq!(
+            m.get("onboard_profile").unwrap(),
+            Value::Text("Profile 2".into())
+        );
+        m.set("onboard_profile", Value::Text("Profile 1".into()))
+            .unwrap();
+        let err = m
+            .set("onboard_profile", Value::Text("Profile 4".into()))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("no Profile 4"), "{err}");
+    }
+
+    /// One mapping page: header, then records 8 bytes apart.
+    fn mapping_page(profile: u8, layer: u8, offset: u8, recs: &[&[u8]]) -> Vec<u8> {
+        let mut p = vec![profile, layer, offset];
+        for r in recs {
+            let mut r = r.to_vec();
+            r.resize(r.len().max(8), 0);
+            p.extend(r);
+        }
+        p
+    }
+
+    #[test]
+    fn buttons_in_both_layers() {
+        // Profile 2, as Synapse left it: nine records on the first page,
+        // four on the second.
+        let standard_1: &[&[u8]] = &[
+            &[0x01, 0x01, 0x01, 0x01],
+            &[0x02, 0x01, 0x01, 0x02],
+            &[0x03, 0x01, 0x01, 0x03],
+            &[0x04, 0x01, 0x01, 0x04],
+            &[0x05, 0x01, 0x01, 0x05],
+            &[0x09, 0x01, 0x01, 0x09],
+            &[0x0A, 0x01, 0x01, 0x0A],
+            &[0x0E, 0x07, 0x01, 0x04],
+            &[0x0F, 0x06, 0x05, 0x05, 0x01, 0x90, 0x01, 0x90],
+        ];
+        let standard_2: &[&[u8]] = &[
+            &[0x34, 0x0E, 0x03, 0x68, 0x00, 0x14],
+            &[0x35, 0x0E, 0x03, 0x69, 0x00, 0x14],
+            &[0x60, 0x06, 0x01, 0x06],
+            &[0x6A, 0x12, 0x01, 0x01],
+        ];
+        let p1 = mapping_page(2, 0, 0, standard_1);
+        let p2 = mapping_page(2, 0, 9, standard_2);
+        let h1 = mapping_page(2, 1, 0, &[&[0x05, 0x02, 0x02, 0x08, 0x07]]);
+        let mut req = [0u8; 80];
+        req[..3].copy_from_slice(&[2, 0, 0]);
+        let fixture = [
+            exchange(0x05, 0x84, 0x01, &[0], STATUS_OK, &[0x02]),
+            exchange(0x02, 0x8E, 0x50, &[2, 0, 0], STATUS_OK, &p1),
+            exchange(0x02, 0x8E, 0x50, &[2, 0, 9], STATUS_OK, &p2),
+            // Later reads come from the table read just now.
+            exchange(0x05, 0x84, 0x01, &[0], STATUS_OK, &[0x02]),
+            exchange(0x05, 0x84, 0x01, &[0], STATUS_OK, &[0x02]),
+            // Hypershift layer: only button 5 is set (Win+D).
+            exchange(0x05, 0x84, 0x01, &[0], STATUS_OK, &[0x02]),
+            exchange(0x02, 0x8E, 0x50, &[2, 1, 0], STATUS_OK, &h1),
+            exchange(0x05, 0x84, 0x01, &[0], STATUS_OK, &[0x02]),
+            // Hypershift + DPI button = next track.
+            exchange(0x05, 0x84, 0x01, &[0], STATUS_OK, &[0x02]),
+            exchange(
+                0x02,
+                0x0C,
+                0x07,
+                &[2, 0x60, 1, 0x0A, 0x02, 0x00, 0xB5],
+                STATUS_OK,
+                &[],
+            ),
+            // Disable the profile button in the Standard layer.
+            exchange(0x05, 0x84, 0x01, &[0], STATUS_OK, &[0x02]),
+            exchange(0x02, 0x0C, 0x03, &[2, 0x0E, 0], STATUS_OK, &[]),
+        ]
+        .concat();
+        let mut m = mouse(&fixture);
+        assert_eq!(
+            m.get("btn_tilt_left").unwrap(),
+            Value::Text("Scroll left".into())
+        );
+        assert_eq!(
+            m.get("btn_scroll_mode").unwrap(),
+            Value::Text("Switch scroll mode".into())
+        );
+        assert_eq!(
+            m.get("btn_clutch").unwrap(),
+            Value::Text("Sensitivity clutch".into())
+        );
+        assert_eq!(
+            m.get("hs_forward").unwrap(),
+            Value::Text("Show desktop (Win+D)".into())
+        );
+        assert_eq!(
+            m.get("hs_dpi").unwrap(),
+            Value::Text(buttons::DISABLED.into())
+        );
+        m.set("hs_dpi", Value::Text("Next track".into())).unwrap();
+        m.set("btn_profile", Value::Text(buttons::DISABLED.into()))
+            .unwrap();
+        assert!(m.set("btn_profile", Value::Text("Fly".into())).is_err());
+    }
+
+    #[test]
+    fn layer_picks_which_button_rows_show() {
+        let mut m = mouse("");
+        let s = m.settings();
+        let shown = |layer: &str| -> Vec<&str> {
+            s.iter()
+                .filter(|d| {
+                    d.shown_when
+                        .as_ref()
+                        .is_some_and(|w| w.setting == "button_layer" && w.values.contains(&layer))
+                })
+                .map(|d| d.id)
+                .collect()
+        };
+        // Left click can't be changed in the Standard layer.
+        assert_eq!(shown("Standard").len(), 12);
+        assert!(!shown("Standard").contains(&"btn_left"));
+        assert_eq!(shown("Hypershift").len(), 13);
+        assert_eq!(
+            m.get("button_layer").unwrap(),
+            Value::Text("Standard".into())
+        );
+        m.set("button_layer", Value::Text("Hypershift".into()))
+            .unwrap();
+        assert_eq!(
+            m.get("button_layer").unwrap(),
+            Value::Text("Hypershift".into())
+        );
     }
 
     #[test]
