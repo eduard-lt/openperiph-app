@@ -44,12 +44,10 @@ export global Theme {
     in property <bool> has-device-glow;
     in property <color> device-glow;
     out property <color> glow: has-device-glow ? device-glow : accent;
-    // The backdrop (test drive): the first lit keyboard's and mouse's
-    // colours, whatever page is shown.
-    in property <bool> has-keyboard-glow;
-    in property <color> keyboard-glow;
-    in property <bool> has-mouse-glow;
-    in property <color> mouse-glow;
+    // The backdrop: each lit device's colour (keyboards, mice, headsets,
+    // then the rest), whatever page is shown. Laid out by how many there
+    // are (main.slint › GlowField).
+    in property <[color]> glows;
     // A second lit zone's colour, when it differs from the first.
     in property <bool> has-device-glow-2;
     in property <color> device-glow-2;

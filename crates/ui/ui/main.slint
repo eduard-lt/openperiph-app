@@ -183,6 +183,47 @@ component NavItem {
     if root.focused: FocusRing { width: 100%; height: 100%; }
 }
 
+// The backdrop's glows, one per lit device, placed by how many there are:
+//   1: top right
+//   2: top right and bottom left (opposite corners)
+//   3: top right, top left, and bottom centre (a triangle)
+//   4+: the four corners (the first four lit devices)
+// Each is a large soft radial; the more there are, the smaller and softer
+// each one, so the whole stays as bright. Nothing lit: the accent, quiet,
+// top right.
+component GlowField {
+    in property <float> strength: 1;
+    property <int> n: min(Theme.glows.length, 4);
+    property <length> big: max(root.width, root.height);
+    property <length> size: root.big * (root.n <= 2 ? 1.3 : root.n == 3 ? 1.1 : 0.95);
+    property <float> each: root.strength * (root.n <= 1 ? 1 : root.n == 2 ? 0.9 : root.n == 3 ? 0.8 : 0.7);
+    pure function gx(i: int) -> float {
+        if root.n == 3 { return i == 0 ? 0.9 : i == 1 ? 0.08 : 0.5; }
+        if root.n >= 4 { return i == 0 ? 0.92 : i == 1 ? 0.08 : i == 2 ? 0.08 : 0.92; }
+        return i == 0 ? 0.88 : 0.08;
+    }
+    pure function gy(i: int) -> float {
+        if root.n == 3 { return i == 2 ? 1.08 : -0.02; }
+        if root.n >= 4 { return i <= 1 ? -0.02 : 1.02; }
+        return i == 0 ? -0.02 : 1.02;
+    }
+    if root.n == 0: Rectangle {
+        width: root.size;
+        height: root.size;
+        x: root.width * 0.88 - self.width / 2;
+        y: -self.height * 0.4;
+        background: @radial-gradient(circle, Theme.accent.with-alpha(0.2 * root.strength) 0%, Theme.accent.with-alpha(0.05 * root.strength) 45%, Theme.accent.with-alpha(0) 68%);
+    }
+    for c[i] in Theme.glows: Rectangle {
+        visible: i < 4;
+        width: root.size;
+        height: root.size;
+        x: root.width * root.gx(i) - self.width / 2;
+        y: root.height * root.gy(i) - self.height / 2;
+        background: @radial-gradient(circle, c.with-alpha(0.42 * root.each) 0%, c.with-alpha(0.22 * root.each) 24%, c.with-alpha(0.06 * root.each) 48%, c.with-alpha(0) 68%);
+    }
+}
+
 // The sidebar's foot: opens it to names and levels, or closes it to the
 // rail. A chevron that points the way it will move.
 component NavToggle {
@@ -426,47 +467,28 @@ export component MainWindow inherits Window {
             }
             reject
         }
-        // Lit by your gear (test drive, 2026-12-11): the keyboard's light
-        // from the top right, a little softer, and the mouse's from the top
-        // left, on every page. Glass shows it through its panels; Clear
-        // keeps a faint wash. Neither lit: the accent, quieter. The only
-        // decoration in the app, and it carries meaning.
+        // Lit by your gear: one glow per lit device, arranged by how many
+        // there are (GlowField). Glass shows it through its panels; Clear
+        // keeps a faint wash at the top of the page. Nothing lit: the
+        // accent, quieter. The only decoration in the app, and it carries
+        // meaning.
         if !Theme.high-contrast: Rectangle {
-            property <float> k: (Theme.glass ? 1 : 0.45) * (Theme.dark ? 1 : 0.8);
-            property <bool> any: Theme.has-keyboard-glow || Theme.has-mouse-glow;
-            property <color> right: Theme.has-keyboard-glow ? Theme.keyboard-glow : Theme.accent;
-            property <color> left: Theme.has-mouse-glow ? Theme.mouse-glow : Theme.accent;
-            property <float> kr: self.k * (Theme.has-keyboard-glow ? 0.75 : self.any ? 0 : 0.5);
-            property <float> kl: self.k * (Theme.has-mouse-glow ? 1 : self.any ? 0 : 0.35);
             x: 0;
             y: 0;
             width: root.width;
             height: root.height;
             clip: true;
-            // The keyboard, top right.
-            Rectangle {
-                width: max(root.width, root.height) * 1.3;
-                height: self.width;
-                x: root.width * 0.85 - self.width / 2;
-                y: -self.height * 0.38;
-                background: @radial-gradient(circle, parent.right.with-alpha(0.42 * parent.kr) 0%, parent.right.with-alpha(0.22 * parent.kr) 24%, parent.right.with-alpha(0.06 * parent.kr) 48%, parent.right.with-alpha(0) 68%);
-                animate background { duration: Theme.fast; }
-            }
-            // The mouse, top left.
-            Rectangle {
-                width: max(root.width, root.height) * 1.3;
-                height: self.width;
-                x: root.width * 0.12 - self.width / 2;
-                y: -self.height * 0.38;
-                background: @radial-gradient(circle, parent.left.with-alpha(0.42 * parent.kl) 0%, parent.left.with-alpha(0.22 * parent.kl) 24%, parent.left.with-alpha(0.06 * parent.kl) 48%, parent.left.with-alpha(0) 68%);
-                animate background { duration: Theme.fast; }
+            GlowField {
+                width: root.width;
+                height: root.height;
+                strength: (Theme.glass ? 1 : 0.45) * (Theme.dark ? 1 : 0.8);
             }
             // A soft vignette at the bottom, so the light reads as coming
             // from the gear above rather than a flat tint.
             Rectangle {
                 y: root.height * 0.55;
                 height: root.height * 0.45;
-                background: @linear-gradient(180deg, Theme.mica.with-alpha(0) 0%, Theme.mica.with-alpha(Theme.dark ? 0.55 : 0.35) 100%);
+                background: @linear-gradient(180deg, Theme.mica.with-alpha(0) 0%, Theme.mica.with-alpha((Theme.dark ? 0.55 : 0.35) * (Theme.glows.length >= 2 ? 0.4 : 1)) 100%);
             }
         }
         // The mouse's back button, anywhere a control doesn't take it.
@@ -679,23 +701,13 @@ export component MainWindow inherits Window {
                     clip: true;
                     accessible-role: none;
 
-                    // Clear: a faint wash of the keyboard's light (right)
-                    // and the mouse's (left) at the top of the solid page.
-                    if !Theme.glass && Theme.has-keyboard-glow && !Theme.high-contrast: Rectangle {
-                        width: max(parent.width, 900px) * 1.1;
-                        height: self.width * 0.6;
-                        x: parent.width * 0.85 - self.width / 2;
-                        y: -self.height * 0.45;
-                        background: @radial-gradient(circle, Theme.keyboard-glow.with-alpha(Theme.dark ? 0.12 : 0.08) 0%, Theme.keyboard-glow.with-alpha(Theme.dark ? 0.04 : 0.025) 40%, Theme.keyboard-glow.with-alpha(0) 70%);
-                        animate background { duration: Theme.fast; }
-                    }
-                    if !Theme.glass && Theme.has-mouse-glow && !Theme.high-contrast: Rectangle {
-                        width: max(parent.width, 900px) * 1.1;
-                        height: self.width * 0.6;
-                        x: parent.width * 0.1 - self.width / 2;
-                        y: -self.height * 0.45;
-                        background: @radial-gradient(circle, Theme.mouse-glow.with-alpha(Theme.dark ? 0.16 : 0.11) 0%, Theme.mouse-glow.with-alpha(Theme.dark ? 0.05 : 0.035) 40%, Theme.mouse-glow.with-alpha(0) 70%);
-                        animate background { duration: Theme.fast; }
+                    // Clear: the same glows, faint, over the solid page.
+                    if !Theme.glass && Theme.glows.length > 0 && !Theme.high-contrast: GlowField {
+                        x: -root.rail-w;
+                        y: -root.title-h;
+                        width: root.width;
+                        height: root.height;
+                        strength: Theme.dark ? 0.32 : 0.22;
                     }
 
                     scroller := Flickable {
