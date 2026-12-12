@@ -520,7 +520,7 @@ impl Window {
             if let Some(img) = self.mouse {
                 p.image(pic, 0.0, img, rect(0.0, 0.0, 1.0, 1.0), Color::WHITE);
             }
-            let logo = Rect::from_center_size(at(vec2(300.0, 330.0)), vec2(26.0, 26.0) * scale);
+            let logo = Rect::from_center_size(at(vec2(310.0, 328.0)), vec2(24.0, 24.0) * scale);
             p.shadow(logo, Corner::Capsule, 14.0 * scale, accent.alpha(0.9));
             p.fill(
                 logo.shrink(7.0 * scale),
@@ -1149,7 +1149,7 @@ pub fn shots(mut app: Window, dir: &str) -> Result<(), String> {
         hl.step(app, 1.0 / 60.0, &[Event::PointerUp]);
         hl.settle(app, 1.0);
     };
-    click(&mut hl, &mut app, vec2(420.0, 470.0));
+    click(&mut hl, &mut app, vec2(420.0, 334.0));
     click(&mut hl, &mut app, vec2(1000.0, 358.0));
     click(&mut hl, &mut app, vec2(1150.0, 296.0));
     shot(&mut hl, &mut app, "2-picker")?;
