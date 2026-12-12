@@ -20,6 +20,18 @@
 //! volume stage, so it can't be used to check this setting. Checked on the
 //! 22a1 with recordings and in Discord on 2026-12-02. We show it as 0..=100 %
 //! and snap to the nearest level.
+//!
+//! The options SteelSeries GG shows for the headset (equalizer, mute light
+//! brightness, Bluetooth on power-up, what a Bluetooth call does to game
+//! audio) and the volume limiter are single writes too, also from
+//! HeadsetControl, and none of them can be read back.
+//!
+//! Equalizer: `33` followed by 10 band bytes, each 0x14 (20) + gain in dB,
+//! -10..=+10, and a 0 terminator. The presets are GG's Flat, Bass, Focus and
+//! Smiley curves rounded to whole dB. The custom curve is kept apart from the
+//! presets, so picking a preset and then Custom again brings it back, and a
+//! band only goes to the headset while Custom is picked (a profile can then
+//! apply the bands in any order without undoing the preset).
 
 use std::collections::HashMap;
 
@@ -93,8 +105,13 @@ const CMD_SAVE: u8 = 0x09;
 const CMD_SETTINGS: u8 = 0x20;
 const CMD_MIC_VOLUME: u8 = 0x37;
 const CMD_SIDETONE: u8 = 0x39;
+const CMD_EQUALIZER: u8 = 0x33;
+const CMD_VOLUME_LIMITER: u8 = 0x3A;
 const CMD_AUTO_OFF: u8 = 0xA3;
+const CMD_MUTE_LIGHT: u8 = 0xAE;
 const CMD_STATUS: u8 = 0xB0;
+const CMD_BT_ON_POWER: u8 = 0xB2;
+const CMD_BT_CALL: u8 = 0xB3;
 
 /// Status byte 3: 0x00 headset off (other bytes are then stale),
 /// 0x01 or 0x02 charging, 0x03 on battery.
@@ -112,6 +129,56 @@ const AUTO_OFF: &[(&str, u8)] = &[
     ("30 min", 30),
     ("60 min", 60),
 ];
+/// Mute light brightness, sent as its index (0 = off .. 3).
+const MUTE_LIGHT: &[&str] = &["Off", "Low", "Medium", "High"];
+/// What a Bluetooth call does to game audio, sent as its index.
+const BT_CALL: &[&str] = &["Nothing", "Lower by 12 dB", "Mute"];
+
+/// The equalizer bands: setting id, label (centre frequency).
+const EQ_BANDS: [(&str, &str); 10] = [
+    ("eq_32", "32 Hz"),
+    ("eq_64", "64 Hz"),
+    ("eq_125", "125 Hz"),
+    ("eq_250", "250 Hz"),
+    ("eq_500", "500 Hz"),
+    ("eq_1k", "1 kHz"),
+    ("eq_2k", "2 kHz"),
+    ("eq_4k", "4 kHz"),
+    ("eq_8k", "8 kHz"),
+    ("eq_16k", "16 kHz"),
+];
+const EQ_MAX_DB: i64 = 10;
+/// Band byte for 0 dB.
+const EQ_BASELINE: i64 = 0x14;
+const EQ_CUSTOM: &str = "Custom";
+/// GG's presets, rounded to whole dB (the headset takes whole steps).
+const EQ_PRESETS: &[(&str, [i8; 10])] = &[
+    ("Flat", [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+    ("Bass", [4, 6, 4, 1, -2, -2, -1, -1, -1, -1]),
+    ("Focus", [-5, -4, -1, -4, -3, 4, 6, -4, 0, 0]),
+    ("Smiley", [3, 4, 2, -2, -4, -4, -3, 2, 3, 4]),
+];
+
+fn eq_preset_names() -> Vec<String> {
+    EQ_PRESETS
+        .iter()
+        .map(|p| p.0)
+        .chain([EQ_CUSTOM])
+        .map(String::from)
+        .collect()
+}
+
+/// The 64-byte-report payload for an equalizer curve.
+fn eq_frame(bands: &[i8; 10]) -> [u8; 12] {
+    let mut f = [0u8; 12];
+    f[0] = CMD_EQUALIZER;
+    for (i, g) in bands.iter().enumerate() {
+        f[i + 1] = (EQ_BASELINE + (*g as i64).clamp(-EQ_MAX_DB, EQ_MAX_DB)) as u8;
+    }
+    // f[11] stays 0: the terminator.
+    f
+}
+
 /// Highest hardware mic level; the setting is shown as a percentage.
 const MIC_LEVEL_MAX: i64 = 7;
 
@@ -135,7 +202,7 @@ impl Default for SteelSeriesModule {
             manifest: Manifest {
                 id: "steelseries",
                 name: "SteelSeries",
-                description: "Arctis Nova 7 headsets: battery, sidetone, mic volume, auto-off",
+                description: "Arctis Nova 7 headsets: battery, sidetone, mic volume, equalizer, mute light, Bluetooth, auto-off",
                 hid: vec![HidFilter {
                     vendor_id: Some(VENDOR),
                     usage_page: Some(USAGE_PAGE),
@@ -178,6 +245,7 @@ impl Module for SteelSeriesModule {
                 hid,
                 model,
                 last_set: HashMap::new(),
+                custom_eq: [0; 10],
             }));
         }
         Ok(out)
@@ -189,6 +257,8 @@ struct Headset {
     model: &'static Model,
     hid: Box<dyn HidTransport>,
     last_set: HashMap<&'static str, Value>,
+    /// The Custom equalizer curve, in dB.
+    custom_eq: [i8; 10],
 }
 
 impl Headset {
@@ -256,11 +326,19 @@ impl Headset {
 
     /// Send a setting (and the save command, on models that use it).
     fn apply(&mut self, cmd: u8, arg: u8) -> Result<()> {
-        self.send(&[cmd, arg])?;
+        self.apply_raw(&[cmd, arg])
+    }
+
+    fn apply_raw(&mut self, data: &[u8]) -> Result<()> {
+        self.send(data)?;
         if self.model.save {
             self.send(&[CMD_SAVE])?;
         }
         Ok(())
+    }
+
+    fn eq_is_custom(&self) -> bool {
+        matches!(self.last_set.get("eq_preset"), Some(Value::Text(t)) if t == EQ_CUSTOM)
     }
 }
 
@@ -317,7 +395,7 @@ impl Device for Headset {
                 d.write_only()
             }
         };
-        vec![
+        let mut out = vec![
             readable(
                 SettingDescriptor::new("sidetone", "Sidetone", choice(SIDETONE))
                     .section("Audio")
@@ -340,6 +418,17 @@ impl Device for Headset {
                 .describe("How loud you sound to others; 0 mutes the mic")
                 .icon("mic"),
             ),
+            SettingDescriptor::new("mute_light", "Mute light brightness", choice(MUTE_LIGHT))
+                .section("Audio")
+                .describe("The light on the mic while it's muted")
+                .icon("lightbulb")
+                .write_only(),
+            SettingDescriptor::new("volume_limiter", "Volume limiter", SettingKind::Toggle)
+                .section("Audio")
+                .describe("Caps the headset's loudest volume")
+                .icon("volume-1")
+                .advanced()
+                .write_only(),
             SettingDescriptor::new(
                 "auto_off",
                 "Turn off when idle",
@@ -348,7 +437,50 @@ impl Device for Headset {
             .section("Power")
             .icon("power")
             .write_only(),
-        ]
+            SettingDescriptor::new(
+                "bt_on_power",
+                "Bluetooth on at power-up",
+                SettingKind::Toggle,
+            )
+            .section("Bluetooth")
+            .describe("Turns Bluetooth on when the headset turns on")
+            .icon("bluetooth")
+            .write_only(),
+            SettingDescriptor::new("bt_call", "During a Bluetooth call", choice(BT_CALL))
+                .section("Bluetooth")
+                .describe("What happens to game audio while you take a phone call")
+                .icon("phone")
+                .write_only(),
+        ];
+        out.push(
+            SettingDescriptor::new(
+                "eq_preset",
+                "Equalizer",
+                SettingKind::Choice(eq_preset_names()),
+            )
+            .section("Equalizer")
+            .describe("Sound profile in the headset; pick Custom to set each band")
+            .icon("sliders-horizontal")
+            .write_only(),
+        );
+        for (id, label) in EQ_BANDS {
+            out.push(
+                SettingDescriptor::new(
+                    id,
+                    label,
+                    SettingKind::Range {
+                        min: -EQ_MAX_DB,
+                        max: EQ_MAX_DB,
+                        step: 1,
+                    },
+                )
+                .section("Equalizer")
+                .unit("dB")
+                .shown_when("eq_preset", &[EQ_CUSTOM])
+                .write_only(),
+            );
+        }
+        out
     }
 
     fn get(&mut self, id: &str) -> Result<Value> {
@@ -369,6 +501,9 @@ impl Device for Headset {
                 "sidetone" => Value::Text(SIDETONE[sidetone as usize].into()),
                 _ => Value::Int(mic_percent(mic)),
             });
+        }
+        if let Some(i) = EQ_BANDS.iter().position(|b| b.0 == id) {
+            return Ok(Value::Int(self.custom_eq[i] as i64));
         }
         match self.last_set.get(id) {
             Some(v) => Ok(v.clone()),
@@ -399,7 +534,58 @@ impl Device for Headset {
                 value = Value::Int(mic_percent(level));
                 "mic_volume"
             }
-            _ => bail!("unknown setting '{id}'"),
+            "mute_light" => {
+                let i = choice_index(MUTE_LIGHT, &value)?;
+                self.apply(CMD_MUTE_LIGHT, i)?;
+                "mute_light"
+            }
+            "bt_call" => {
+                let i = choice_index(BT_CALL, &value)?;
+                self.apply(CMD_BT_CALL, i)?;
+                "bt_call"
+            }
+            "volume_limiter" | "bt_on_power" => {
+                let Value::Bool(on) = value else {
+                    bail!("expected on or off")
+                };
+                let cmd = if id == "bt_on_power" {
+                    CMD_BT_ON_POWER
+                } else {
+                    CMD_VOLUME_LIMITER
+                };
+                self.apply(cmd, on as u8)?;
+                if id == "bt_on_power" {
+                    "bt_on_power"
+                } else {
+                    "volume_limiter"
+                }
+            }
+            "eq_preset" => {
+                let names = eq_preset_names();
+                let names: Vec<&str> = names.iter().map(String::as_str).collect();
+                let i = choice_index(&names, &value)? as usize;
+                let bands = match EQ_PRESETS.get(i) {
+                    Some(p) => p.1,
+                    None => self.custom_eq,
+                };
+                self.apply_raw(&eq_frame(&bands))?;
+                value = Value::Text(names[i].into());
+                "eq_preset"
+            }
+            _ => {
+                let Some(i) = EQ_BANDS.iter().position(|b| b.0 == id) else {
+                    bail!("unknown setting '{id}'")
+                };
+                let Value::Int(db) = value else {
+                    bail!("expected a number")
+                };
+                self.custom_eq[i] = db.clamp(-EQ_MAX_DB, EQ_MAX_DB) as i8;
+                if self.eq_is_custom() {
+                    let bands = self.custom_eq;
+                    self.apply_raw(&eq_frame(&bands))?;
+                }
+                return Ok(());
+            }
         };
         self.last_set.insert(key, value);
         Ok(())
@@ -528,15 +714,13 @@ P 20 00 03 00
 W 00 20 -> 20 09 00 00
 ",
         );
-        let ws: Vec<_> = h.settings().iter().map(|s| (s.id, s.write_only)).collect();
-        assert_eq!(
-            ws,
-            [
-                ("sidetone", false),
-                ("mic_volume", false),
-                ("auto_off", true)
-            ]
-        );
+        let readable: Vec<_> = h
+            .settings()
+            .iter()
+            .filter(|s| !s.write_only)
+            .map(|s| s.id)
+            .collect();
+        assert_eq!(readable, ["sidetone", "mic_volume"]);
         assert_eq!(h.get("mic_volume").unwrap(), Value::Int(86));
         assert_eq!(h.get("sidetone").unwrap(), Value::Text("High".into()));
         let err = h.get("sidetone").unwrap_err().to_string();
@@ -627,5 +811,66 @@ W 00 37 07
         let percents: Vec<i64> = (0..=7).map(mic_percent).collect();
         assert_eq!(percents, [0, 14, 29, 43, 57, 71, 86, 100]);
         assert!((0..=7).all(|l| mic_level(mic_percent(l)) == l));
+    }
+
+    #[test]
+    fn gg_options_are_sent() {
+        // Mute light 0xAE, Bluetooth call 0xB3 (index), Bluetooth at
+        // power-up 0xB2 and volume limiter 0x3A (0/1).
+        let mut h = headset(
+            "W 00 ae 02
+W 00 b3 01
+W 00 b2 01
+W 00 3a 00
+",
+        );
+        h.set("mute_light", Value::Text("Medium".into())).unwrap();
+        h.set("bt_call", Value::Text("Lower by 12 dB".into()))
+            .unwrap();
+        h.set("bt_on_power", Value::Bool(true)).unwrap();
+        h.set("volume_limiter", Value::Bool(false)).unwrap();
+        assert_eq!(
+            h.get("bt_call").unwrap(),
+            Value::Text("Lower by 12 dB".into())
+        );
+        assert_eq!(h.get("bt_on_power").unwrap(), Value::Bool(true));
+        assert!(h.set("mute_light", Value::Text("Blinding".into())).is_err());
+        assert!(h.set("bt_on_power", Value::Int(1)).is_err());
+    }
+
+    #[test]
+    fn equalizer_presets_and_custom_curve() {
+        // `33` + 10 bands at 0x14 + dB + a 0 terminator.
+        let mut h = headset(
+            "W 00 33 18 1a 18 15 12 12 13 13 13 13 00
+W 00 33 14 14 14 14 14 14 14 14 14 14 00
+W 00 33 1e 14 14 14 14 14 14 14 14 0a 00
+W 00 33 1e 14 14 14 14 14 14 14 14 0a 00
+",
+        );
+        h.set("eq_preset", Value::Text("Bass".into())).unwrap();
+        // Bands set while a preset is picked are kept, not sent.
+        h.set("eq_32", Value::Int(10)).unwrap();
+        h.set("eq_16k", Value::Int(-25)).unwrap(); // clamped to -10
+        assert_eq!(h.get("eq_16k").unwrap(), Value::Int(-10));
+        h.set("eq_preset", Value::Text("Flat".into())).unwrap();
+        // Custom brings the kept curve back; then each band is sent.
+        h.set("eq_preset", Value::Text("custom".into())).unwrap();
+        assert_eq!(h.get("eq_preset").unwrap(), Value::Text("Custom".into()));
+        h.set("eq_32", Value::Int(10)).unwrap();
+        assert!(h.set("eq_preset", Value::Text("Loud".into())).is_err());
+    }
+
+    #[test]
+    fn equalizer_bands_show_only_for_custom() {
+        let h = headset("");
+        let s = h.settings();
+        let band = s.iter().find(|s| s.id == "eq_1k").unwrap();
+        assert_eq!(band.shown_when.as_ref().unwrap().values, ["Custom"]);
+        assert_eq!(s.iter().filter(|s| s.section == "Equalizer").count(), 11);
+        // Every preset curve stays inside what the headset takes.
+        assert!(EQ_PRESETS
+            .iter()
+            .all(|p| p.1.iter().all(|g| (*g as i64).abs() <= EQ_MAX_DB)));
     }
 }

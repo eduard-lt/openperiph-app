@@ -10,6 +10,13 @@ The release workflow uses that section as the release notes.
 
 ## [Unreleased]
 
+### Added
+
+- SteelSeries module 0.2.0: Arctis Nova 7 equalizer (GG's Flat, Bass, Focus
+  and Smiley presets, or a custom 10-band curve), mute light brightness,
+  Bluetooth on at power-up, what a Bluetooth call does to game audio, and a
+  volume limiter.
+
 ## [0.1.0] - 2026-12-10
 
 First release. Windows and Linux.

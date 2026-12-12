@@ -21,6 +21,11 @@ Checked on an Arctis Nova 7 with the 22a1 dongle.
 | `39` | `level` (0–3) | Sidetone: off, low, medium, high |
 | `37` | `level` (0–7) | Microphone volume, 0 = silent |
 | `A3` | `minutes` | Turn off when idle (0 = never) |
+| `33` | 10 band bytes, `00` | Equalizer, 32 Hz … 16 kHz. Each byte is `0x14` + gain in dB (−10…+10) |
+| `AE` | `level` (0–3) | Mute light brightness: off, low, medium, high |
+| `3A` | `0`/`1` | Volume limiter |
+| `B2` | `0`/`1` | Turn Bluetooth on when the headset powers on |
+| `B3` | `0`/`1`/`2` | During a Bluetooth call: nothing, lower game audio by 12 dB, mute it |
 | `09` | — | Save settings. **Gen 2 (227e) only** |
 
 ## Quirks
@@ -32,7 +37,17 @@ Checked on an Arctis Nova 7 with the 22a1 dongle.
 - **Headset off:** the dongle still accepts writes and keeps answering `20`
   with the old values. Writes made while it's off must be sent again when it
   turns on.
-- **Auto-off can't be read back** on any model, so it's `write_only`.
+- **Auto-off can't be read back** on any model, so it's `write_only`. The
+  same goes for the equalizer, mute light, volume limiter and both
+  Bluetooth options (added in module 0.2.0, not yet checked by ear on the
+  22a1).
+- **Bluetooth at power-up:** HeadsetControl follows `B2` with a save written
+  as report id `06`, byte `09`. The module doesn't send it (a plain `09`
+  broke sidetone on the 22a1); if the option doesn't survive turning the
+  headset off and on, that save is the next thing to try.
+- **Equalizer presets** are GG's Flat, Bass, Focus and Smiley, rounded to
+  whole dB: HeadsetControl lists them in half-dB steps but the band byte
+  only takes whole ones.
 
 ## Models
 

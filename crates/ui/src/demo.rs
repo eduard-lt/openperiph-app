@@ -311,6 +311,97 @@ impl Demo {
             ]),
         );
         auto_off.write_only = true;
+        // The rest of the Arctis Nova 7's GG options (module 0.2.0).
+        let wo = |mut x: Setting, d: &str| {
+            x.write_only = true;
+            x.description = (!d.is_empty()).then(|| d.to_string());
+            x
+        };
+        let mut nova_extra = vec![
+            v(
+                wo(
+                    s(
+                        "mute_light",
+                        "Mute light brightness",
+                        "Audio",
+                        choice(&["Off", "Low", "Medium", "High"]),
+                    ),
+                    "The light on the mic while it's muted",
+                ),
+                Value::Text("Medium".into()),
+            ),
+            v(
+                wo(
+                    s(
+                        "bt_on_power",
+                        "Bluetooth on at power-up",
+                        "Bluetooth",
+                        SettingKind::Toggle,
+                    ),
+                    "Turns Bluetooth on when the headset turns on",
+                ),
+                Value::Bool(false),
+            ),
+            v(
+                wo(
+                    s(
+                        "bt_call",
+                        "During a Bluetooth call",
+                        "Bluetooth",
+                        choice(&["Nothing", "Lower by 12 dB", "Mute"]),
+                    ),
+                    "What happens to game audio while you take a phone call",
+                ),
+                Value::Text("Nothing".into()),
+            ),
+            v(
+                wo(
+                    s(
+                        "eq_preset",
+                        "Equalizer",
+                        "Equalizer",
+                        choice(&["Flat", "Bass", "Focus", "Smiley", "Custom"]),
+                    ),
+                    "Sound profile in the headset; pick Custom to set each band",
+                ),
+                Value::Text("Custom".into()),
+            ),
+        ];
+        for (i, (id, label)) in [
+            ("eq_32", "32 Hz"),
+            ("eq_64", "64 Hz"),
+            ("eq_125", "125 Hz"),
+            ("eq_250", "250 Hz"),
+            ("eq_500", "500 Hz"),
+            ("eq_1k", "1 kHz"),
+            ("eq_2k", "2 kHz"),
+            ("eq_4k", "4 kHz"),
+            ("eq_8k", "8 kHz"),
+            ("eq_16k", "16 kHz"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut b = wo(
+                s(
+                    id,
+                    label,
+                    "Equalizer",
+                    SettingKind::Range {
+                        min: -10,
+                        max: 10,
+                        step: 1,
+                    },
+                ),
+                "",
+            );
+            b.unit = Some("dB".into());
+            b.shown_when = Some(openperiph_ipc::ShownWhen {
+                setting: "eq_preset".into(),
+                values: vec!["Custom".into()],
+            });
+            nova_extra.push(v(b, Value::Int([3, 4, 2, -2, -4, -4, -3, 2, 3, 4][i])));
+        }
         let mut polling = s(
             "polling_rate",
             "Polling rate",
@@ -407,7 +498,10 @@ impl Demo {
                     v(sidetone, Value::Text("Low".into())),
                     v(mic, Value::Int(71)),
                     v(auto_off, Value::Text("30 min".into())),
-                ],
+                ]
+                .into_iter()
+                .chain(nova_extra)
+                .collect(),
             ),
             (
                 dev(
