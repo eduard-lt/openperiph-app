@@ -1,7 +1,7 @@
 [workspace]
 resolver = "2"
 # Its own workspace, so it can be copied out as is.
-exclude = ["templates/module", "prototypes/glass-lighting"]
+exclude = ["templates/module", "prototypes/glass-lighting", "crates/ui-glass"]
 members = [
     "crates/core",
     "crates/builtin",

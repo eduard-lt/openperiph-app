@@ -1,0 +1,90 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-18 -9 244 418" width="732" height="1254">
+  <!-- Razer Basilisk V3 Pro from above, front up. Own drawing, not traced.
+       The body is drawn 1.2x wider about x=104; the centre channel is not.
+       Picture-box point: (300 + 1.2 (x - 104), 35 + y) for the body,
+       (196 + x, 35 + y) for the channel. -->
+  <defs>
+    <path id="outline" d="M112 50 C113 40 114 32 117 22 C142 28 164 40 175 52 C183 62 186 90 186 140 C186 182 188 222 192 262 C196 302 190 340 162 358 C142 370 122 374 104 374 C80 374 50 370 30 354 C10 336 6 302 10 270 C14 244 22 224 23 200 C24 170 23 120 25 90 C26 72 28 60 33 52 C44 40 66 28 91 22 C94 32 95 40 96 50 Z"/>
+    <clipPath id="clip"><use href="#outline"/></clipPath>
+    <linearGradient id="body" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3a3c44"/>
+      <stop offset="0.5" stop-color="#202126"/>
+      <stop offset="1" stop-color="#121316"/>
+    </linearGradient>
+    <radialGradient id="hump" cx="0.5" cy="0.6" r="0.45">
+      <stop offset="0" stop-color="#fff" stop-opacity="0.09"/>
+      <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="edge" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#000" stop-opacity="0.6"/>
+      <stop offset="0.18" stop-color="#000" stop-opacity="0"/>
+      <stop offset="0.82" stop-color="#000" stop-opacity="0"/>
+      <stop offset="1" stop-color="#000" stop-opacity="0.6"/>
+    </linearGradient>
+    <linearGradient id="sheen" x1="0" y1="0" x2="0.6" y2="1">
+      <stop offset="0" stop-color="#fff" stop-opacity="0.13"/>
+      <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="wheel" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#43464e"/>
+      <stop offset="0.5" stop-color="#c3c8d1"/>
+      <stop offset="1" stop-color="#3c3f46"/>
+    </linearGradient>
+    <linearGradient id="key" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3b3e46"/>
+      <stop offset="1" stop-color="#25272c"/>
+    </linearGradient>
+    <linearGradient id="side" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#5a5d66"/>
+      <stop offset="1" stop-color="#2b2d33"/>
+    </linearGradient>
+    <pattern id="grip" width="3" height="3" patternUnits="userSpaceOnUse">
+      <circle cx="1.5" cy="1.5" r="0.55" fill="#fff" fill-opacity="0.07"/>
+    </pattern>
+  </defs>
+  <g transform="translate(104 0) scale(1.2 1) translate(-104 0)">
+
+  <!-- Side buttons on the left wall, under the body edge: clutch at the
+       front, then forward (M5) and back (M4). -->
+  <path d="M26 98 C18 99 15 104 15 110 C15 116 18 120 26 121 Z" fill="url(#side)" stroke="#fff" stroke-opacity="0.3" stroke-width="0.8"/>
+  <rect x="17" y="130" width="14" height="36" rx="6" fill="url(#side)" stroke="#fff" stroke-opacity="0.24" stroke-width="0.8"/>
+  <rect x="17" y="170" width="14" height="36" rx="6" fill="url(#side)" stroke="#fff" stroke-opacity="0.24" stroke-width="0.8"/>
+
+  <!-- Body. -->
+  <use href="#outline" fill="url(#body)"/>
+  <g clip-path="url(#clip)">
+    <rect y="-9" width="208" height="418" fill="url(#hump)"/>
+    <!-- Rubber grips along both sides at the back. -->
+    <path d="M0 220 C14 216 24 226 27 246 C30 280 30 330 44 400 L0 400 Z" fill="#0c0d0f" fill-opacity="0.55"/>
+    <path d="M0 220 C14 216 24 226 27 246 C30 280 30 330 44 400 L0 400 Z" fill="url(#grip)"/>
+    <path d="M208 214 C198 212 188 222 187 244 C185 280 184 330 172 400 L208 400 Z" fill="#0c0d0f" fill-opacity="0.55"/>
+    <path d="M208 214 C198 212 188 222 187 244 C185 280 184 330 172 400 L208 400 Z" fill="url(#grip)"/>
+    <rect y="-9" width="208" height="418" fill="url(#edge)"/>
+    <!-- Main buttons with a soft sheen, ending in a swept seam. -->
+    <path d="M0 0 H94 V190 C74 172 46 164 0 160 Z" fill="url(#sheen)"/>
+    <path d="M208 0 H114 V190 C134 172 162 164 208 160 Z" fill="url(#sheen)" opacity="0.6"/>
+    <path d="M14 159 C46 162 76 172 94 191" fill="none" stroke="#000" stroke-opacity="0.75" stroke-width="1.6"/>
+    <path d="M14 160.8 C46 163.8 76 173.8 94 192.8" fill="none" stroke="#fff" stroke-opacity="0.08" stroke-width="0.9"/>
+    <path d="M194 159 C162 162 132 172 114 191" fill="none" stroke="#000" stroke-opacity="0.75" stroke-width="1.6"/>
+    <path d="M194 160.8 C162 163.8 132 173.8 114 192.8" fill="none" stroke="#fff" stroke-opacity="0.08" stroke-width="0.9"/>
+  </g>
+
+  <!-- Rim light. -->
+  <use href="#outline" fill="none" stroke="#fff" stroke-opacity="0.24" stroke-width="0.9"/>
+
+  <!-- The profile button is underneath: a dashed ring marks where. -->
+  <circle cx="104" cy="352" r="6" fill="none" stroke="#fff" stroke-opacity="0.4" stroke-width="1" stroke-dasharray="2 2"/>
+  </g>
+  <!-- Split between the main buttons, then the centre channel. -->
+  
+  <rect x="93.5" y="30" width="21" height="164" rx="10.5" fill="#0a0b0d"/>
+  <rect x="94" y="30.5" width="20" height="163" rx="10" fill="none" stroke="#fff" stroke-opacity="0.1" stroke-width="0.8"/>
+  <!-- Wheel. -->
+  <rect x="98" y="42" width="12" height="62" rx="6" fill="url(#wheel)"/>
+  <path d="M99 50 H109 M99 55 H109 M99 60 H109 M99 65 H109 M99 70 H109 M99 75 H109 M99 80 H109 M99 85 H109 M99 90 H109 M99 95 H109" stroke="#16171a" stroke-opacity="0.5" stroke-width="1"/>
+  <rect x="98" y="42" width="12" height="62" rx="6" fill="none" stroke="#fff" stroke-opacity="0.3" stroke-width="0.8"/>
+  <!-- Scroll mode button, then the DPI button. -->
+  <rect x="98.5" y="114" width="11" height="15" rx="4" fill="url(#key)" stroke="#fff" stroke-opacity="0.24" stroke-width="0.8"/>
+  <rect x="98.5" y="137" width="11" height="26" rx="4.5" fill="url(#key)" stroke="#fff" stroke-opacity="0.24" stroke-width="0.8"/>
+
+</svg>

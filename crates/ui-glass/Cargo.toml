@@ -1,0 +1,29 @@
+[package]
+name = "openperiph-ui-glass"
+version = "0.0.1"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "The redesigned OpenPeriph window, drawn with rust-glass. Work in progress: replaces openperiph-ui once every page is moved."
+
+# Its own workspace for now, so the main build and CI don't pull in wgpu.
+[workspace]
+
+[[bin]]
+name = "openperiph-glass"
+path = "src/main.rs"
+
+[dependencies]
+rust-glass = "=0.4.0"
+png = "0.17"
+serde_json = "1"
+base64 = "0.22"
+
+[target.'cfg(windows)'.dependencies]
+rfd = "0.15"
+
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+opt-level = 3
