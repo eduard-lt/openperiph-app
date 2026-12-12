@@ -1,21 +1,17 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="196 26 208 418" width="416" height="836">
-  <defs>
-    <linearGradient id="body" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0" stop-color="#14161c"/><stop offset="0.45" stop-color="#262a33"/><stop offset="1" stop-color="#121419"/>
-    </linearGradient>
-    <linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#ffffff" stop-opacity="0.14"/><stop offset="0.5" stop-color="#ffffff" stop-opacity="0"/>
-    </linearGradient>
-  </defs>
-  <path d="M300 30 C 250 30 228 60 226 110 L 214 190 C 200 260 206 330 224 380 C 240 425 270 440 300 440 C 330 440 360 425 376 380 C 394 330 396 260 386 190 L 374 110 C 372 60 350 30 300 30 Z" fill="url(#body)" stroke="#3a3f4b" stroke-width="1.5"/>
-  <path d="M300 30 C 250 30 228 60 226 110 L 222 150 C 260 160 340 160 378 150 L 374 110 C 372 60 350 30 300 30 Z" fill="url(#sheen)"/>
-  <path d="M300 32 L 300 76 M300 132 L300 154 M228 150 C 262 160 338 160 372 150" stroke="#000" stroke-opacity="0.55" stroke-width="2" fill="none"/>
-  <rect x="292" y="76" width="16" height="56" rx="8" fill="#0d0f13" stroke="#4a505c"/>
-  <path d="M296 84 h8 M296 92 h8 M296 100 h8 M296 108 h8 M296 116 h8 M296 124 h8" stroke="#3a3f4b" stroke-width="1.5"/>
-  <rect x="294" y="140" width="12" height="10" rx="3" fill="#0d0f13" stroke="#3a3f4b"/>
-  <rect x="294" y="158" width="12" height="14" rx="3" fill="#0d0f13" stroke="#3a3f4b"/>
-  <rect x="206" y="180" width="10" height="36" rx="4" fill="#1b1e25" stroke="#4a505c"/>
-  <rect x="205" y="228" width="10" height="36" rx="4" fill="#1b1e25" stroke="#4a505c"/>
-  <rect x="207" y="280" width="9" height="20" rx="4" fill="#1b1e25" stroke="#4a505c"/>
-  <circle cx="300" cy="404" r="7" fill="#0d0f13" stroke="#3a3f4b"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="196 26 208 418" width="624" height="1254" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <!-- Body: one smooth outline, faint fill so the glow reads through. -->
+  <path d="M300 32 C 262 32 236 56 232 104 C 229 140 222 168 216 200 C 208 246 208 300 218 346 C 230 404 262 438 300 438 C 338 438 370 404 382 346 C 392 300 392 246 384 200 C 378 168 371 140 368 104 C 364 56 338 32 300 32 Z" fill="#ffffff" fill-opacity="0.035" stroke="#ffffff" stroke-opacity="0.78" stroke-width="2"/>
+  <!-- Button split and the line where the buttons end. -->
+  <path d="M300 34 V 72 M300 136 V 150" stroke="#ffffff" stroke-opacity="0.45" stroke-width="1.5"/>
+  <path d="M236 150 C 262 158 338 158 364 150" stroke="#ffffff" stroke-opacity="0.3" stroke-width="1.5"/>
+  <!-- Wheel. -->
+  <rect x="293" y="76" width="14" height="56" rx="7" stroke="#ffffff" stroke-opacity="0.78" stroke-width="1.75"/>
+  <!-- Scroll mode and DPI buttons. -->
+  <rect x="295.5" y="140" width="9" height="8" rx="3" stroke="#ffffff" stroke-opacity="0.55" stroke-width="1.5"/>
+  <rect x="295.5" y="159" width="9" height="12" rx="3" stroke="#ffffff" stroke-opacity="0.55" stroke-width="1.5"/>
+  <!-- Side buttons and the sensitivity clutch. -->
+  <path d="M211 182 V 214 M210 230 V 262" stroke="#ffffff" stroke-opacity="0.7" stroke-width="3.5"/>
+  <path d="M211 282 V 298" stroke="#ffffff" stroke-opacity="0.7" stroke-width="3.5"/>
+  <!-- Bottom button. -->
+  <circle cx="300" cy="404" r="5" stroke="#ffffff" stroke-opacity="0.45" stroke-width="1.5"/>
 </svg>

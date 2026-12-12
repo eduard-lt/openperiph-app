@@ -542,17 +542,6 @@ impl Window {
             } else {
                 vec2(label.min.x - 2.0, label.center().y)
             };
-            let to = at(vec2(b.anchor.0, b.anchor.1));
-            let line = if on { accent } else { Color::white(0.16) };
-            ui.painter()
-                .line(from, to, if on { 2.0 } else { 1.0 }, line);
-            if on {
-                ui.painter().fill(
-                    Rect::from_center_size(to, vec2(7.0, 7.0)),
-                    Corner::Capsule,
-                    accent,
-                );
-            }
 
             let value = match (&self.pending, on) {
                 (Some(a), true) if a == model::RESTORE => {
@@ -569,6 +558,22 @@ impl Window {
             let id = ui.make_id(("btn", i));
             let r = ui.interact(id, label, Sense::Click);
             ui.ctx.focusable(r.id);
+            // Leader lines stay faint so they don't crowd the outline; the
+            // hovered or chosen one lights up and marks its button.
+            let to = at(vec2(b.anchor.0, b.anchor.1));
+            let (line, width, dot) = if on {
+                (accent, 2.0, 7.0)
+            } else if r.hovered {
+                (Color::white(0.45), 1.0, 5.0)
+            } else {
+                (Color::white(0.07), 1.0, 3.0)
+            };
+            ui.painter().line(from, to, width, line);
+            ui.painter().fill(
+                Rect::from_center_size(to, vec2(dot, dot)),
+                Corner::Capsule,
+                if on { accent } else { Color::white(0.5) },
+            );
             if let Some(n) = ui.access(r.id, rust_glass::accessibility::Role::Button, label) {
                 n.label(format!("{}: {}", b.name, value));
             }
