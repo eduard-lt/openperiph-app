@@ -16,6 +16,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod demo;
+mod geometry;
 mod home;
 mod keymap;
 mod lighting;
@@ -24,6 +25,7 @@ mod modules;
 mod onboarding;
 mod popup;
 mod system;
+mod tabs;
 mod update;
 mod vendors;
 
@@ -245,9 +247,14 @@ fn run(opts: Options) -> anyhow::Result<()> {
     init_backend();
     let ui = MainWindow::new()?;
     UI.with(|u| *u.borrow_mut() = Some(ui.as_weak()));
-    if let Some(w) = opts.width {
+    // The saved size and place (or one that fits the screen); --width
+    // (screenshots) wins.
+    let open_maximized = if let Some(w) = opts.width {
         ui.window().set_size(slint::LogicalSize::new(w, 680.0));
-    }
+        false
+    } else {
+        geometry::restore(ui.window())
+    };
     STATE.with(|s| {
         let mut s = s.borrow_mut();
         // Home unless asked for a device or a page.
@@ -328,7 +335,37 @@ fn run(opts: Options) -> anyhow::Result<()> {
     ui.show()?;
     apply_appearance();
     // The native window appears once the event loop runs: style it then.
-    when_window_ready(ui.as_weak(), 0);
+    when_window_ready(ui.as_weak(), 0, open_maximized);
+    // Remember the size and place on close. While maximised, the size to
+    // come back to is the last one seen before.
+    let last_normal = std::rc::Rc::new(std::cell::Cell::new(None::<geometry::Geometry>));
+    {
+        let last = last_normal.clone();
+        let weak = ui.as_weak();
+        let keep = slint::Timer::default();
+        keep.start(
+            slint::TimerMode::Repeated,
+            Duration::from_secs(1),
+            move || {
+                if let Some(ui) = weak.upgrade() {
+                    let w = ui.window();
+                    if w.is_visible() && !w.is_maximized() && !w.is_minimized() {
+                        last.set(Some(geometry::current(w)));
+                    }
+                }
+            },
+        );
+        std::mem::forget(keep);
+    }
+    if opts.width.is_none() && !opts.demo {
+        let weak = ui.as_weak();
+        ui.window().on_close_requested(move || {
+            if let Some(ui) = weak.upgrade() {
+                geometry::save(ui.window(), last_normal.get());
+            }
+            slint::CloseRequestResponse::HideWindow
+        });
+    }
     let weak = ui.as_weak();
     ui.on_nav_toggle(move || {
         let Some(ui) = weak.upgrade() else { return };
@@ -612,11 +649,22 @@ fn render_device_page() {
             state.expected = 2;
         }
         let enabled = !matches!(state.state.as_str(), "busy" | "off");
-        let sections = match loaded {
+        let mut sections = match loaded {
             Some(Ok(v)) => model::sections(&d, v, enabled, &s.rows),
             _ => vec![],
         };
-        ui.set_profile(model::profile_data(&d, &s.profile, enabled));
+        let profile = model::profile_data(&d, &s.profile, enabled);
+        let tabs = tabs::arrange(&mut sections, profile.show);
+        // Keep the open tab while it still exists (a refresh, a profile
+        // switch); otherwise the first one.
+        let open = ui.get_device_tab();
+        if !tabs.contains(&open) {
+            ui.set_device_tab(tabs.first().cloned().unwrap_or_default());
+        }
+        if ui.get_device_tabs().iter().ne(tabs.iter().cloned()) {
+            ui.set_device_tabs(model(tabs));
+        }
+        ui.set_profile(profile);
         ui.set_refreshing(s.refreshing && state.state != "loading");
         ui.set_page_state(state);
         ui.set_sections(model(sections));
@@ -967,15 +1015,19 @@ fn render_unknown(index: usize) {
 
 /// Merge the title bar and apply the window colours once the native
 /// window exists (tried every 20 ms, for up to 4 s).
-fn when_window_ready(weak: slint::Weak<MainWindow>, tries: u32) {
+fn when_window_ready(weak: slint::Weak<MainWindow>, tries: u32, maximize: bool) {
     let Some(ui) = weak.upgrade() else { return };
     if system::window_ready(ui.window()) || tries >= 200 {
         merge_title_bar(&ui);
         apply_appearance();
+        if maximize {
+            ui.window().set_maximized(true);
+            ui.set_zoomed(true);
+        }
         return;
     }
     slint::Timer::single_shot(Duration::from_millis(20), move || {
-        when_window_ready(weak, tries + 1)
+        when_window_ready(weak, tries + 1, maximize)
     });
 }
 

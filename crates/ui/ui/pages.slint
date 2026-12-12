@@ -49,6 +49,59 @@ component SectionTitle inherits Text {
     x: 4px;
 }
 
+// The device page's tabs: words in a row with a line under the open one,
+// in the device's light colour (accent otherwise). Arrow keys move between
+// them while one has focus.
+component TabBar {
+    in property <[string]> tabs;
+    in-out property <string> current;
+    accessible-role: tab-list;
+    VerticalLayout {
+        HorizontalLayout {
+            spacing: 4px;
+            alignment: start;
+            for t[i] in root.tabs: Rectangle {
+                property <bool> on: t == root.current;
+                width: label.preferred-width + 28px;
+                height: 40px * Theme.text-scale;
+                accessible-role: tab;
+                accessible-label: t;
+                accessible-item-selected: self.on;
+                accessible-action-default => { root.current = t; }
+                Rectangle {
+                    y: 4px;
+                    height: parent.height - 8px;
+                    border-radius: 8px;
+                    background: ta.has-hover && !parent.on ? Theme.hover : transparent;
+                }
+                label := Text {
+                    text: t;
+                    font-size: Theme.fs-body;
+                    font-weight: parent.on ? 650 : 500;
+                    color: parent.on ? Theme.text-1 : Theme.text-2;
+                    vertical-alignment: center;
+                    horizontal-alignment: center;
+                }
+                if t == root.current: Rectangle {
+                    x: 14px;
+                    y: parent.height - 3px;
+                    width: parent.width - 28px;
+                    height: 3px;
+                    border-radius: 1.5px;
+                    background: Theme.has-device-glow ? Theme.glow : Theme.accent;
+                }
+                ta := TouchArea {
+                    clicked => { root.current = t; }
+                }
+            }
+        }
+        Rectangle {
+            height: 1px;
+            background: Theme.stroke-divider;
+        }
+    }
+}
+
 export component DeviceHeader {
     in property <DeviceData> device;
     in property <bool> stale;
@@ -459,6 +512,15 @@ export component DevicePage {
     in property <[SectionData]> about;
     in property <ProfileData> profile;
     in property <[LitZone]> lit-zones;
+    // Razer-style tabs over the sections (none: one list) and the open one;
+    // two-col: a wide window, sections in two columns.
+    in property <[string]> tabs;
+    in-out property <string> tab;
+    in property <bool> two-col;
+    property <bool> tabbed: root.tabs.length > 0;
+    pure function shows(t: string) -> bool {
+        return !root.tabbed || t == root.tab;
+    }
     in property <int> crit-at: 15;
     // VIA keyboards without a definition: a load or download on its way,
     // the VIA library doesn't have it, and why the last try failed.
@@ -593,15 +655,31 @@ export component DevicePage {
                 }
             }
         }
-        if root.state.state != "loading" && root.state.state != "error" && root.profile.show: ProfileSection {
+        if root.tabbed && root.state.state != "loading" && root.state.state != "error": TabBar {
+            tabs: root.tabs;
+            current <=> root.tab;
+        }
+        if root.state.state != "loading" && root.state.state != "error" && root.profile.show && root.shows("Profiles"): ProfileSection {
             data: root.profile;
         }
-        if root.state.state != "loading" && root.state.state != "error": VerticalLayout {
+        // One list, or two columns side by side in a wide window. Each
+        // section sits in a slot that adds the gap only when it shows, so
+        // hidden tabs leave no space.
+        if root.state.state != "loading" && root.state.state != "error": HorizontalLayout {
             spacing: Theme.gap-section;
-            for section in root.sections: DeviceSection {
-                data: section;
-                kind-word: root.device.kind == "Mouse" ? "mouse" : root.device.kind == "Keyboard" ? "keyboard"
-                    : root.device.kind == "Headset" ? "headset" : root.device.kind == "Monitor" ? "monitor" : "device";
+            alignment: start;
+            for c in root.two-col ? 2 : 1: VerticalLayout {
+                width: root.two-col ? (root.width - Theme.gap-section) / 2 : root.width;
+                alignment: start;
+                for section[i] in root.sections: VerticalLayout {
+                    padding-top: root.shows(section.tab) && (!root.two-col || section.col == c)
+                        && !(root.two-col ? section.first-col : section.first-tab) ? Theme.gap-section : 0;
+                    if root.shows(section.tab) && (!root.two-col || section.col == c): DeviceSection {
+                        data: section;
+                        kind-word: root.device.kind == "Mouse" ? "mouse" : root.device.kind == "Keyboard" ? "keyboard"
+                            : root.device.kind == "Headset" ? "headset" : root.device.kind == "Monitor" ? "monitor" : "device";
+                    }
+                }
             }
         }
         if root.state.state == "empty": Rectangle {
@@ -645,7 +723,10 @@ export component DevicePage {
                 }
             }
         }
-        for section in root.about: Section { data: section; }
+        if root.shows("About"): VerticalLayout {
+            spacing: Theme.gap-section;
+            for section in root.about: Section { data: section; }
+        }
     }
 }
 
@@ -1185,6 +1266,10 @@ export component ModulesPage {
                     ModuleRow { module: m; }
                 }
             }
+        }
+        // What the badges mean, and why only some rows have Remove.
+        if root.tab == 0: Caption {
+            text: "Built-in modules are part of OpenPeriph. Bundled ones ship with the app, next to it, and update with it, so they can't be removed on their own. Verified ones were downloaded from the module registry and signed; removing one goes back to the bundled copy, if there is one.";
         }
         if root.tab == 1: VerticalLayout {
             spacing: 12px;
