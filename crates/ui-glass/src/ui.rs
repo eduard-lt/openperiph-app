@@ -193,7 +193,7 @@ impl App for Window {
         let screen = ctx.screen;
         backdrop(ctx, screen, accent);
 
-        let side = rect(12.0, 12.0, 232.0, screen.height() - 24.0);
+        let side = rect(12.0, 12.0, 76.0, screen.height() - 24.0);
         let page = Rect {
             min: vec2(side.max.x + 20.0, 0.0),
             max: screen.max,
@@ -215,23 +215,8 @@ impl App for Window {
         }
 
         let mut nav = self.nav;
-        let names: Vec<(Icon, &str)> = std::iter::once((Icon::Home, "Home"))
-            .chain(std::iter::once((Icon::Sliders, "Basilisk V3 Pro")))
-            .chain(OTHERS.iter().map(|d| (kind_icon(d.kind), d.name)))
-            .collect();
-        Panel::new("rail", side).padding(14.0).show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                let r = ui.allocate(vec2(18.0, 18.0));
-                ui.painter()
-                    .shadow(r, Corner::Radius(6.0), 10.0, accent.alpha(0.8));
-                ui.painter().fill(r, Corner::Radius(6.0), accent);
-                ui.strong("OpenPeriph");
-            });
-            ui.space(10.0);
-            nav_list(ui, &mut nav, &names);
-            let left = ui.available_height() - 44.0;
-            ui.space(left.max(8.0));
-            ui.add(Button::new("Settings").icon(Icon::Gear).plain());
+        Panel::new("rail", side).padding(0.0).show(ctx, |ui| {
+            rail(ui, side, accent, &mut nav);
         });
         if nav != self.nav {
             self.nav = nav;
@@ -1080,13 +1065,151 @@ fn chip_label(ui: &mut Ui, text: &str) {
     p.text_centered(r, &l, DIM, 1.0);
 }
 
-fn kind_icon(kind: &str) -> Icon {
+/// What a rail entry draws in its circle.
+#[derive(Clone, Copy)]
+enum Glyph {
+    Home,
+    Mouse,
+    Headset,
+    Keyboard,
+    Monitor,
+}
+
+fn glyph_for(kind: &str) -> Glyph {
     match kind {
-        "Headset" => Icon::Volume,
-        "Keyboard" => Icon::Keyboard,
-        "Mouse" => Icon::Sliders,
-        _ => Icon::Window,
+        "Headset" => Glyph::Headset,
+        "Keyboard" => Glyph::Keyboard,
+        "Mouse" => Glyph::Mouse,
+        _ => Glyph::Monitor,
     }
+}
+
+/// Small line glyphs; rust-glass has no mouse, headset or monitor icon.
+fn draw_glyph(p: &mut rust_glass::Painter, c: Vec2, g: Glyph, color: Color) {
+    use std::f32::consts::PI;
+    match g {
+        Glyph::Home => p.icon(c, 17.0, Icon::Home, color),
+        Glyph::Keyboard => p.icon(c, 17.0, Icon::Keyboard, color),
+        Glyph::Mouse => {
+            p.stroke(
+                Rect::from_center_size(c, vec2(11.0, 16.0)),
+                Corner::Capsule,
+                1.5,
+                color,
+            );
+            p.line(c + vec2(0.0, -6.0), c + vec2(0.0, -2.5), 1.5, color);
+        }
+        Glyph::Headset => {
+            p.arc(c + vec2(0.0, 1.0), 7.0, 1.5, PI, PI, color, color);
+            for x in [-7.0, 7.0] {
+                p.fill(
+                    Rect::from_center_size(c + vec2(x, 3.5), vec2(3.5, 7.0)),
+                    Corner::Radius(1.5),
+                    color,
+                );
+            }
+        }
+        Glyph::Monitor => {
+            p.stroke(
+                Rect::from_center_size(c + vec2(0.0, -2.0), vec2(16.0, 11.0)),
+                Corner::Radius(2.5),
+                1.5,
+                color,
+            );
+            p.line(c + vec2(0.0, 3.5), c + vec2(0.0, 6.5), 1.5, color);
+            p.line(c + vec2(-4.0, 6.5), c + vec2(4.0, 6.5), 1.5, color);
+        }
+    }
+}
+
+/// The icon rail: Home, then one round icon per device with a battery ring
+/// on wireless ones, and Settings at the bottom. Names show on hover.
+fn rail(ui: &mut Ui, side: Rect, accent: Color, nav: &mut usize) {
+    use std::f32::consts::{FRAC_PI_2, TAU};
+    let cx = side.center().x;
+    let logo = Rect::from_center_size(vec2(cx, side.min.y + 30.0), vec2(20.0, 20.0));
+    ui.painter()
+        .shadow(logo, Corner::Radius(6.0), 10.0, accent.alpha(0.8));
+    ui.painter().fill(logo, Corner::Radius(6.0), accent);
+
+    let entries: Vec<(Glyph, &str, Option<f32>)> = [
+        (Glyph::Home, "Home", None),
+        (Glyph::Mouse, "Basilisk V3 Pro", Some(0.82)),
+    ]
+    .into_iter()
+    .chain(
+        OTHERS
+            .iter()
+            .map(|d| (glyph_for(d.kind), d.name, d.battery)),
+    )
+    .collect();
+
+    let mut y = side.min.y + 74.0;
+    for (i, (glyph, name, battery)) in entries.iter().enumerate() {
+        let tile = Rect::from_center_size(vec2(cx, y), vec2(56.0, 56.0));
+        let c = tile.center();
+        let id = ui.make_id(("rail", i));
+        let r = ui.interact(id, tile, Sense::Click);
+        ui.ctx.focusable(r.id);
+        if let Some(n) = ui.access(r.id, rust_glass::accessibility::Role::Button, tile) {
+            n.label(name.to_string());
+        }
+        let on = *nav == i;
+        let mut p = ui.painter();
+        if on {
+            p.fill(tile, Corner::Radius(16.0), Color::white(0.09));
+            p.stroke(tile, Corner::Radius(16.0), 1.0, Color::white(0.08));
+        } else if r.hovered {
+            p.fill(tile, Corner::Radius(16.0), Color::white(0.05));
+        }
+        if i > 0 {
+            p.arc(
+                c,
+                19.0,
+                2.0,
+                0.0,
+                TAU,
+                Color::white(0.12),
+                Color::white(0.12),
+            );
+        }
+        if let Some(level) = battery {
+            let ring = if *level < 0.2 {
+                Color::hex(0xF59E0B)
+            } else {
+                Color::hex(0x22C55E)
+            };
+            p.arc(c, 19.0, 3.0, -FRAC_PI_2, level * TAU, ring, ring);
+        }
+        let ink = if on || r.hovered { TEXT } else { DIM };
+        draw_glyph(&mut p, c, *glyph, ink);
+        if r.hovered {
+            let tip = match battery {
+                Some(l) => format!("{name} · {:.0} %", l * 100.0),
+                None => name.to_string(),
+            };
+            rust_glass::widgets::popup::tooltip(ui.ctx, id, tile, &tip);
+        }
+        if r.clicked() {
+            *nav = i;
+        }
+        y += if i == 0 { 72.0 } else { 64.0 };
+    }
+
+    let gear = Rect::from_center_size(vec2(cx, side.max.y - 36.0), vec2(48.0, 48.0));
+    let id = ui.make_id("rail-settings");
+    let r = ui.interact(id, gear, Sense::Click);
+    if r.hovered {
+        ui.painter()
+            .fill(gear, Corner::Radius(14.0), Color::white(0.05));
+        rust_glass::widgets::popup::tooltip(ui.ctx, id, gear, "Settings");
+    }
+    ui.painter().icon(
+        gear.center(),
+        18.0,
+        Icon::Gear,
+        if r.hovered { TEXT } else { DIM },
+    );
 }
 
 /// A dark backdrop lit in the profile's colour, for the glass to bend.
@@ -1149,7 +1272,7 @@ pub fn shots(mut app: Window, dir: &str) -> Result<(), String> {
         hl.step(app, 1.0 / 60.0, &[Event::PointerUp]);
         hl.settle(app, 1.0);
     };
-    click(&mut hl, &mut app, vec2(420.0, 334.0));
+    click(&mut hl, &mut app, vec2(342.0, 334.0));
     click(&mut hl, &mut app, vec2(1000.0, 358.0));
     click(&mut hl, &mut app, vec2(1150.0, 296.0));
     shot(&mut hl, &mut app, "2-picker")?;
