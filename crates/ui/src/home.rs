@@ -133,8 +133,10 @@ pub fn group(kind: &str) -> (u8, &'static str) {
     }
 }
 
-/// The sections over cards already sorted by [`group`].
-fn sections(cards: &[HomeCard]) -> Vec<HomeSection> {
+/// The sections over cards already sorted by [`group`]. With `sound`
+/// (Windows answered), the Audio section opens with the Sound card, so it
+/// is there even without a headset.
+fn sections(cards: &[HomeCard], sound: bool) -> Vec<HomeSection> {
     let mut out: Vec<HomeSection> = Vec::new();
     for (i, c) in cards.iter().enumerate() {
         let title = group(&c.device.kind).1;
@@ -144,7 +146,34 @@ fn sections(cards: &[HomeCard]) -> Vec<HomeSection> {
                 title: title.into(),
                 start: i as i32,
                 count: 1,
+                sound: false,
             }),
+        }
+    }
+    if sound {
+        let audio = group("Headset");
+        match out.iter_mut().find(|s| s.title == audio.1) {
+            Some(s) => s.sound = true,
+            None => {
+                // After the sections ranked before it.
+                let at = out
+                    .iter()
+                    .position(|s| {
+                        let k = &cards[s.start as usize].device.kind;
+                        group(k).0 > audio.0
+                    })
+                    .unwrap_or(out.len());
+                let start = out.get(at).map_or(cards.len() as i32, |s| s.start);
+                out.insert(
+                    at,
+                    HomeSection {
+                        title: audio.1.into(),
+                        start,
+                        count: 0,
+                        sound: true,
+                    },
+                );
+            }
         }
     }
     out
@@ -181,7 +210,7 @@ pub fn render() {
     });
     ui.set_home_summary(ss(summary));
     crate::update_backdrop();
-    let sections = sections(&cards);
+    let sections = sections(&cards, crate::sound::available());
     if ui.get_home_sections().iter().ne(sections.iter().cloned()) {
         ui.set_home_sections(model_of(sections));
     }
@@ -441,7 +470,59 @@ mod tests {
 
 #[cfg(test)]
 mod section_tests {
-    use super::group;
+    use super::{group, sections};
+    use crate::HomeCard;
+
+    fn cards(kinds: &[&str]) -> Vec<HomeCard> {
+        kinds
+            .iter()
+            .map(|k| {
+                let mut c = HomeCard::default();
+                c.device.kind = (*k).into();
+                c
+            })
+            .collect()
+    }
+
+    fn shape(kinds: &[&str], sound: bool) -> Vec<(String, i32, i32, bool)> {
+        sections(&cards(kinds), sound)
+            .into_iter()
+            .map(|s| (s.title.to_string(), s.start, s.count, s.sound))
+            .collect()
+    }
+
+    #[test]
+    fn the_sound_card_opens_the_audio_section() {
+        let t = |t: &str, a, b, c| (t.to_string(), a, b, c);
+        // With a headset: its section gets the card.
+        assert_eq!(
+            shape(&["Mouse", "Headset", "Monitor"], true),
+            [
+                t("Mouse and keyboard", 0, 1, false),
+                t("Audio", 1, 1, true),
+                t("Monitors", 2, 1, false)
+            ]
+        );
+        // Without one: an Audio section of its own, in its place.
+        assert_eq!(
+            shape(&["Mouse", "Keyboard", "Monitor"], true),
+            [
+                t("Mouse and keyboard", 0, 2, false),
+                t("Audio", 2, 0, true),
+                t("Monitors", 2, 1, false)
+            ]
+        );
+        assert_eq!(
+            shape(&["Mouse"], true),
+            [t("Mouse and keyboard", 0, 1, false), t("Audio", 1, 0, true)]
+        );
+        assert_eq!(shape(&["Monitor"], true)[0], t("Audio", 0, 0, true));
+        // Windows didn't answer: as before.
+        assert_eq!(
+            shape(&["Mouse"], false),
+            [t("Mouse and keyboard", 0, 1, false)]
+        );
+    }
 
     #[test]
     fn kinds_fall_into_sections() {

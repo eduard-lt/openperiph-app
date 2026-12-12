@@ -117,6 +117,8 @@ export struct HomeSection {
     title: string,
     start: int,
     count: int,
+    // The Audio section: the Sound card comes first, before its devices.
+    sound: bool,
 }
 
 export struct HomeCard {
@@ -353,4 +355,45 @@ export global Actions {
     callback open-url(string);
     // Lighting: the shown device's Basic (false) / Advanced (true) mode.
     callback lighting-mode(bool);
+}
+
+// One Windows sound device (Sound page).
+export struct SoundDevice {
+    id: string,
+    name: string,
+    // The hardware it's on: "Realtek(R) Audio".
+    detail: string,
+    is-default: bool,
+    enabled: bool,
+}
+
+// Windows' sound devices: Home's Sound card and the Sound page.
+export struct SoundState {
+    // Windows answered (false: not Windows, or the audio service is down).
+    available: bool,
+    // The default output's name, and its volume.
+    output: string,
+    has-volume: bool,
+    volume: int,
+    muted: bool,
+    // The working outputs, for the card's menu, and the default's place.
+    output-names: [string],
+    selected: int,
+    outputs: [SoundDevice],
+    inputs: [SoundDevice],
+    // Realtek Audio Console is installed: offer it.
+    realtek: bool,
+    error: string,
+}
+
+export global SoundActions {
+    // Card menu: the nth working output becomes the default.
+    callback pick-output(int);
+    callback make-default(string /* id */);
+    callback set-enabled(string /* id */, bool);
+    // While dragging (live) and on release.
+    callback set-volume(int);
+    callback set-muted(bool);
+    // "playback" | "recording" | "realtek"
+    callback open(string);
 }

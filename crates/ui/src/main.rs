@@ -23,6 +23,7 @@ mod model;
 mod modules;
 mod onboarding;
 mod popup;
+mod sound;
 mod system;
 mod update;
 mod vendors;
@@ -270,6 +271,10 @@ fn run(opts: Options) -> anyhow::Result<()> {
     ui.set_page(ss(STATE.with(|s| s.borrow().page.clone())));
     wire(&ui);
     apply_appearance();
+    if opts.demo {
+        sound::demo();
+    }
+    sound::refresh();
 
     // Follow Windows (app mode, text size, contrast, accent) while open.
     let theme_timer = slint::Timer::default();
@@ -1176,6 +1181,14 @@ fn wire(ui: &MainWindow) {
         }
     });
 
+    let sa = ui.global::<SoundActions>();
+    sa.on_pick_output(|i| sound::pick_output(i.max(0) as usize));
+    sa.on_make_default(|id| sound::make_default(&id));
+    sa.on_set_enabled(|id, on| sound::set_enabled(&id, on));
+    sa.on_set_volume(sound::set_volume);
+    sa.on_set_muted(sound::set_muted);
+    sa.on_open(|what| sound::open(&what));
+
     let a = ui.global::<Actions>();
     a.on_set_int(|d, id, v| set_value(&d, &id, Value::Int(v as i64)));
     a.on_preview_int(|d, id, v| set_value(&d, &id, Value::Int(v as i64)));
@@ -1298,7 +1311,9 @@ fn navigate(page: SharedString, index: i32) {
                 s.settings = None;
             });
             home::open(true);
+            sound::refresh();
         }
+        "sound" => sound::refresh(),
         _ => {}
     }
 }

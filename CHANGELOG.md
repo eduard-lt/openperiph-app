@@ -10,6 +10,13 @@ The release workflow uses that section as the release notes.
 
 ## [Unreleased]
 
+### Added
+
+- Sound (Windows): Home's Audio section starts with a Sound card (default
+  output, volume, mute) and opens a Sound page listing every output and
+  input, to make one the default or turn it off or on, with shortcuts to the
+  Sound control panel and Realtek Audio Console. Also `openperiph sound`.
+
 ## [0.1.0] - 2026-12-10
 
 First release. Windows and Linux.

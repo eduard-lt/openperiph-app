@@ -273,6 +273,23 @@ Measured 2026-12-04 (release): service binary 7.83 MB of its 8 MB budget (7.81 b
 
 **Done when:** an outside contributor can add a device by following the guide alone.
 
+### Phase 12 — Sound (Windows audio devices)
+
+Eduard's ask (2026-12-12): tweak the PC speakers (a Realtek codec) from the app, switch the default audio device, and turn devices off without digging through the Control Panel. Lives in `crates/audio` (Windows Core Audio; Linux/macOS return "not supported" for now), used by the window and the CLI, not the service.
+
+- [x] List outputs and inputs (working and turned off; unplugged/absent ones hidden like Windows' pickers), default device, volume and mute
+- [x] Make a device the default for apps, media and calls (`IPolicyConfig::SetDefaultEndpoint`, the interface the Sound control panel uses; undocumented but stable since Windows 7)
+- [x] Turn a device off or on (`IPolicyConfig::SetEndpointVisibility`, the panel's Disable/Enable)
+- [x] Home: a Sound card opens the Audio section (default output menu, volume, mute); a Sound page lists every device; shortcuts to the Sound control panel and, when installed, Realtek Audio Console
+- [x] CLI: `openperiph sound [list | default | volume | mute | enable | disable | panel | realtek]`
+- [ ] Follow changes made elsewhere (`IMMNotificationClient`): default switched in Windows, a headset plugged in, volume keys. Today the window reads again when Home or Sound opens
+- [ ] Tray: a "Sound output" submenu to switch without opening the window (needs the audio crate in the service; cost is a COM call on click only)
+- [ ] Per-device extras Windows exposes for every driver: balance (channel volumes), default format (sample rate / bit depth via `IPolicyConfig::SetDeviceFormat`), "disable all enhancements", exclusive-mode switches, communications ducking
+- [ ] Equalizer: Realtek's EQ, room correction and jack settings live in Realtek's own APO and driver, set through private property sets with no public API (only Realtek Audio Console talks to them), so they stay behind the Realtek Audio Console button. A system-wide EQ for any device is possible through Equalizer APO (open source, GPL, separate install): write its `config.txt` from the app if it's installed. Decide whether to offer that
+- [ ] Per-app output (Windows 11 "App volume and device preferences", `IAudioPolicyConfigFactory`): undocumented and changed between builds; only if asked
+
+**Done when:** switching output, volume and turning devices off never needs the Windows Sound panel.
+
 ---
 
 ## Order and milestones
