@@ -4,7 +4,7 @@
        Picture-box point: (300 + 1.2 (x - 104), 35 + y) for the body,
        (196 + x, 35 + y) for the channel. -->
   <defs>
-    <path id="outline" d="M104 34 C138 32 162 36 173 50 C183 64 186 100 186 140 C186 182 188 222 192 262 C196 302 190 340 162 358 C142 370 122 374 104 374 C80 374 50 370 30 354 C10 336 6 302 10 270 C14 244 22 224 23 200 C24 170 23 120 26 86 C28 60 34 48 44 42 C60 35 80 33 104 34 Z"/>
+    <path id="outline" d="M112 50 C113 40 114 32 117 22 C142 28 164 40 175 52 C183 62 186 90 186 140 C186 182 188 222 192 262 C196 302 190 340 162 358 C142 370 122 374 104 374 C80 374 50 370 30 354 C10 336 6 302 10 270 C14 244 22 224 23 200 C24 170 23 120 25 90 C26 72 28 60 33 52 C44 40 66 28 91 22 C94 32 95 40 96 50 Z"/>
     <clipPath id="clip"><use href="#outline"/></clipPath>
     <linearGradient id="body" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0" stop-color="#3a3c44"/>
@@ -76,9 +76,9 @@
   <circle cx="104" cy="352" r="6" fill="none" stroke="#fff" stroke-opacity="0.4" stroke-width="1" stroke-dasharray="2 2"/>
   </g>
   <!-- Split between the main buttons, then the centre channel. -->
-  <path d="M104 32 V44" stroke="#000" stroke-opacity="0.75" stroke-width="1.6"/>
-  <rect x="93.5" y="44" width="21" height="150" rx="10.5" fill="#0a0b0d"/>
-  <rect x="94" y="44.5" width="20" height="149" rx="10" fill="none" stroke="#fff" stroke-opacity="0.1" stroke-width="0.8"/>
+  
+  <rect x="93.5" y="30" width="21" height="164" rx="10.5" fill="#0a0b0d"/>
+  <rect x="94" y="30.5" width="20" height="163" rx="10" fill="none" stroke="#fff" stroke-opacity="0.1" stroke-width="0.8"/>
   <!-- Wheel. -->
   <rect x="98" y="42" width="12" height="62" rx="6" fill="url(#wheel)"/>
   <path d="M99 50 H109 M99 55 H109 M99 60 H109 M99 65 H109 M99 70 H109 M99 75 H109 M99 80 H109 M99 85 H109 M99 90 H109 M99 95 H109" stroke="#16171a" stroke-opacity="0.5" stroke-width="1"/>
