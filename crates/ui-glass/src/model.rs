@@ -18,14 +18,14 @@ pub struct ButtonSpot {
 }
 
 /// Basilisk V3 Pro. The picture box is 600 x 460 points; the picture sits in
-/// it at (196, 26), 208 x 418.
+/// it at (196, 26), 208 x 418 (the SVG notes how its own units map).
 pub const BASILISK: [ButtonSpot; 13] = [
     spot(
         "left",
         "Left click",
         true,
         40.0,
-        (258.0, 96.0),
+        (256.0, 113.0),
         "Left click",
     ),
     spot(
@@ -33,17 +33,17 @@ pub const BASILISK: [ButtonSpot; 13] = [
         "Wheel tilt left",
         true,
         96.0,
-        (292.5, 98.0),
+        (294.0, 108.0),
         "Scroll left",
     ),
-    spot("m5", "Side front", true, 208.0, (227.0, 162.0), "Forward"),
-    spot("m4", "Side back", true, 264.0, (229.0, 213.0), "Back"),
+    spot("m5", "Side front", true, 208.0, (211.0, 183.0), "Forward"),
+    spot("m4", "Side back", true, 264.0, (211.0, 223.0), "Back"),
     spot(
         "clutch",
         "Sensitivity clutch",
         true,
         152.0,
-        (219.5, 116.0),
+        (209.0, 145.0),
         "Sensitivity clutch",
     ),
     spot(
@@ -51,7 +51,7 @@ pub const BASILISK: [ButtonSpot; 13] = [
         "Bottom button",
         true,
         386.0,
-        (300.0, 412.0),
+        (300.0, 395.0),
         "Cycle profiles",
     ),
     spot(
@@ -59,16 +59,16 @@ pub const BASILISK: [ButtonSpot; 13] = [
         "Right click",
         false,
         40.0,
-        (342.0, 96.0),
+        (344.0, 113.0),
         "Right click",
     ),
-    spot("up", "Scroll up", false, 92.0, (300.0, 79.0), "Scroll up"),
+    spot("up", "Scroll up", false, 92.0, (300.0, 81.0), "Scroll up"),
     spot(
         "wheel",
         "Wheel click",
         false,
         144.0,
-        (307.5, 94.0),
+        (303.0, 102.0),
         "Middle click",
     ),
     spot(
@@ -76,7 +76,7 @@ pub const BASILISK: [ButtonSpot; 13] = [
         "Scroll down",
         false,
         248.0,
-        (300.0, 125.0),
+        (300.0, 136.0),
         "Scroll down",
     ),
     spot(
@@ -84,7 +84,7 @@ pub const BASILISK: [ButtonSpot; 13] = [
         "Wheel tilt right",
         false,
         196.0,
-        (307.5, 108.0),
+        (306.0, 116.0),
         "Scroll right",
     ),
     spot(
@@ -92,7 +92,7 @@ pub const BASILISK: [ButtonSpot; 13] = [
         "Scroll mode button",
         false,
         300.0,
-        (304.5, 143.5),
+        (300.0, 156.5),
         "Scroll mode toggle",
     ),
     spot(
@@ -100,7 +100,7 @@ pub const BASILISK: [ButtonSpot; 13] = [
         "DPI button",
         false,
         352.0,
-        (304.5, 163.5),
+        (300.0, 185.0),
         "Cycle DPI up",
     ),
 ];

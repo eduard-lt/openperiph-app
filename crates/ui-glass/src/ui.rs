@@ -520,7 +520,7 @@ impl Window {
             if let Some(img) = self.mouse {
                 p.image(pic, 0.0, img, rect(0.0, 0.0, 1.0, 1.0), Color::WHITE);
             }
-            let logo = Rect::from_center_size(at(vec2(310.0, 328.0)), vec2(24.0, 24.0) * scale);
+            let logo = Rect::from_center_size(at(vec2(300.0, 322.0)), vec2(24.0, 24.0) * scale);
             p.shadow(logo, Corner::Capsule, 14.0 * scale, accent.alpha(0.9));
             p.fill(
                 logo.shrink(7.0 * scale),
