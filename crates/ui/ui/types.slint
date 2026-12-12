@@ -367,6 +367,32 @@ export struct SoundDevice {
     enabled: bool,
 }
 
+// The open device's options (Sound page).
+export struct SoundDetail {
+    loading: bool,
+    output: bool,
+    realtek: bool,
+    has-volume: bool,
+    volume: int,
+    muted: bool,
+    has-balance: bool,
+    balance: int,
+    // "24-bit, 48 kHz" … and the current one's place (-1: unknown).
+    formats: [string],
+    format: int,
+    has-enhancements: bool,
+    enhancements: bool,
+    // "none" (inputs) | "missing" (no Equalizer APO) | "ready"
+    eq: string,
+    eq-gains: [int],
+    eq-bands: [string],
+    eq-presets: [string],
+    eq-preset: int,
+    // Equalizer APO isn't set up on this device.
+    eq-hint: string,
+    error: string,
+}
+
 // Windows' sound devices: Home's Sound card and the Sound page.
 export struct SoundState {
     // Windows answered (false: not Windows, or the audio service is down).
@@ -384,6 +410,15 @@ export struct SoundState {
     // Realtek Audio Console is installed: offer it.
     realtek: bool,
     error: string,
+    // The device whose options are open on the Sound page ("" = none).
+    open-id: string,
+    detail: SoundDetail,
+}
+
+
+// An equalizer band is being dragged: the page mustn't scroll meanwhile.
+export global SoundUi {
+    in-out property <bool> dragging;
 }
 
 export global SoundActions {
@@ -394,6 +429,16 @@ export global SoundActions {
     // While dragging (live) and on release.
     callback set-volume(int);
     callback set-muted(bool);
-    // "playback" | "recording" | "realtek"
+    // "playback" | "recording" | "realtek" | "equalizer-apo"
     callback open(string);
+    // Sound page: open or close a device's options.
+    callback toggle(string /* id */);
+    // The open device's options.
+    callback set-device-volume(int);
+    callback set-device-muted(bool);
+    callback set-balance(int);
+    callback pick-format(int);
+    callback set-enhancements(bool);
+    callback eq-preset(int);
+    callback eq-band(int /* band */, int /* dB */);
 }

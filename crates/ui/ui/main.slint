@@ -11,7 +11,7 @@ import { KeymapPage, MacrosPage, KeymapActions } from "keymap.slint";
 import { LightingPage } from "lighting.slint";
 import { HomePage } from "home.slint";
 import { SoundPage } from "sound.slint";
-import { SoundState, SoundDevice, SoundActions } from "types.slint";
+import { SoundState, SoundDevice, SoundActions, SoundUi } from "types.slint";
 import { KeymapData, MacrosData, MacroSlot, KeyData, PickData, BackupData } from "types.slint";
 
 export { SoundState, SoundDevice, SoundActions }
@@ -716,6 +716,8 @@ export component MainWindow inherits Window {
                         width: parent.width - 3px;
                         height: parent.height - 3px;
                         content-height: max(page-column.preferred-height, self.height);
+                        // Equalizer bands are dragged up and down.
+                        interactive: !SoundUi.dragging;
 
                         page-column := VerticalLayout {
                             width: scroller.width;

@@ -16,6 +16,10 @@ The release workflow uses that section as the release notes.
   output, volume, mute) and opens a Sound page listing every output and
   input, to make one the default or turn it off or on, with shortcuts to the
   Sound control panel and Realtek Audio Console. Also `openperiph sound`.
+- Sound page: each device's options (own volume, balance, sample rate and
+  bit depth, audio enhancements) and, through Equalizer APO when installed,
+  a 10-band equalizer with presets. Sound follows changes made in Windows
+  while it's shown.
 
 ## [0.1.0] - 2026-12-10
 

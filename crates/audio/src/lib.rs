@@ -56,12 +56,61 @@ pub struct Volume {
     pub muted: bool,
 }
 
+/// A shared-mode format: sample rate, bit depth, channels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Format {
+    pub rate: u32,
+    pub bits: u16,
+    pub channels: u16,
+}
+
+impl std::fmt::Display for Format {
+    /// "24-bit, 48 kHz", as the Sound panel words it.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let khz = self.rate as f64 / 1000.0;
+        if self.rate.is_multiple_of(1000) {
+            write!(f, "{}-bit, {} kHz", self.bits, self.rate / 1000)
+        } else {
+            write!(f, "{}-bit, {khz:.1} kHz", self.bits)
+        }
+    }
+}
+
+/// The rates and depths offered (those the hardware takes, in this order).
+pub const RATES: [u32; 6] = [44_100, 48_000, 88_200, 96_000, 176_400, 192_000];
+pub const BITS: [u16; 3] = [16, 24, 32];
+
+/// One device's extras, read when its panel opens.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Details {
+    pub volume: Option<Volume>,
+    /// Stereo only: -100 (all left) … 100 (all right).
+    pub balance: Option<i8>,
+    pub format: Option<Format>,
+    pub formats: Vec<Format>,
+    /// Audio enhancements on (None: the driver doesn't say).
+    pub enhancements: Option<bool>,
+}
+
+/// Windows numbers repeat devices: "3- Arctis Nova 7". Drop that.
+pub fn clean_adapter(s: &str) -> String {
+    let t = s.trim();
+    if let Some((n, rest)) = t.split_once("- ") {
+        if !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()) {
+            return rest.trim().to_owned();
+        }
+    }
+    t.to_owned()
+}
+
 /// Which page of the Sound control panel to open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Panel {
     Playback,
     Recording,
 }
+
+pub mod eq;
 
 #[cfg(windows)]
 mod win;
@@ -99,6 +148,24 @@ mod other {
     }
     pub fn realtek_console_installed() -> bool {
         false
+    }
+    pub fn details(_: &str) -> Result<Details> {
+        anyhow::bail!(NO)
+    }
+    pub fn set_balance(_: &str, _: i8) -> Result<()> {
+        anyhow::bail!(NO)
+    }
+    pub fn set_format(_: &str, _: Format) -> Result<()> {
+        anyhow::bail!(NO)
+    }
+    pub fn set_enhancements(_: &str, _: bool) -> Result<()> {
+        anyhow::bail!(NO)
+    }
+    pub fn equalizer_apo() -> Option<crate::eq::Apo> {
+        None
+    }
+    pub fn apo_attached(_: &str) -> Option<bool> {
+        None
     }
 }
 #[cfg(not(windows))]
@@ -187,6 +254,27 @@ mod tests {
         let many = find(&list, "arctis").unwrap_err().to_string();
         assert!(many.contains("matches 2"), "{many}");
         assert!(find(&list, "hdmi").is_err());
+    }
+
+    #[test]
+    fn windows_numbering_is_dropped() {
+        assert_eq!(clean_adapter("3- Arctis Nova 7"), "Arctis Nova 7");
+        assert_eq!(clean_adapter("Realtek(R) Audio"), "Realtek(R) Audio");
+        assert_eq!(clean_adapter("2 - Odyssey"), "2 - Odyssey");
+    }
+
+    #[test]
+    fn formats_read_like_the_sound_panel() {
+        let f = |rate, bits| {
+            Format {
+                rate,
+                bits,
+                channels: 2,
+            }
+            .to_string()
+        };
+        assert_eq!(f(48_000, 24), "24-bit, 48 kHz");
+        assert_eq!(f(44_100, 16), "16-bit, 44.1 kHz");
     }
 
     #[test]
