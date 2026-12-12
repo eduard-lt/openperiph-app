@@ -70,10 +70,15 @@ pub fn permissions_text(p: &[String]) -> String {
     if p.is_empty() {
         "nothing".into()
     } else {
-        p.iter()
-            .map(|x| permission_line(x))
-            .collect::<Vec<_>>()
-            .join("; ")
+        // One line per thing it may open: a module listing several
+        // products of one maker reads as one "Logitech devices (USB 046d)".
+        let mut lines: Vec<String> = Vec::new();
+        for l in p.iter().map(|x| permission_line(x)) {
+            if !lines.contains(&l) {
+                lines.push(l);
+            }
+        }
+        lines.join("; ")
     }
 }
 
@@ -685,5 +690,17 @@ mod tests {
         assert_eq!(installed_row(&m, &r).update, "");
         m.origin = "file".into();
         assert_eq!(installed_row(&m, &r).tier, "Unsigned");
+    }
+}
+
+#[cfg(test)]
+mod permission_tests {
+    #[test]
+    fn same_line_once() {
+        let p = vec![
+            "HID: vendor 46d, page ff00".to_string(),
+            "HID: vendor 46d, page ff43".to_string(),
+        ];
+        assert_eq!(super::permissions_text(&p), "Logitech devices (USB 046d)");
     }
 }

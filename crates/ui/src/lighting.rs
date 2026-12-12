@@ -379,6 +379,7 @@ pub fn combine(
         zones_open: rs.advanced.get(&device.id).copied().unwrap_or(mixed),
         zones_mixed: mixed,
         zones_summary: ss(summary(&names)),
+        ..Default::default()
     };
     out.insert(at.unwrap_or(out.len()), lighting);
     out

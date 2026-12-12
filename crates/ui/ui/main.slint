@@ -396,10 +396,21 @@ export component MainWindow inherits Window {
     // The page column's width (DESIGN.md: max 680, padding 32 / 20 narrow).
     // The page column (mockups: max 680 with 40 px padding, so 600 of content).
     // Home grows with the window (up to three columns of cards).
-    property <length> column: min((root.page == "home" ? 1180px : root.page == "keymap" || root.page == "macros" ? 716px : 600px) * max(1, Theme.text-scale * 0.8),
-        root.width - root.rail-w - (root.narrow ? 40px : 80px) - 4px);
-    changed column => { Theme.row-width = self.column - 2px; }
-    init => { Theme.row-width = self.column - 2px; }
+    // The width the page could use.
+    property <length> avail: root.width - root.rail-w - (root.narrow ? 40px : 80px) - 4px;
+    // Device pages in a wide window put their sections in two columns, so
+    // a wide window has no empty sides (each column a normal page width).
+    property <bool> device-two-col: root.page == "device" && root.avail >= 1120px * max(1, Theme.text-scale * 0.8);
+    property <length> column: min((root.page == "home" ? 1560px
+            : root.device-two-col ? 1320px
+            : root.page == "keymap" || root.page == "macros" ? 716px : 600px) * max(1, Theme.text-scale * 0.8),
+        root.avail);
+    property <length> row-w: root.device-two-col ? (root.column - Theme.gap-section) / 2 - 2px : root.column - 2px;
+    changed row-w => { Theme.row-width = self.row-w; }
+    init => { Theme.row-width = self.row-w; }
+    // The device page's tabs (tabs.rs) and the open one.
+    in property <[string]> device-tabs;
+    in-out property <string> device-tab;
     // Sidebar entries: devices, lighting (if any), unknown (if any),
     // modules, settings.
     property <int> nav-lighting: root.has-lighting ? 1 : 0;
@@ -761,6 +772,9 @@ export component MainWindow inherits Window {
                                         about: root.about;
                                         profile: root.profile;
                                         lit-zones: root.lit-zones;
+                                        tabs: root.narrow ? [] : root.device-tabs;
+                                        tab <=> root.device-tab;
+                                        two-col: root.device-two-col;
                                         crit-at: root.crit-at;
                                         definition-busy: root.definition-busy;
                                         definition-missing: root.definition-missing;

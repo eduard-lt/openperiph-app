@@ -68,6 +68,14 @@ export struct ZoneData {
 
 export struct SectionData {
     title: string,
+    // The device page's tab it shows under ("" = no tabs) and, in a wide
+    // window, its column (0 left, 1 right). Set by tabs.rs.
+    tab: string,
+    col: int,
+    // First of its tab (one list) and first of its tab in its column: no
+    // gap above it.
+    first-tab: bool,
+    first-col: bool,
     rows: [SettingData],
     // Advanced settings, under "More settings"
     more: [SettingData],

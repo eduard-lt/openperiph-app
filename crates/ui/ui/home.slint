@@ -323,10 +323,11 @@ export component HomePage {
     callback open(int);
     callback open-sound();
 
-    // As many columns as fit cards of at least ~310 px (one to three), so
+    // As many columns as fit cards of at least ~310 px (one to four), so
     // Home fills a wide window instead of leaving it empty.
     property <int> cols: root.width < 640px * Theme.text-scale ? 1
-        : root.width < 980px * Theme.text-scale ? 2 : 3;
+        : root.width < 980px * Theme.text-scale ? 2
+        : root.width < 1340px * Theme.text-scale ? 3 : 4;
     // Equal columns, whatever the names in them.
     property <length> card-w: (root.width - (root.cols - 1) * 14px) / root.cols;
 
