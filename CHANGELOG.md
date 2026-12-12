@@ -44,7 +44,9 @@ First release. Windows and Linux.
 - Razer Basilisk V3 Pro: DPI stages (how many, each stage's DPI, the
   current stage), in the Sensor section and kept in profiles. A profile puts
   its DPI back after the current stage, so a DPI that isn't one of the
-  stages is kept. Razer module 0.2.0.
+  stages is kept. DPI and stages go to the mouse's active on-board profile
+  (Synapse may leave a profile other than the factory one active). Razer
+  module 0.2.0.
 - The DPI button shows on screen within about 0.2 s: settings a device
   changes by itself are read every 150 ms while the PC is in use (every 2 s
   after a few seconds without input, never when idle). Rapid presses update

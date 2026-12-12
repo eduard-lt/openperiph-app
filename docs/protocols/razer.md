@@ -31,13 +31,24 @@ A reply echoes class and id. While the status is busy, read again.
 ## Commands
 
 `VARSTORE` (`0x01`) keeps a value in working memory until power off.
+For the DPI commands (`04/…`) that first byte is really the **on-board
+profile id**: DPI and the stages live in one table per profile, 1 is the
+factory profile and Synapse adds more (up to 5). Writing profile 1 while
+another is active changes nothing you can feel, so OpenPeriph names the
+active profile (`05/84`). Lighting is device-wide and keeps `0x01`.
+Profile numbering from the
+[rz3 protocol notes](https://github.com/cemozkeser/rz3/blob/main/docs/PROTOCOL.md)
+(Basilisk V3 Pro 35K); still to be checked on the `00ab`.
 
 | Class/id | Size | Arguments → reply | What |
 |---|---|---|---|
 | `07/80` | 2 | → `_ level` (0–255) | Battery level (shown as level × 100 / 255) |
 | `07/84` | 2 | → `_ charging` (0/1) | Charging |
-| `04/85` | 7 | `VARSTORE` → `_ x_hi x_lo y_hi y_lo` | DPI (big-endian, X and Y) |
-| `04/05` | 7 | `VARSTORE x_hi x_lo y_hi y_lo 00 00` | Set DPI |
+| `05/84` | 1 | → `profile` | Active on-board profile (1–5) |
+| `04/85` | 7 | `profile` → `_ x_hi x_lo y_hi y_lo` | DPI (big-endian, X and Y) |
+| `04/05` | 7 | `profile x_hi x_lo y_hi y_lo 00 00` | Set DPI |
+| `04/86` | 38 | `profile` → `_ current count` + 7 bytes per stage `n x_hi x_lo y_hi y_lo 00 00` | DPI stages |
+| `04/06` | 38 | `profile current count` + the stages as above | Set DPI stages (DPI jumps to the current stage's) |
 | `00/85` | 1 | → `rate` | Polling rate: `08` 125 Hz, `02` 500 Hz, `01` 1000 Hz |
 | `00/05` | 1 | `rate` | Set polling rate |
 | `0F/82` | 12 | `VARSTORE led` → `_ led effect a b colours r g b` | Read a zone's effect |
