@@ -13,6 +13,7 @@ members = [
     "crates/wasm-host",
     "crates/wasm-host/test-module",
     "crates/registry",
+    "crates/import",
     "modules/via",
     "modules/ddc",
     "modules/hid-battery",

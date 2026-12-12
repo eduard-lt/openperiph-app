@@ -15,6 +15,7 @@ serde.workspace = true
 openperiph-core = { workspace = true, features = ["hidapi"] }
 openperiph-builtin.workspace = true
 openperiph-ipc.workspace = true
+openperiph-import = { path = "../import" }
 dirs = "6"
 toml = "1"
 tracing = "0.1"

@@ -19,6 +19,12 @@ use std::collections::HashMap;
 mod buttons;
 use buttons::{Button, Record};
 
+/// Every menu entry a button can be set to ("Keyboard › Ctrl"). For
+/// importers, which must name entries the module offers.
+pub fn button_options() -> Vec<String> {
+    buttons::options()
+}
+
 use anyhow::{bail, Result};
 use openperiph_core::clock;
 use openperiph_core::lighting::{self, Effect, Part, Zone};
@@ -195,14 +201,41 @@ const LAYERS: [&str; 2] = ["Standard", "Hypershift"];
 const STANDARD: &[&str] = &["Standard"];
 const HYPERSHIFT: &[&str] = &["Hypershift"];
 
-/// On-board profiles (05/84 reads the active one, 05/04 switches).
-const PROFILE_NAMES: [&str; MAX_PROFILES as usize] = [
-    "Profile 1",
-    "Profile 2",
-    "Profile 3",
-    "Profile 4",
-    "Profile 5",
-];
+/// The menu entry of on-board profile `id`: the name Synapse stored in the
+/// mouse ("POE2"), or "Profile 1" for one without (the factory profile).
+/// OpenPeriph profiles that name the same entry follow the mouse's profile
+/// button (DESIGN.md › Profiles).
+fn profile_label(id: u8, name: &str) -> String {
+    if name.is_empty() {
+        format!("Profile {id}")
+    } else {
+        name.to_owned()
+    }
+}
+
+/// The name in a profile name reply (05/88): `<id> <offset> <size>` then
+/// the name area, a 16-byte GUID followed by the name.
+fn parse_profile_name(a: &[u8; 80]) -> String {
+    let area = &a[5..];
+    let size = u16::from_be_bytes([a[3], a[4]]) as usize;
+    let bytes: &[u8] = if (17..=area.len()).contains(&size) {
+        &area[16..size]
+    } else {
+        // No size: the name runs to the first zero after the GUID.
+        let guid = area[..16].iter().any(|b| !(0x20..=0x7E).contains(b));
+        let rest = if guid { &area[16..] } else { area };
+        let end = rest.iter().position(|b| *b == 0).unwrap_or(rest.len());
+        &rest[..end]
+    };
+    bytes
+        .iter()
+        .take_while(|b| **b != 0)
+        .filter(|b| (0x20..=0x7E).contains(*b))
+        .map(|b| *b as char)
+        .collect::<String>()
+        .trim()
+        .to_owned()
+}
 
 /// How long a mapping table read stays good: one UI refresh reads all
 /// 25 button rows, which share two table reads.
@@ -275,6 +308,8 @@ impl Module for RazerModule {
                 stages: STAGE_DEFAULTS,
                 profile: None,
                 profiles_supported: true,
+                onboard: Vec::new(),
+                onboard_stale: true,
                 layer: 0,
                 mappings: HashMap::new(),
             }));
@@ -299,6 +334,11 @@ struct Mouse {
     profile: Option<u8>,
     /// False once the mouse said it has no profile command.
     profiles_supported: bool,
+    /// The on-board profiles the mouse has (05/81), with their menu
+    /// entries. Empty until read.
+    onboard: Vec<(u8, String)>,
+    /// Read the list again (a profile we don't know became active).
+    onboard_stale: bool,
     /// The button layer shown (0 Standard, 1 Hypershift): only picks which
     /// rows the UI shows, nothing on the mouse.
     layer: u8,
@@ -368,7 +408,12 @@ impl Mouse {
         let mut id = VARSTORE;
         if self.profiles_supported {
             match self.command(0x05, 0x84, 0x01, &[]) {
-                Ok(a) if (1..=MAX_PROFILES).contains(&a[0]) => id = a[0],
+                Ok(a) if (1..=MAX_PROFILES).contains(&a[0]) => {
+                    id = a[0];
+                    if !self.onboard.iter().any(|(p, _)| *p == id) {
+                        self.onboard_stale = true;
+                    }
+                }
                 Ok(_) => {}
                 Err(e) if e.to_string().contains("not supported") => {
                     self.profiles_supported = false
@@ -389,6 +434,58 @@ impl Mouse {
             Some(p) => p,
             None => self.refresh_profile(),
         }
+    }
+
+    /// Read which on-board profiles the mouse has (05/81: `<max> <id>…`)
+    /// and their names (05/88). Synapse creates them; a mouse fresh from
+    /// the factory has only profile 1.
+    fn read_onboard(&mut self) -> Result<()> {
+        let a = self.command(0x05, 0x81, 0x50, &[])?;
+        let ids: Vec<u8> = a[1..]
+            .iter()
+            .take_while(|id| **id != 0)
+            .copied()
+            .filter(|id| (1..=MAX_PROFILES).contains(id))
+            .collect();
+        if ids.is_empty() {
+            bail!("the mouse lists no on-board profiles");
+        }
+        let mut list = Vec::new();
+        for id in ids {
+            // Profile 1 has no name area.
+            let name = if id == 1 {
+                String::new()
+            } else {
+                self.command(0x05, 0x88, 0x50, &[id, 0, 0, 0, 0xFA])
+                    .map(|a| parse_profile_name(&a))
+                    .unwrap_or_default()
+            };
+            list.push((id, profile_label(id, &name)));
+        }
+        self.onboard = list;
+        self.onboard_stale = false;
+        Ok(())
+    }
+
+    /// The on-board profile list, read if it isn't known or is stale.
+    /// Asleep: the last list, or none.
+    fn onboard(&mut self) -> &[(u8, String)] {
+        if self.onboard_stale && self.profiles_supported {
+            if let Err(e) = self.read_onboard() {
+                if e.to_string().contains("not supported") {
+                    self.onboard_stale = false;
+                }
+            }
+        }
+        &self.onboard
+    }
+
+    /// The menu entry of profile `id`.
+    fn onboard_label(&mut self, id: u8) -> String {
+        self.onboard()
+            .iter()
+            .find(|(p, _)| *p == id)
+            .map_or_else(|| profile_label(id, ""), |(_, l)| l.clone())
     }
 
     fn dpi(&mut self) -> Result<u16> {
@@ -485,9 +582,20 @@ impl Mouse {
         let Value::Text(label) = value else {
             bail!("expected an action, not {value}");
         };
-        if !buttons::options().contains(&label) {
-            bail!("unknown action '{label}'");
-        }
+        // The menu entry, or the action's name alone ("Ctrl", as the CLI
+        // takes it) when only one category has it.
+        let options = buttons::options();
+        let label = if options.contains(&label) {
+            label
+        } else {
+            let mut found = options
+                .iter()
+                .filter(|o| o.split_once(buttons::SEP).is_some_and(|(_, n)| n == label));
+            match (found.next(), found.next()) {
+                (Some(o), None) => o.clone(),
+                _ => bail!("unknown action '{label}'"),
+            }
+        };
         let profile = self.refresh_profile();
         let Some(args) = buttons::write_args(profile, button, layer, &label) else {
             // Other: keep what is there.
@@ -640,7 +748,14 @@ impl Device for Mouse {
             SettingDescriptor::new(
                 "onboard_profile",
                 "On-board profile",
-                SettingKind::Choice(PROFILE_NAMES.iter().map(|n| n.to_string()).collect()),
+                SettingKind::Choice(if self.onboard.is_empty() {
+                    // Not read yet: the active one, once known.
+                    self.profile
+                        .map(|p| vec![profile_label(p, "")])
+                        .unwrap_or_default()
+                } else {
+                    self.onboard.iter().map(|(_, l)| l.clone()).collect()
+                }),
             )
             .section("On-board profiles")
             .describe("Stored in the mouse; buttons and DPI follow the profile in use")
@@ -785,9 +900,10 @@ impl Device for Mouse {
             return self.get_button(button, layer);
         }
         match id {
-            "onboard_profile" => Ok(Value::Text(
-                PROFILE_NAMES[self.refresh_profile() as usize - 1].into(),
-            )),
+            "onboard_profile" => {
+                let id = self.refresh_profile();
+                Ok(Value::Text(self.onboard_label(id)))
+            }
             "scroll_mode" => {
                 let code = self.command(0x02, 0x94, 0x02, &[VARSTORE])?[1];
                 match SCROLL_MODES.iter().find(|m| m.0 == code) {
@@ -844,12 +960,24 @@ impl Device for Mouse {
         }
         match (id, value) {
             ("onboard_profile", Value::Text(t)) => {
-                let Some(i) = PROFILE_NAMES.iter().position(|n| *n == t) else {
-                    bail!("unknown on-board profile '{t}'");
+                // The menu entry or "Profile 3".
+                let list = self.onboard().to_vec();
+                let found = list
+                    .iter()
+                    .find(|(id, l)| *l == t || format!("Profile {id}") == t);
+                let id = match found {
+                    Some((id, _)) => *id,
+                    None => match t
+                        .strip_prefix("Profile ")
+                        .and_then(|n| n.parse::<u8>().ok())
+                    {
+                        Some(id) if list.is_empty() && (1..=MAX_PROFILES).contains(&id) => id,
+                        _ => bail!("the mouse has no on-board profile '{t}'"),
+                    },
                 };
-                self.command(0x05, 0x04, 0x01, &[i as u8 + 1])
+                self.command(0x05, 0x04, 0x01, &[id])
                     .map_err(|e| anyhow::anyhow!("the mouse has no {t} ({e})"))?;
-                self.profile = Some(i as u8 + 1);
+                self.profile = Some(id);
             }
             ("scroll_mode", Value::Text(t)) => {
                 let Some(m) = SCROLL_MODES.iter().find(|m| m.1.eq_ignore_ascii_case(&t)) else {
@@ -1507,27 +1635,74 @@ mod tests {
         m.set("low_power_below", Value::Int(45)).unwrap();
     }
 
+    /// A profile name reply (05/88): the request echoed, then a GUID and
+    /// the name, as Synapse stores it.
+    fn name_reply(id: u8, name: &str) -> String {
+        let mut a = vec![id, 0, 0];
+        a.extend(((16 + name.len()) as u16).to_be_bytes());
+        a.extend([0x9C, 0x00, 0x24, 0xF9, 0x20, 0x69, 0xD7, 0x4C]);
+        a.extend([0x85, 0xBE, 0x20, 0x19, 0x9E, 0x4B, 0x7C, 0x6A]);
+        a.extend(name.bytes());
+        exchange(0x05, 0x88, 0x50, &[id, 0, 0, 0, 0xFA], STATUS_OK, &a)
+    }
+
     #[test]
-    fn onboard_profile() {
+    fn onboard_profiles_are_the_ones_the_mouse_has() {
+        // A Basilisk set up in Synapse: the factory profile and two more.
         let mut m = mouse(
             &[
-                exchange(0x05, 0x84, 0x01, &[0], STATUS_OK, &[0x02]),
+                exchange(0x05, 0x84, 0x01, &[0], STATUS_OK, &[0x03]),
+                exchange(0x05, 0x81, 0x50, &[], STATUS_OK, &[5, 1, 2, 3]),
+                name_reply(2, "Desktop-Default"),
+                name_reply(3, "POE2"),
+                exchange(0x05, 0x04, 0x01, &[0x02], STATUS_OK, &[]),
                 exchange(0x05, 0x04, 0x01, &[0x01], STATUS_OK, &[]),
-                exchange(0x05, 0x04, 0x01, &[0x04], STATUS_FAILED, &[]),
             ]
             .concat(),
         );
         assert_eq!(
             m.get("onboard_profile").unwrap(),
-            Value::Text("Profile 2".into())
+            Value::Text("POE2".into())
         );
+        let s = m.settings();
+        let d = s.iter().find(|d| d.id == "onboard_profile").unwrap();
+        assert_eq!(
+            d.kind,
+            SettingKind::Choice(vec![
+                "Profile 1".into(),
+                "Desktop-Default".into(),
+                "POE2".into(),
+            ])
+        );
+        m.set("onboard_profile", Value::Text("Desktop-Default".into()))
+            .unwrap();
         m.set("onboard_profile", Value::Text("Profile 1".into()))
             .unwrap();
         let err = m
             .set("onboard_profile", Value::Text("Profile 4".into()))
             .unwrap_err()
             .to_string();
-        assert!(err.contains("no Profile 4"), "{err}");
+        assert!(err.contains("no on-board profile 'Profile 4'"), "{err}");
+    }
+
+    #[test]
+    fn profile_names() {
+        let reply = |name: &str| {
+            let mut a = [0u8; 80];
+            a[..3].copy_from_slice(&[2, 0, 0]);
+            a[3..5].copy_from_slice(&((16 + name.len()) as u16).to_be_bytes());
+            // A GUID with a zero byte in it.
+            a[5..21].copy_from_slice(&[
+                0x9C, 0, 0x24, 0xF9, 0x20, 0x69, 0xD7, 0x4C, 0x85, 0xBE, 0x20, 0x19, 0x9E, 0x4B,
+                0x7C, 0x6A,
+            ]);
+            a[21..21 + name.len()].copy_from_slice(name.as_bytes());
+            parse_profile_name(&a)
+        };
+        assert_eq!(reply("POE2"), "POE2");
+        assert_eq!(reply(""), "");
+        assert_eq!(profile_label(1, ""), "Profile 1");
+        assert_eq!(profile_label(5, "x"), "x");
     }
 
     /// One mapping page: header, then records 8 bytes apart.
@@ -1596,26 +1771,28 @@ mod tests {
         let mut m = mouse(&fixture);
         assert_eq!(
             m.get("btn_tilt_left").unwrap(),
-            Value::Text("Scroll left".into())
+            Value::Text("Mouse › Scroll left".into())
         );
         assert_eq!(
             m.get("btn_scroll_mode").unwrap(),
-            Value::Text("Switch scroll mode".into())
+            Value::Text("Mouse › Switch scroll mode".into())
         );
         assert_eq!(
             m.get("btn_clutch").unwrap(),
-            Value::Text("Sensitivity clutch".into())
+            Value::Text("Sensitivity › Sensitivity clutch (400 DPI while held)".into())
         );
         assert_eq!(
             m.get("hs_forward").unwrap(),
-            Value::Text("Show desktop (Win+D)".into())
+            Value::Text("Windows shortcuts › Show desktop (Win+D)".into())
         );
         assert_eq!(
             m.get("hs_dpi").unwrap(),
             Value::Text(buttons::DISABLED.into())
         );
-        m.set("hs_dpi", Value::Text("Next track".into())).unwrap();
-        m.set("btn_profile", Value::Text(buttons::DISABLED.into()))
+        m.set("hs_dpi", Value::Text("Multimedia › Next track".into()))
+            .unwrap();
+        // The name alone, as typed in the CLI.
+        m.set("btn_profile", Value::Text("Disabled".into()))
             .unwrap();
         assert!(m.set("btn_profile", Value::Text("Fly".into())).is_err());
     }

@@ -401,6 +401,10 @@ Every device with a setting that can change has profiles (PLAN.md Phase 5): name
 
 With only one profile the group is a single row: "Profile: Default" + the same description, with **New profile** (subtle, `plus`) and an icon-only **Rename** (`pencil`) on the right; there's nothing to choose between and nothing to delete yet, so neither the segmented control nor Delete shows. The second profile brings the full group back.
 
+**Import…** (subtle, `download`) asks for another app's profile export and adds its profiles beside the existing ones; the active profile stays. Each starts as a copy of the active one with the file's values on top, so whatever the file doesn't mention keeps today's value; a name in use gets " (2)". A line under the actions says what was added and what came across ("League: DPI 1800, Sensitivity clutch: Middle click"), naming what couldn't be read instead of dropping it silently. The reader is the shared `openperiph-import` crate (Razer Synapse `.synapse4` today); the CLI has `openperiph profile <dev> import <file>`.
+
+**Profiles that follow the mouse.** A mouse with on-board profiles (Razer) has a setting `onboard_profile`. When the mouse's own profile button changes it, the service switches to the OpenPeriph profile that names that on-board profile (if several do, the one with the same name, as an import names them), and applies it: lighting, colour and all. That's how a profile's colour shows under the mouse as it does with Synapse. Profiles imported without an on-board slot use the factory profile 1, as Synapse does, so their buttons never overwrite another on-board profile.
+
 While the device is busy or off the whole group is disabled like the rows (50 %).
 
 **Tray popup › Profiles**: one compact ChoiceRow per device with two or more profiles, labelled with the device name. Devices with only Default don't appear, so the group is absent until someone makes a second profile. Picking applies at once, like every popup control.
@@ -434,6 +438,10 @@ A change writes the effect and colour to every zone of every device that follows
 A white-only device (G610) gets Effect and Brightness, no Colour. A device that can't report its lighting (G610) shows the usual "last set" footnote, under the Lighting section. A device with no brightness control (G502 HERO) gets Effect and Colour only. Mockups: `app.html#device/g610`, `#device/g502`.
 
 Lighting rows are never quick settings, and the tray popup doesn't show them. Profiles remember them like any setting, so a zone switched off in the "Work" profile comes back off.
+
+### Buttons
+
+A mouse's remappable buttons are ordinary `Choice` settings whose options all name a category: `"Keyboard › Ctrl"`, `"Multimedia › Mute"`. When a section has three or more such choices with the same options, the UI shows them as a **button map** instead of rows (`crates/ui/src/buttons.rs`, `ui/buttons.slint`): the buttons listed on both sides of a plain mouse, each with its name and what it does now; click one, and the panel under it shows the categories on the left (in the order the options first name them) and that category's actions as tiles, the current one filled with the accent. Picking a tile sets the choice. It opens on the category of the button's current action. Other rows of the section (a layer switch) stay rows above the map. The CLI and profiles see plain choices, so nothing else changes; modules order categories the way the vendor's own app does (Razer: Mouse, Sensitivity, Keyboard, Switch profile, Multimedia, Windows shortcuts, Other).
 
 ### Keymaps and macros
 

@@ -289,6 +289,8 @@ pub fn sections(
                 .collect();
             items.sort_by_key(|s| s.setting.order);
             let write_only = items.iter().any(|s| s.setting.write_only);
+            let mut out = SectionData::default();
+            let items = crate::buttons::take(&device.id, items, enabled, rs, &mut out);
             let (more, main): (Vec<_>, Vec<_>) = items.into_iter().partition(|s| s.setting.advanced);
             let to_rows = |v: Vec<&SettingState>| {
                 rows(v.into_iter().map(|s| setting_data(&device.id, s, enabled, rs)).collect())
@@ -305,7 +307,7 @@ pub fn sections(
                 } else {
                     ss("")
                 },
-                ..Default::default()
+                ..out
             }
         })
         .collect();
@@ -340,6 +342,33 @@ pub struct ProfileUi {
     pub mode: String,
     pub error: String,
     pub busy: bool,
+    /// What the last import added ("" = none).
+    pub note: String,
+}
+
+/// What an import added, for the line under the profile actions:
+/// "Added League and POE2. League: DPI 1800, Sensitivity clutch: Middle
+/// click. POE2: …"
+pub fn import_note(imported: &[openperiph_ipc::ImportedProfile]) -> String {
+    let names: Vec<&str> = imported.iter().map(|p| p.name.as_str()).collect();
+    let list = match names.as_slice() {
+        [] => return "The file had no profiles to add.".into(),
+        [one] => format!("“{one}”"),
+        [rest @ .., last] => format!(
+            "{} and “{last}”",
+            rest.iter()
+                .map(|n| format!("“{n}”"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    };
+    let mut out = format!("Added {list}. Pick one in the menu above to use it.");
+    for p in imported {
+        if !p.notes.is_empty() {
+            out += &format!(" {}: {}.", p.name, p.notes.join(", "));
+        }
+    }
+    out
 }
 
 /// The device page's Profile group (DESIGN.md › Profiles).
@@ -368,6 +397,7 @@ pub fn profile_data(d: &DeviceSummary, ui: &ProfileUi, enabled: bool) -> Profile
         can_delete: p.names.len() > 1,
         word: ss(word),
         error: ss(&ui.error),
+        note: ss(&ui.note),
         busy: ui.busy,
         enabled,
     }

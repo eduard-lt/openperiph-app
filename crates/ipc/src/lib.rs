@@ -157,6 +157,14 @@ pub enum Request {
         device: String,
         name: String,
     },
+    /// Profiles from a vendor app's export (Razer Synapse `.synapse4`),
+    /// added as new profiles; the active one stays. `file_name` helps tell
+    /// formats apart.
+    ImportProfiles {
+        device: String,
+        file_name: String,
+        text: String,
+    },
     /// Store a keyboard definition (VIA JSON text) for the device's
     /// VID:PID; the device is opened again with it. `source` says where it
     /// came from ("file qk75.json 2026-12-03"). The service checks it again.
@@ -243,12 +251,27 @@ pub enum Reply {
     Profiles {
         profiles: Profiles,
     },
+    /// Profiles added by `ImportProfiles`: the device's profiles after it,
+    /// and per imported profile its name (as saved) and what came across.
+    Imported {
+        profiles: Profiles,
+        imported: Vec<ImportedProfile>,
+    },
     /// Newest first.
     Backups {
         backups: Vec<BackupInfo>,
     },
     /// The request worked and has nothing to return.
     Done,
+}
+
+/// One profile an import added.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ImportedProfile {
+    pub name: String,
+    /// Short phrases: "DPI 1800", "Sensitivity clutch: Ctrl",
+    /// "button DKM_SB_99 isn't known yet".
+    pub notes: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

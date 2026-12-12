@@ -401,6 +401,72 @@ impl Store {
         Ok(())
     }
 
+    /// Add a profile with these values over a copy of the active one's
+    /// (so settings the file doesn't mention keep today's values). A name
+    /// in use gets " (2)", " (3)"… The active profile stays. Returns the
+    /// name it was saved under.
+    pub fn add(&mut self, device: &str, name: &str, values: &[(String, Value)]) -> Result<String> {
+        let base = clean_name(name).unwrap_or_else(|_| "Imported".into());
+        let p = self.get_mut(device)?;
+        if p.profiles.len() >= MAX_PROFILES {
+            bail!("A device can have at most {MAX_PROFILES} profiles.");
+        }
+        let mut name = base.clone();
+        let mut n = 2;
+        while p.check_free(&name, None).is_err() {
+            let suffix = format!(" ({n})");
+            let keep = MAX_NAME.saturating_sub(suffix.chars().count());
+            name = base.chars().take(keep).collect::<String>() + &suffix;
+            n += 1;
+        }
+        let mut saved = p.active_mut().values.clone();
+        for (id, v) in values {
+            if let Some(s) = Saved::of(v) {
+                saved.insert(id.clone(), s);
+            }
+        }
+        p.profiles.push(Profile {
+            name: name.clone(),
+            values: saved,
+        });
+        self.touch(device);
+        Ok(name)
+    }
+
+    /// The profile to switch to when the device's `setting` became
+    /// `value` by itself: the one other profile that names that value, or,
+    /// if several do, the one called like it ("POE2" for the on-board
+    /// profile "POE2", as an import names them). `None` when the active
+    /// profile names it already or nothing fits. A mouse's on-board
+    /// profile button picks the OpenPeriph profile this way.
+    pub fn linked(&self, device: &str, setting: &str, value: &Value) -> Option<String> {
+        let p = self.get(device)?;
+        let want = Saved::of(value)?;
+        let active = p.profiles.iter().find(|x| x.name == p.active)?;
+        if active.values.get(setting) == Some(&want) {
+            return None;
+        }
+        let candidates: Vec<&Profile> = p
+            .profiles
+            .iter()
+            .filter(|x| x.name != p.active && x.values.get(setting) == Some(&want))
+            .collect();
+        match candidates.as_slice() {
+            [one] => Some(one.name.clone()),
+            many => {
+                let Value::Text(t) = value else { return None };
+                let named: Vec<_> = many
+                    .iter()
+                    .filter(|x| x.name.eq_ignore_ascii_case(t))
+                    .collect();
+                match named.as_slice() {
+                    [one] => Some(one.name.clone()),
+                    _ => None,
+                }
+            }
+        }
+    }
+
     pub fn rename(&mut self, device: &str, from: &str, to: &str) -> Result<()> {
         let to = clean_name(to)?;
         let p = self.get_mut(device)?;
@@ -493,6 +559,76 @@ mod tests {
         assert_eq!(Saved::Int(1).to_value(&SettingKind::Toggle), None);
         assert_eq!(Saved::Int(1).to_value(&SettingKind::Info), None);
         assert_eq!(Saved::Int(9999).to_value(&DPI), Some(Value::Int(3200)));
+    }
+
+    #[test]
+    fn imported_profiles_are_added_beside_the_active_one() {
+        let mut s = Store::new(None);
+        let d = "razer:1532:00ab:0";
+        s.open(d, "Basilisk V3 Pro");
+        s.record(d, "dpi", &Value::Int(800));
+        s.record(d, "polling_rate", &Value::Text("500 Hz".into()));
+        let poe = [
+            ("onboard_profile".to_owned(), Value::Text("POE2".into())),
+            ("dpi".to_owned(), Value::Int(1600)),
+        ];
+        assert_eq!(s.add(d, "POE2", &poe).unwrap(), "POE2");
+        // A second import of the same name doesn't replace it.
+        assert_eq!(s.add(d, "POE2", &poe).unwrap(), "POE2 (2)");
+        let p = s.get(d).unwrap();
+        assert_eq!(p.active, DEFAULT);
+        let added = &p.profiles[1].values;
+        assert_eq!(added.get("dpi"), Some(&Saved::Int(1600)));
+        // What the file doesn't say comes from the active profile.
+        assert_eq!(
+            added.get("polling_rate"),
+            Some(&Saved::Text("500 Hz".into()))
+        );
+    }
+
+    #[test]
+    fn the_onboard_profile_picks_the_profile_that_names_it() {
+        let mut s = Store::new(None);
+        let d = "m";
+        s.open(d, "Mouse");
+        s.record(d, "onboard_profile", &Value::Text("Desktop-Default".into()));
+        let poe = [("onboard_profile".to_owned(), Value::Text("POE2".into()))];
+        s.add(d, "POE2", &poe).unwrap();
+        let poe2 = Value::Text("POE2".into());
+        assert_eq!(s.linked(d, "onboard_profile", &poe2), Some("POE2".into()));
+        // Nobody names profile 1: stay, and record it as usual.
+        assert_eq!(
+            s.linked(d, "onboard_profile", &Value::Text("Profile 1".into())),
+            None
+        );
+        // Two profiles naming it: the one called like it.
+        s.add(d, "League", &poe).unwrap();
+        assert_eq!(s.linked(d, "onboard_profile", &poe2), Some("POE2".into()));
+        s.add(
+            d,
+            "Other",
+            &[(
+                "onboard_profile".to_owned(),
+                Value::Text("Profile 3".into()),
+            )],
+        )
+        .unwrap();
+        s.add(
+            d,
+            "Other 2",
+            &[(
+                "onboard_profile".to_owned(),
+                Value::Text("Profile 3".into()),
+            )],
+        )
+        .unwrap();
+        assert_eq!(
+            s.linked(d, "onboard_profile", &Value::Text("Profile 3".into())),
+            None
+        );
+        // The active one names it already: nothing to switch.
+        s.use_profile(d, "POE2").unwrap();
+        assert_eq!(s.linked(d, "onboard_profile", &poe2), None);
     }
 
     #[test]

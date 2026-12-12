@@ -10,11 +10,13 @@
 //!   openperiph-ui --onboarding       first-run setup (opened by the service)
 //!   openperiph-ui --demo [--state S] the mockups' sample data, no service
 //!                                    (S = loading | busy | error | off | app)
-//!   --theme light|dark  --text-scale 1.5  --width 700   overrides for checks
+//!   --theme light|dark  --text-scale 1.5  --width 700  --height 2000
+//!                                    overrides for checks
 
 // No console window in release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod buttons;
 mod demo;
 mod home;
 mod keymap;
@@ -84,6 +86,7 @@ pub struct Options {
     pub theme: Option<String>,
     pub text_scale: Option<f32>,
     pub width: Option<f32>,
+    pub height: Option<f32>,
 }
 
 fn parse_args() -> Options {
@@ -100,6 +103,7 @@ fn parse_args() -> Options {
             "--theme" => o.theme = args.next(),
             "--text-scale" => o.text_scale = args.next().and_then(|s| s.parse().ok()),
             "--width" => o.width = args.next().and_then(|s| s.parse().ok()),
+            "--height" => o.height = args.next().and_then(|s| s.parse().ok()),
             _ => {}
         }
     }
@@ -245,8 +249,11 @@ fn run(opts: Options) -> anyhow::Result<()> {
     init_backend();
     let ui = MainWindow::new()?;
     UI.with(|u| *u.borrow_mut() = Some(ui.as_weak()));
-    if let Some(w) = opts.width {
-        ui.window().set_size(slint::LogicalSize::new(w, 680.0));
+    if opts.width.is_some() || opts.height.is_some() {
+        ui.window().set_size(slint::LogicalSize::new(
+            opts.width.unwrap_or(1040.0),
+            opts.height.unwrap_or(680.0),
+        ));
     }
     STATE.with(|s| {
         let mut s = s.borrow_mut();
@@ -674,6 +681,82 @@ fn profile_request(request: Request) {
     });
 }
 
+/// "Import…": pick another app's export, send it to the service, and say
+/// under the profile actions what came across.
+fn import_profiles(device: String) {
+    STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        s.profile.error.clear();
+        s.profile.note.clear();
+    });
+    render_profile();
+    std::thread::spawn(move || {
+        let Some(path) = system::pick_profile_export() else {
+            if !cfg!(windows) {
+                let _ = slint::invoke_from_event_loop(|| {
+                    STATE.with(|s| {
+                        s.borrow_mut().profile.error =
+                            "Run `openperiph profile <device> import <file>` to import on this system.".into()
+                    });
+                    render_profile();
+                });
+            }
+            return;
+        };
+        let file_name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("file")
+            .to_owned();
+        let read = std::fs::metadata(&path)
+            .map_err(|e| e.to_string())
+            .and_then(|m| {
+                if m.len() > 4 << 20 {
+                    Err("The file is larger than 4 MB, so it isn't a profile export.".into())
+                } else {
+                    std::fs::read_to_string(&path).map_err(|e| e.to_string())
+                }
+            });
+        let _ = slint::invoke_from_event_loop(move || match read {
+            Ok(text) => send_import(device, file_name, text),
+            Err(e) => {
+                STATE.with(|s| {
+                    s.borrow_mut().profile.error = format!("Couldn't read {file_name}: {e}")
+                });
+                render_profile();
+            }
+        });
+    });
+}
+
+fn send_import(device: String, file_name: String, text: String) {
+    let Some(b) = backend() else { return };
+    STATE.with(|s| s.borrow_mut().profile.busy = true);
+    render_profile();
+    let request = Request::ImportProfiles {
+        device: device.clone(),
+        file_name,
+        text,
+    };
+    b.call(request, move |r| {
+        STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            s.profile.busy = false;
+            match r {
+                Ok(Reply::Imported { profiles, imported }) => {
+                    if let Some(d) = s.devices.iter_mut().find(|d| d.id == device) {
+                        d.profiles = Some(profiles);
+                    }
+                    s.profile.note = model::import_note(&imported);
+                }
+                Ok(other) => s.profile.error = format!("unexpected reply {other:?}"),
+                Err(e) => s.profile.error = e,
+            }
+        });
+        render_profile();
+    });
+}
+
 /// `--demo --state busy` etc.: show a state the dev machine can't produce
 /// on demand, for comparing with the mockups.
 fn forced_state(d: &DeviceSummary, forced: &str, real: PageState) -> PageState {
@@ -1001,6 +1084,7 @@ fn wire(ui: &MainWindow) {
             let mut s = s.borrow_mut();
             s.profile.mode = mode.to_string();
             s.profile.error.clear();
+            s.profile.note.clear();
         });
         render_profile();
     });
@@ -1021,6 +1105,7 @@ fn wire(ui: &MainWindow) {
             _ => Request::NewProfile { device, name },
         });
     });
+    pa.on_profile_import(|device| import_profiles(device.to_string()));
     pa.on_profile_delete(|device| {
         let Some(active) = current_device().and_then(|d| d.profiles).map(|p| p.active) else {
             return;

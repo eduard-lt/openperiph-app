@@ -366,10 +366,108 @@ impl Demo {
                 v(role(bright, LightingRole::Brightness), Value::Int(level)),
             ]
         };
+        let mut onboard = s(
+            "onboard_profile",
+            "On-board profile",
+            "On-board profiles",
+            choice(&["Profile 1", "Desktop-Default", "POE2"]),
+        );
+        onboard.description =
+            Some("Stored in the mouse; buttons and DPI follow the profile in use".into());
         let mut basilisk = vec![
+            v(onboard, Value::Text("POE2".into())),
             v(dpi(30000), Value::Int(1600)),
             v(polling, Value::Text("1000 Hz".into())),
         ];
+        // Buttons as the Razer module describes them: one choice per
+        // button, options named "Category › Action".
+        let mut layer = s(
+            "button_layer",
+            "Layer",
+            "Buttons",
+            choice(&["Standard", "Hypershift"]),
+        );
+        layer.description =
+            Some("Hypershift: what buttons do while the Hypershift button is held".into());
+        basilisk.push(v(layer, Value::Text("Standard".into())));
+        let mut actions: Vec<String> = [
+            "Mouse › Left click",
+            "Mouse › Right click",
+            "Mouse › Middle click",
+            "Mouse › Back (button 4)",
+            "Mouse › Forward (button 5)",
+            "Mouse › Scroll up",
+            "Mouse › Scroll down",
+            "Mouse › Scroll left",
+            "Mouse › Scroll right",
+            "Mouse › Switch scroll mode",
+            "Sensitivity › Sensitivity clutch (400 DPI while held)",
+            "Sensitivity › Cycle up DPI stages",
+        ]
+        .iter()
+        .map(|a| a.to_string())
+        .collect();
+        actions.extend(
+            [
+                "Ctrl", "Shift", "Alt", "Win", "Space", "Enter", "Esc", "Tab",
+            ]
+            .iter()
+            .map(|k| format!("Keyboard › {k}")),
+        );
+        actions.extend(('A'..='Z').map(|c| format!("Keyboard › {c}")));
+        actions.extend((1..=24).map(|n| format!("Keyboard › F{n}")));
+        actions.extend(
+            [
+                "Switch profile › Next on-board profile",
+                "Switch profile › Previous on-board profile",
+                "Multimedia › Volume up",
+                "Multimedia › Volume down",
+                "Multimedia › Mute",
+                "Multimedia › Play / pause",
+                "Multimedia › Next track",
+                "Multimedia › Previous track",
+                "Windows shortcuts › Copy (Ctrl+C)",
+                "Windows shortcuts › Paste (Ctrl+V)",
+                "Windows shortcuts › Switch app (Alt+Tab)",
+                "Windows shortcuts › Show desktop (Win+D)",
+                "Windows shortcuts › Screenshot (Win+Shift+S)",
+                "Other › Disabled",
+                "Other › Set elsewhere (macro or combination)",
+            ]
+            .iter()
+            .map(|a| a.to_string()),
+        );
+        for (id, label, now) in [
+            ("btn_right", "Right click", "Mouse › Right click"),
+            ("btn_wheel", "Scroll click", "Mouse › Middle click"),
+            ("btn_scroll_up", "Scroll up", "Mouse › Scroll up"),
+            ("btn_scroll_down", "Scroll down", "Mouse › Scroll down"),
+            ("btn_tilt_left", "Wheel tilt left", "Mouse › Scroll left"),
+            ("btn_tilt_right", "Wheel tilt right", "Mouse › Scroll right"),
+            ("btn_back", "Mouse button 4", "Mouse › Back (button 4)"),
+            (
+                "btn_forward",
+                "Mouse button 5",
+                "Mouse › Forward (button 5)",
+            ),
+            ("btn_clutch", "Sensitivity clutch", "Keyboard › Ctrl"),
+            (
+                "btn_scroll_mode",
+                "Scroll mode button",
+                "Mouse › Switch scroll mode",
+            ),
+            ("btn_dpi", "DPI button", "Sensitivity › Cycle up DPI stages"),
+            (
+                "btn_profile",
+                "Profile button",
+                "Switch profile › Next on-board profile",
+            ),
+        ] {
+            basilisk.push(v(
+                s(id, label, "Buttons", SettingKind::Choice(actions.clone())),
+                Value::Text(now.into()),
+            ));
+        }
         basilisk.extend(zone(
             "logo",
             "Logo lighting",

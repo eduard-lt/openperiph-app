@@ -109,6 +109,9 @@ mod other {
     pub fn pick_definition_file() -> Option<std::path::PathBuf> {
         None
     }
+    pub fn pick_profile_export() -> Option<std::path::PathBuf> {
+        None
+    }
 }
 
 #[cfg(windows)]
@@ -315,6 +318,13 @@ mod win {
         pick_file(
             "VIA keyboard definition (*.json) *.json All files *.*  ",
             "Load the keyboard's VIA definition",
+        )
+    }
+
+    pub fn pick_profile_export() -> Option<std::path::PathBuf> {
+        pick_file(
+            "Razer Synapse profiles (*.synapse4)\0*.synapse4\0All files (*.*)\0*.*\0\0",
+            "Import profiles from another app",
         )
     }
 

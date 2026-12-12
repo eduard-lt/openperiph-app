@@ -673,9 +673,20 @@ impl Service {
                     return false;
                 };
                 let device = e.info.id.clone();
-                if e.profiles {
+                // The mouse's profile button switched its on-board profile:
+                // the OpenPeriph profile that names that one follows
+                // (DESIGN.md › Profiles), with its lighting and the rest.
+                let linked = (e.profiles && source == ChangeSource::Device && setting == ONBOARD)
+                    .then(|| self.profiles.linked(&device, &setting, &value))
+                    .flatten();
+                if let Some(name) = linked {
+                    self.switch_profile(&device, &name);
+                } else if e.profiles {
                     self.profiles.record(&device, &setting, &value);
                 }
+                let Some(e) = self.entries.iter().find(|e| e.worker.id() == worker) else {
+                    return false;
+                };
                 // Changes made through OpenPeriph never show the overlay.
                 let watching = self
                     .settings
@@ -896,6 +907,72 @@ impl Service {
         self.broadcast(Notice::ProfilesChanged { device, profiles });
     }
 
+    /// Make `name` the device's active profile and apply it, as
+    /// `UseProfile` does, without a client asking.
+    fn switch_profile(&mut self, device: &str, name: &str) {
+        let Some(i) = self.entries.iter().position(|e| e.info.id == device) else {
+            return;
+        };
+        match self.profiles.use_profile(device, name) {
+            Ok(values) => self.entries[i].apply(values, false),
+            Err(e) => return warn!(%device, "could not switch to profile {name}: {e:#}"),
+        }
+        let Some(profiles) = self.profiles.get(device).map(|p| p.summary()) else {
+            return;
+        };
+        info!(%device, active = %profiles.active, "profile follows the on-board profile");
+        self.broadcast(Notice::ProfilesChanged {
+            device: device.to_owned(),
+            profiles,
+        });
+    }
+
+    /// `ImportProfiles`: read the export, add each profile, tell everyone.
+    fn import_request(&mut self, device: &str, file_name: &str, text: &str, reply: Responder) {
+        let Some(e) = self
+            .entries
+            .iter()
+            .find(|e| e.info.id == device && e.profiles)
+        else {
+            return reply.err(format!("no device '{device}' with settings"));
+        };
+        let read = match openperiph_import::read(e.info.module, file_name, text) {
+            Ok(r) => r,
+            Err(err) => return reply.err(format!("{err:#}")),
+        };
+        let lighting = e.lighting.clone();
+        let mut imported = vec![];
+        for p in read {
+            let mut values = p.values.clone();
+            values.extend(lighting_values(&lighting, &p.lighting));
+            match self.profiles.add(device, &p.name, &values) {
+                Ok(name) => imported.push(openperiph_ipc::ImportedProfile {
+                    name,
+                    notes: p.notes,
+                }),
+                Err(err) => {
+                    if imported.is_empty() {
+                        return reply.err(format!("{err:#}"));
+                    }
+                    warn!(%device, "import stopped: {err:#}");
+                    break;
+                }
+            }
+        }
+        let Some(profiles) = self.profiles.get(device).map(|p| p.summary()) else {
+            return reply.err("no profiles");
+        };
+        info!(%device, count = imported.len(), "profiles imported");
+        reply.ok(Reply::Imported {
+            profiles: profiles.clone(),
+            imported,
+        });
+        self.broadcast(Notice::ProfilesChanged {
+            device: device.to_owned(),
+            profiles,
+        });
+    }
+
     /// Answer a client request, or hand it back if it's the platform's
     /// business (config, rescan). Device reads and writes go to the device's
     /// worker, which replies itself.
@@ -987,6 +1064,11 @@ impl Service {
             | Request::NewProfile { .. }
             | Request::RenameProfile { .. }
             | Request::DeleteProfile { .. }) => self.profile_request(r, reply),
+            Request::ImportProfiles {
+                device,
+                file_name,
+                text,
+            } => self.import_request(&device, &file_name, &text, reply),
             Request::SetDefinition {
                 device,
                 json,
@@ -1319,6 +1401,37 @@ fn unknown_devices(
 /// A module's HID and DDC permissions in words, for the Modules page.
 fn permissions(m: &Manifest) -> Vec<String> {
     permission_words(&m.hid, m.ddc)
+}
+
+/// The setting a mouse's on-board profile is in (Razer). An OpenPeriph
+/// profile that names one is linked to it.
+const ONBOARD: &str = "onboard_profile";
+
+/// An imported profile's lighting as values of the device's lighting
+/// settings: every zone gets the effect, colour and brightness.
+fn lighting_values(
+    settings: &[openperiph_ipc::Setting],
+    l: &openperiph_import::Lighting,
+) -> Vec<(String, openperiph_core::Value)> {
+    use openperiph_core::{LightingRole, SettingKind, Value};
+    let mut out = vec![];
+    for s in settings {
+        let v = match (s.lighting, &s.kind) {
+            (Some(LightingRole::Effect), SettingKind::Choice(o)) => l
+                .effect
+                .and_then(|e| o.iter().find(|x| x.eq_ignore_ascii_case(e)))
+                .map(|x| Value::Text(x.clone())),
+            (Some(LightingRole::Color), _) => l.color.map(Value::Color),
+            (Some(LightingRole::Brightness), SettingKind::Range { min, max, .. }) => l
+                .brightness
+                .map(|b| Value::Int(min + (max - min) * b / 100)),
+            _ => None,
+        };
+        if let Some(v) = v {
+            out.push((s.id.clone(), v));
+        }
+    }
+    out
 }
 
 pub fn permission_words(hid: &[HidFilter], ddc: bool) -> Vec<String> {
