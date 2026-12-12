@@ -4070,6 +4070,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "openperiph-audio"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "windows",
+ "windows-core",
+]
+
+[[package]]
 name = "openperiph-builtin"
 version = "0.1.0"
 dependencies = [
@@ -4091,6 +4100,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "embed-resource",
+ "openperiph-audio",
  "openperiph-builtin",
  "openperiph-core",
  "openperiph-ipc",
@@ -4242,6 +4252,7 @@ dependencies = [
  "anyhow",
  "embed-resource",
  "interprocess",
+ "openperiph-audio",
  "openperiph-ipc",
  "openperiph-registry",
  "raw-window-handle",

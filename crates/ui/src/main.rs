@@ -24,6 +24,7 @@ mod model;
 mod modules;
 mod onboarding;
 mod popup;
+mod sound;
 mod system;
 mod tabs;
 mod update;
@@ -200,6 +201,11 @@ fn window() -> Option<MainWindow> {
     UI.with(|u| u.borrow().as_ref().and_then(|w| w.upgrade()))
 }
 
+/// The page the window shows ("home", "sound", …).
+pub fn current_page() -> String {
+    STATE.with(|s| s.borrow().page.clone())
+}
+
 pub fn ss(s: impl AsRef<str>) -> SharedString {
     SharedString::from(s.as_ref())
 }
@@ -277,6 +283,17 @@ fn run(opts: Options) -> anyhow::Result<()> {
     ui.set_page(ss(STATE.with(|s| s.borrow().page.clone())));
     wire(&ui);
     apply_appearance();
+    if opts.demo {
+        sound::demo();
+    }
+    sound::refresh();
+    // Sound follows changes made elsewhere while Home or Sound is shown.
+    let sound_timer = slint::Timer::default();
+    sound_timer.start(
+        slint::TimerMode::Repeated,
+        Duration::from_secs(2),
+        sound::tick,
+    );
 
     // Follow Windows (app mode, text size, contrast, accent) while open.
     let theme_timer = slint::Timer::default();
@@ -1246,6 +1263,22 @@ fn wire(ui: &MainWindow) {
         }
     });
 
+    let sa = ui.global::<SoundActions>();
+    sa.on_pick_output(|i| sound::pick_output(i.max(0) as usize));
+    sa.on_make_default(|id| sound::make_default(&id));
+    sa.on_set_enabled(|id, on| sound::set_enabled(&id, on));
+    sa.on_set_volume(sound::set_volume);
+    sa.on_set_muted(sound::set_muted);
+    sa.on_open(|what| sound::open(&what));
+    sa.on_toggle(|id| sound::toggle(&id));
+    sa.on_set_device_volume(sound::set_device_volume);
+    sa.on_set_device_muted(sound::set_device_muted);
+    sa.on_set_balance(sound::set_balance);
+    sa.on_pick_format(|i| sound::pick_format(i.max(0) as usize));
+    sa.on_set_enhancements(sound::set_enhancements);
+    sa.on_eq_preset(|i| sound::eq_preset(i.max(0) as usize));
+    sa.on_eq_band(|b, v| sound::eq_band(b.max(0) as usize, v));
+
     let a = ui.global::<Actions>();
     a.on_set_int(|d, id, v| set_value(&d, &id, Value::Int(v as i64)));
     a.on_preview_int(|d, id, v| set_value(&d, &id, Value::Int(v as i64)));
@@ -1368,7 +1401,9 @@ fn navigate(page: SharedString, index: i32) {
                 s.settings = None;
             });
             home::open(true);
+            sound::refresh();
         }
+        "sound" => sound::refresh(),
         _ => {}
     }
 }

@@ -4,9 +4,10 @@
 
 import { Theme } from "theme.slint";
 import { Icons } from "icons.slint";
-import { HomeCard, HomeSection, SettingData, Actions } from "types.slint";
+import { HomeCard, HomeSection, SettingData, Actions, SoundState } from "types.slint";
 import { Button, Ring, Chip, Icon, Slider, Segmented, MenuButton, Switch, FocusRing } from "controls.slint";
 import { GroupSurface } from "rows.slint";
+import { SoundCard } from "sound.slint";
 
 // A range: the slider grows; the value keeps a fixed slot so sliders on
 // neighbouring cards line up.
@@ -317,7 +318,10 @@ export component HomePage {
     in property <[HomeSection]> sections;
     in property <string> summary;
     in property <int> crit-at: 15;
+    // Windows' sound devices: the Audio section's first card.
+    in property <SoundState> sound;
     callback open(int);
+    callback open-sound();
 
     // As many columns as fit cards of at least ~310 px (one to four), so
     // Home fills a wide window instead of leaving it empty.
@@ -355,17 +359,23 @@ export component HomePage {
                 color: Theme.text-1;
                 accessible-role: AccessibleRole.text;
             }
+            // The Sound card takes the Audio section's first slot.
+            property <int> lead: sec.sound ? 1 : 0;
             VerticalLayout {
                 spacing: 14px;
-                for r in Math.ceil(sec.count / root.cols): HorizontalLayout {
+                for r in Math.ceil((sec.count + lead) / root.cols): HorizontalLayout {
                     spacing: 14px;
                     alignment: start;
                     for c in root.cols: VerticalLayout {
                         width: root.card-w;
-                        if r * root.cols + c < sec.count: Card {
-                            card: root.cards[sec.start + r * root.cols + c];
+                        if sec.sound && r * root.cols + c == 0: SoundCard {
+                            state: root.sound;
+                            open => { root.open-sound(); }
+                        }
+                        if r * root.cols + c >= lead && r * root.cols + c < sec.count + lead: Card {
+                            card: root.cards[sec.start + r * root.cols + c - lead];
                             crit-at: root.crit-at;
-                            open => { root.open(root.cards[sec.start + r * root.cols + c].index); }
+                            open => { root.open(root.cards[sec.start + r * root.cols + c - lead].index); }
                         }
                     }
                 }

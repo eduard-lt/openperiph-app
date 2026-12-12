@@ -1,0 +1,694 @@
+// Sound: Windows' own sound devices, whatever their maker (Realtek, USB
+// headsets, HDMI). Home's Audio section starts with the Sound card (the
+// default output, its volume and a menu to switch); the Sound page lists
+// every output and input to make one the default or turn it off, and
+// opens the Sound control panel or Realtek Audio Console.
+
+import { Theme } from "theme.slint";
+import { Icons } from "icons.slint";
+import { SoundState, SoundDevice, SoundDetail, SoundActions, SoundUi } from "types.slint";
+import { Button, Icon, Slider, MenuButton, Switch, Chip, Caption, FocusRing } from "controls.slint";
+import { GroupSurface } from "rows.slint";
+
+// Mute button and volume slider with its value.
+component VolumeControl {
+    in property <SoundState> state;
+    changed state => {
+        if !slider.dragging { slider.value = root.state.volume; }
+        shown.text = root.state.volume + " %";
+    }
+    HorizontalLayout {
+        spacing: 10px;
+        Button {
+            kind: "subtle";
+            icon-only: true;
+            has-icon: true;
+            icon: root.state.muted ? Icons.volume-x : Icons.volume-2;
+            label: root.state.muted ? "Unmute" : "Mute";
+            enabled: root.state.has-volume;
+            clicked => { SoundActions.set-muted(!root.state.muted); }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            slider := Slider {
+                value: root.state.volume;
+                minimum: 0;
+                maximum: 100;
+                enabled: root.state.has-volume;
+                label: "Volume";
+                value-text: root.state.volume + " %";
+                fill: root.state.muted ? Theme.text-3 : Theme.accent;
+                moved(v) => {
+                    shown.text = v + " %";
+                    SoundActions.set-volume(v);
+                }
+                committed(v) => { SoundActions.set-volume(v); }
+            }
+        }
+        shown := Text {
+            text: root.state.volume + " %";
+            color: Theme.text-2;
+            font-size: Theme.fs-control;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+            min-width: 40px * Theme.text-scale;
+            accessible-role: none;
+        }
+    }
+}
+
+// Home's card: the default output and its volume. The top opens the page.
+export component SoundCard {
+    in property <SoundState> state;
+    callback open();
+
+    accessible-role: groupbox;
+    accessible-label: "Sound";
+    horizontal-stretch: 1;
+    min-width: 0;
+
+    GroupSurface {
+        VerticalLayout {
+            head := FocusScope {
+                accessible-role: button;
+                accessible-label: "Open Sound, playing on " + root.state.output;
+                accessible-action-default => { root.open(); }
+                key-pressed(e) => {
+                    if (e.text == "\n" || e.text == " ") { root.open(); return accept; }
+                    reject
+                }
+                Rectangle {
+                    border-top-left-radius: Theme.r-group;
+                    border-top-right-radius: Theme.r-group;
+                    background: ta.has-hover ? Theme.hover : transparent;
+                    animate background { duration: Theme.fast; }
+                    ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.open(); }
+                    }
+                    HorizontalLayout {
+                        padding-left: 18px;
+                        padding-right: 14px;
+                        padding-top: 14px;
+                        padding-bottom: 14px;
+                        spacing: 14px;
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 40px;
+                                height: 40px;
+                                border-radius: 20px;
+                                background: Theme.control;
+                                Icon {
+                                    source: root.state.muted ? Icons.volume-x : Icons.volume-2;
+                                    tint: Theme.text-2;
+                                    size: 20px;
+                                }
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 2px;
+                            horizontal-stretch: 1;
+                            min-width: 0;
+                            Text {
+                                text: "Sound";
+                                color: Theme.text-1;
+                                font-size: 15px * Theme.text-scale;
+                                font-weight: 600;
+                                overflow: elide;
+                            }
+                            Text {
+                                text: root.state.error != "" ? root.state.error
+                                    : root.state.output != "" ? "Playing on " + root.state.output
+                                    : "No output turned on";
+                                color: Theme.text-3;
+                                font-size: Theme.fs-caption;
+                                overflow: elide;
+                            }
+                        }
+                        Icon {
+                            source: Icons.chevron-right;
+                            tint: Theme.text-3;
+                            size: 16px;
+                            y: (parent.height - self.height) / 2;
+                        }
+                    }
+                }
+                if head.has-focus: FocusRing { radius: Theme.r-group; }
+            }
+            Rectangle {
+                height: 1px;
+                background: Theme.stroke-divider;
+            }
+            VerticalLayout {
+                padding-left: 18px;
+                padding-right: 14px;
+                padding-top: 10px;
+                padding-bottom: 12px;
+                spacing: 8px;
+                HorizontalLayout {
+                    spacing: 14px;
+                    min-height: 30px * Theme.text-scale;
+                    Text {
+                        text: "Output";
+                        color: Theme.text-2;
+                        font-size: Theme.fs-control;
+                        vertical-alignment: center;
+                        horizontal-stretch: 0;
+                    }
+                    HorizontalLayout {
+                        alignment: end;
+                        horizontal-stretch: 1;
+                        VerticalLayout {
+                            alignment: center;
+                            MenuButton {
+                                options: root.state.output-names;
+                                selected: root.state.selected;
+                                enabled: root.state.output-names.length > 1;
+                                label: "Output";
+                                picked(i) => { SoundActions.pick-output(i); }
+                            }
+                        }
+                    }
+                }
+                VolumeControl { state: root.state; }
+            }
+            Rectangle { vertical-stretch: 1; }
+        }
+    }
+}
+
+// One equalizer band: drag up or down, -12 … +12 dB.
+component Band {
+    in property <int> value;
+    in property <string> label;
+    callback changed(int);
+    property <int> shown: root.value;
+    changed value => { root.shown = root.value; }
+    property <length> track-h: 120px;
+    property <length> thumb: 14px;
+    pure function at(y: length) -> int {
+        return Math.max(-12, Math.min(12, Math.round(12 - (y - root.thumb / 2) / (root.track-h - root.thumb) * 24)));
+    }
+    accessible-role: slider;
+    accessible-label: root.label + " band";
+    accessible-value: root.shown + " dB";
+    accessible-value-minimum: -12;
+    accessible-value-maximum: 12;
+    accessible-value-step: 1;
+    accessible-action-increment => { root.changed(Math.min(12, root.shown + 1)); }
+    accessible-action-decrement => { root.changed(Math.max(-12, root.shown - 1)); }
+    VerticalLayout {
+        spacing: 6px;
+        Text {
+            text: (root.shown > 0 ? "+" : "") + root.shown;
+            color: root.shown == 0 ? Theme.text-3 : Theme.text-1;
+            font-size: Theme.fs-caption;
+            horizontal-alignment: center;
+        }
+        HorizontalLayout {
+            alignment: center;
+            Rectangle {
+                width: 28px;
+                height: root.track-h;
+                // The rail, its 0 dB mark, and the fill from 0 to the value.
+                Rectangle {
+                    width: 4px;
+                    border-radius: 2px;
+                    background: Theme.control;
+                }
+                Rectangle {
+                    y: (root.track-h - 1px) / 2;
+                    width: 14px;
+                    height: 1px;
+                    background: Theme.stroke-divider;
+                }
+                property <length> zero: root.thumb / 2 + (root.track-h - root.thumb) / 2;
+                property <length> pos: root.thumb / 2 + (12 - root.shown) / 24 * (root.track-h - root.thumb);
+                Rectangle {
+                    width: 4px;
+                    border-radius: 2px;
+                    y: Math.min(parent.zero, parent.pos);
+                    height: Math.abs(parent.zero - parent.pos);
+                    background: Theme.accent;
+                }
+                Rectangle {
+                    y: parent.pos - root.thumb / 2;
+                    width: root.thumb;
+                    height: root.thumb;
+                    border-radius: root.thumb / 2;
+                    background: #FFFFFF;
+                    drop-shadow-blur: 3px;
+                    drop-shadow-color: #00000055;
+                }
+                ta := TouchArea {
+                    mouse-cursor: pointer;
+                    pointer-event(e) => {
+                        if e.kind == PointerEventKind.down {
+                            SoundUi.dragging = true;
+                            root.shown = root.at(self.mouse-y);
+                        } else if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel {
+                            SoundUi.dragging = false;
+                            root.changed(root.shown);
+                        }
+                    }
+                    moved => { root.shown = root.at(self.mouse-y); }
+                }
+            }
+        }
+        Text {
+            text: root.label;
+            color: Theme.text-3;
+            font-size: Theme.fs-caption;
+            horizontal-alignment: center;
+        }
+    }
+}
+
+// A labelled line in the options: title and caption left, control right.
+component OptionLine {
+    in property <string> title;
+    in property <string> caption;
+    HorizontalLayout {
+        spacing: 14px;
+        min-height: 40px * Theme.text-scale;
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            min-width: 0;
+            Text {
+                text: root.title;
+                color: Theme.text-1;
+                font-size: Theme.fs-control;
+                wrap: word-wrap;
+            }
+            if root.caption != "": Caption { text: root.caption; }
+        }
+        VerticalLayout {
+            alignment: center;
+            @children
+        }
+    }
+}
+
+// A device's options: its own volume, balance, format, enhancements,
+// equalizer, and Realtek's app for what only its driver knows.
+component DetailPanel {
+    in property <SoundDetail> d;
+    in property <string> name;
+    VerticalLayout {
+        padding-left: Theme.pad-row-x;
+        padding-right: 16px;
+        padding-bottom: 14px;
+        spacing: 10px;
+        if root.d.loading: Caption { text: "Reading…"; }
+        if root.d.error != "": Text {
+            text: root.d.error;
+            color: Theme.crit-text;
+            font-size: Theme.fs-caption;
+            wrap: word-wrap;
+        }
+        if !root.d.loading && root.d.has-volume: OptionLine {
+            title: "Volume";
+            HorizontalLayout {
+                spacing: 8px;
+                width: 260px * Theme.text-scale;
+                Button {
+                    kind: "subtle";
+                    icon-only: true;
+                    has-icon: true;
+                    icon: root.d.muted ? Icons.volume-x : Icons.volume-2;
+                    label: root.d.muted ? "Unmute " + root.name : "Mute " + root.name;
+                    clicked => { SoundActions.set-device-muted(!root.d.muted); }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 1;
+                    vol := Slider {
+                        value: root.d.volume;
+                        label: root.name + " volume";
+                        value-text: self.value + " %";
+                        fill: root.d.muted ? Theme.text-3 : Theme.accent;
+                        moved(v) => { vt.text = v + " %"; SoundActions.set-device-volume(v); }
+                        committed(v) => { SoundActions.set-device-volume(v); }
+                    }
+                }
+                vt := Text {
+                    text: root.d.volume + " %";
+                    color: Theme.text-2;
+                    font-size: Theme.fs-control;
+                    vertical-alignment: center;
+                    horizontal-alignment: right;
+                    min-width: 40px * Theme.text-scale;
+                }
+            }
+        }
+        if !root.d.loading && root.d.has-balance: OptionLine {
+            title: "Balance";
+            caption: "Left and right speaker";
+            HorizontalLayout {
+                spacing: 8px;
+                width: 260px * Theme.text-scale;
+                Text {
+                    text: "L";
+                    color: Theme.text-3;
+                    font-size: Theme.fs-caption;
+                    vertical-alignment: center;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 1;
+                    Slider {
+                        value: root.d.balance;
+                        minimum: -100;
+                        maximum: 100;
+                        step: 5;
+                        label: "Balance";
+                        value-text: self.value == 0 ? "Centre" : self.value < 0 ? "Left " + (-self.value) : "Right " + self.value;
+                        moved(v) => { SoundActions.set-balance(v); }
+                        committed(v) => { SoundActions.set-balance(v); }
+                    }
+                }
+                Text {
+                    text: "R";
+                    color: Theme.text-3;
+                    font-size: Theme.fs-caption;
+                    vertical-alignment: center;
+                }
+            }
+        }
+        if !root.d.loading && root.d.formats.length > 0: OptionLine {
+            title: "Format";
+            caption: "Sample rate and bit depth Windows plays at. Apps playing here restart their sound.";
+            MenuButton {
+                min-width: 160px * Theme.text-scale;
+                options: root.d.formats;
+                selected: root.d.format;
+                label: "Format";
+                picked(i) => { SoundActions.pick-format(i); }
+            }
+        }
+        if !root.d.loading && root.d.has-enhancements: OptionLine {
+            title: "Audio enhancements";
+            caption: "The driver's effects, such as Realtek's sound effects, loudness and bass boost. Applies when playback restarts.";
+            Switch {
+                checked: root.d.enhancements;
+                label: "Audio enhancements";
+                toggled(on) => { SoundActions.set-enhancements(on); }
+            }
+        }
+        if !root.d.loading && root.d.eq != "none": VerticalLayout {
+            spacing: 8px;
+            OptionLine {
+                title: "Equalizer";
+                caption: root.d.eq == "missing"
+                    ? "Needs Equalizer APO, a free open-source add-on. Install it, tick this device in its Configurator, restart, and the equalizer shows here."
+                    : root.d.eq-hint;
+                if root.d.eq == "ready": MenuButton {
+                    options: root.d.eq-presets;
+                    selected: root.d.eq-preset;
+                    label: "Equalizer preset";
+                    picked(i) => { SoundActions.eq-preset(i); }
+                }
+                if root.d.eq == "missing": Button {
+                    has-icon: true;
+                    icon: Icons.external-link;
+                    text: "Get Equalizer APO";
+                    clicked => { SoundActions.open("equalizer-apo"); }
+                }
+            }
+            if root.d.eq == "ready": HorizontalLayout {
+                alignment: space-between;
+                padding-top: 4px;
+                for g[i] in root.d.eq-gains: Band {
+                    value: g;
+                    label: root.d.eq-bands[i];
+                    changed(v) => { SoundActions.eq-band(i, v); }
+                }
+            }
+        }
+        if !root.d.loading && root.d.realtek: OptionLine {
+            title: "Realtek Audio Console";
+            caption: "Realtek's app: it edits the equalizer, room and jack settings stored in the Realtek driver.";
+            Button {
+                has-icon: true;
+                icon: Icons.external-link;
+                text: "Open";
+                clicked => { SoundActions.open("realtek"); }
+            }
+        }
+    }
+}
+
+// One device on the page: name and hardware, "Default" or a button to make
+// it so, its on/off switch, and its options when opened.
+component DeviceRow {
+    in property <SoundDevice> device;
+    in property <string> word; // "output" | "input"
+    in property <bool> open;
+    in property <SoundDetail> detail;
+    VerticalLayout {
+    HorizontalLayout {
+        padding-left: Theme.pad-row-x;
+        padding-right: 16px;
+        padding-top: 10px;
+        padding-bottom: 10px;
+        spacing: 14px;
+        min-height: 56px * Theme.text-scale;
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            min-width: 0;
+            opacity: root.device.enabled ? 1 : 0.55;
+            Text {
+                text: root.device.name;
+                color: Theme.text-1;
+                font-size: Theme.fs-body;
+                overflow: elide;
+            }
+            if root.device.detail != "": Caption {
+                text: root.device.detail + (root.device.enabled ? "" : " · turned off");
+                overflow: elide;
+            }
+        }
+        if root.device.is-default: VerticalLayout {
+            alignment: center;
+            Chip {
+                kind: "accent";
+                text: "Default";
+                has-icon: true;
+                icon: Icons.check;
+            }
+        }
+        if !root.device.is-default: VerticalLayout {
+            alignment: center;
+            Button {
+                text: "Make default";
+                label: "Make " + root.device.name + " the default " + root.word;
+                enabled: root.device.enabled;
+                disabled-tip: "Turn it on first";
+                clicked => { SoundActions.make-default(root.device.id); }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Switch {
+                checked: root.device.enabled;
+                label: (root.device.enabled ? "Turn off " : "Turn on ") + root.device.name;
+                toggled(on) => { SoundActions.set-enabled(root.device.id, on); }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Button {
+                kind: "subtle";
+                icon-only: true;
+                has-icon: true;
+                icon: root.open ? Icons.chevron-down : Icons.chevron-right;
+                label: (root.open ? "Hide options for " : "Options for ") + root.device.name;
+                enabled: root.device.enabled;
+                disabled-tip: "Turn it on first";
+                clicked => { SoundActions.toggle(root.device.id); }
+            }
+        }
+    }
+    if root.open: DetailPanel {
+        d: root.detail;
+        name: root.device.name;
+    }
+    }
+}
+
+component DeviceGroup {
+    in property <string> title;
+    in property <string> word;
+    in property <[SoundDevice]> devices;
+    in property <string> open-id;
+    in property <SoundDetail> detail;
+    VerticalLayout {
+        spacing: Theme.gap-heading;
+        HorizontalLayout {
+            padding-left: 4px;
+            Text {
+                text: root.title;
+                font-size: Theme.fs-subtitle;
+                font-weight: 600;
+                color: Theme.text-1;
+            }
+        }
+        GroupSurface {
+            VerticalLayout {
+                padding-top: 1px;
+                padding-bottom: 1px;
+                for d[i] in root.devices: VerticalLayout {
+                    if i > 0: HorizontalLayout {
+                        padding-left: Theme.pad-row-x;
+                        Rectangle {
+                            height: 1px;
+                            background: Theme.stroke-divider;
+                        }
+                    }
+                    DeviceRow {
+                        device: d;
+                        word: root.word;
+                        open: d.id == root.open-id;
+                        detail: root.detail;
+                    }
+                }
+                if root.devices.length == 0: HorizontalLayout {
+                    padding: Theme.pad-row-x;
+                    Caption { text: "None found."; }
+                }
+            }
+        }
+    }
+}
+
+component LinkRow {
+    in property <string> title;
+    in property <string> caption;
+    in property <string> action;
+    callback clicked;
+    HorizontalLayout {
+        padding-left: Theme.pad-row-x;
+        padding-right: 16px;
+        padding-top: 10px;
+        padding-bottom: 10px;
+        spacing: 16px;
+        min-height: Theme.h-row;
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Text {
+                text: root.title;
+                color: Theme.text-1;
+                font-size: Theme.fs-body;
+                wrap: word-wrap;
+            }
+            Caption { text: root.caption; }
+        }
+        VerticalLayout {
+            alignment: center;
+            Button {
+                has-icon: true;
+                icon: Icons.external-link;
+                text: root.action;
+                clicked => { root.clicked(); }
+            }
+        }
+    }
+}
+
+export component SoundPage {
+    in property <SoundState> state;
+    VerticalLayout {
+        spacing: Theme.gap-section;
+        VerticalLayout {
+            spacing: 6px;
+            Text {
+                text: "Sound";
+                font-size: Theme.fs-display;
+                letter-spacing: -0.02 * Theme.fs-display;
+                font-weight: 600;
+                color: Theme.text-1;
+            }
+            Text {
+                text: root.state.error != "" ? root.state.error
+                    : "Windows' sound devices. The default is where apps, games and calls play.";
+                color: Theme.text-2;
+                font-size: 13px * Theme.text-scale;
+                wrap: word-wrap;
+            }
+        }
+        if root.state.available: VerticalLayout {
+            spacing: Theme.gap-heading;
+            HorizontalLayout {
+                padding-left: 4px;
+                Text {
+                    text: root.state.output != "" ? "Volume · " + root.state.output : "Volume";
+                    font-size: Theme.fs-subtitle;
+                    font-weight: 600;
+                    color: Theme.text-1;
+                    overflow: elide;
+                }
+            }
+            GroupSurface {
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 16px;
+                    padding-top: 12px;
+                    padding-bottom: 12px;
+                    VolumeControl { state: root.state; }
+                }
+            }
+        }
+        if root.state.available: DeviceGroup {
+            title: "Outputs";
+            word: "output";
+            devices: root.state.outputs;
+            open-id: root.state.open-id;
+            detail: root.state.detail;
+        }
+        if root.state.available: DeviceGroup {
+            title: "Inputs";
+            word: "input";
+            devices: root.state.inputs;
+            open-id: root.state.open-id;
+            detail: root.state.detail;
+        }
+        VerticalLayout {
+            spacing: Theme.gap-heading;
+            HorizontalLayout {
+                padding-left: 4px;
+                Text {
+                    text: "More";
+                    font-size: Theme.fs-subtitle;
+                    font-weight: 600;
+                    color: Theme.text-1;
+                }
+            }
+            GroupSurface {
+                VerticalLayout {
+                    LinkRow {
+                        title: "Sound control panel";
+                        caption: "Windows' own panel: formats, enhancements, exclusive mode and devices that are unplugged";
+                        action: "Open";
+                        clicked => { SoundActions.open("playback"); }
+                    }
+                    if root.state.realtek: Rectangle {
+                        height: 1px;
+                        background: Theme.stroke-divider;
+                    }
+                    if root.state.realtek: LinkRow {
+                        title: "Realtek Audio Console";
+                        caption: "Realtek's app: it edits the equalizer, room and jack settings stored in the Realtek driver";
+                        action: "Open";
+                        clicked => { SoundActions.open("realtek"); }
+                    }
+                }
+            }
+        }
+    }
+}

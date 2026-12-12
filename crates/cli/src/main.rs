@@ -28,6 +28,8 @@
 //!                                   record what the modules exchange with a
 //!                                   device into fixture files (read-only)
 //!   openperiph capture ddc [dir]    the same for every monitor (DDC/CI)
+//!   openperiph sound [...]          Windows sound devices: list, default,
+//!                                   volume, mute, enable/disable, panel
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -37,6 +39,7 @@ use openperiph_core::{suggest_module_for_vendor, Device, HidHost, Module, Value}
 use openperiph_ipc::{Client, DeviceSummary, Profiles, Reply, Request};
 
 mod keys;
+mod sound;
 
 /// `definition`, `keymap` and `macro` on a device, wherever it is.
 fn keys_command(cmd: &str, t: &mut dyn keys::Target, args: &[String]) -> Result<()> {
@@ -376,6 +379,9 @@ fn listen(host: &HidHost, vid: u16, pid: u16, secs: u64) -> Result<()> {
 
 fn main() -> Result<()> {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("sound") {
+        return sound::run(&args[1..]);
+    }
     let local = match args.iter().position(|a| a == "--local") {
         Some(i) => {
             args.remove(i);

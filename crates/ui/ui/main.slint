@@ -10,8 +10,11 @@ import { OnboardingWindow, OnbActions, OnbDevice, OnbModule } from "onboarding.s
 import { KeymapPage, MacrosPage, KeymapActions } from "keymap.slint";
 import { LightingPage } from "lighting.slint";
 import { HomePage } from "home.slint";
+import { SoundPage } from "sound.slint";
+import { SoundState, SoundDevice, SoundActions, SoundUi } from "types.slint";
 import { KeymapData, MacrosData, MacroSlot, KeyData, PickData, BackupData } from "types.slint";
 
+export { SoundState, SoundDevice, SoundActions }
 export { KeymapActions, KeymapData, MacrosData, MacroSlot, KeyData, PickData, BackupData }
 export { HomeCard, OnboardingWindow, OnbActions, OnbDevice, OnbModule, Theme, Actions, PageActions, SettingData, SectionData, DeviceData, ModuleData, UnknownData, OfferData, PageState, ProfileData }
 
@@ -351,6 +354,8 @@ export component MainWindow inherits Window {
     in property <[HomeCard]> home-cards;
     in property <[HomeSection]> home-sections;
     in property <string> home-summary;
+    // Windows' sound devices: Home's Sound card and the Sound page.
+    in property <SoundState> sound;
     in property <[SettingData]> lighting-all;
     in property <[SettingData]> lighting-devices;
     in property <string> lighting-note;
@@ -358,7 +363,7 @@ export component MainWindow inherits Window {
     // row and a quiet "Update" note on the Settings entry.
     in property <string> update-version;
     in property <string> update-url;
-    // "home" | "device" | "lighting" | "unknown" | "modules" | "settings"
+    // "home" | "device" | "lighting" | "unknown" | "modules" | "settings" | "sound"
     in-out property <string> page: "home";
     in-out property <int> current: 0;
     // "ok" | "connecting" | "down"
@@ -413,7 +418,8 @@ export component MainWindow inherits Window {
     property <int> nav-focus: 0;
     property <bool> nav-kb;
     property <bool> device-page: root.page == "device" || root.page == "keymap" || root.page == "macros";
-    property <int> nav-current: root.page == "home" ? 0
+    // Sound opens from Home's card, so Home stays lit.
+    property <int> nav-current: root.page == "home" || root.page == "sound" ? 0
         : root.device-page ? root.current + 1
         : root.page == "lighting" ? root.devices.length + 1
         : root.page == "unknown" ? root.devices.length + 1 + root.nav-lighting
@@ -721,6 +727,8 @@ export component MainWindow inherits Window {
                         width: parent.width - 3px;
                         height: parent.height - 3px;
                         content-height: max(page-column.preferred-height, self.height);
+                        // Equalizer bands are dragged up and down.
+                        interactive: !SoundUi.dragging;
 
                         page-column := VerticalLayout {
                             width: scroller.width;
@@ -777,7 +785,13 @@ export component MainWindow inherits Window {
                                         sections: root.home-sections;
                                         summary: root.home-summary;
                                         crit-at: root.crit-at;
+                                        sound: root.sound;
                                         open(i) => { root.go("device", i); }
+                                        open-sound => { root.go("sound", 0); }
+                                    }
+                                    // Straight from Windows: needs no service.
+                                    if root.page == "sound": SoundPage {
+                                        state: root.sound;
                                     }
                                     if root.service == "ok" && root.page == "keymap": KeymapPage {
                                         data: root.keymap;
