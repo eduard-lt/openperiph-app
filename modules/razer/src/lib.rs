@@ -19,6 +19,12 @@ use std::collections::HashMap;
 mod buttons;
 use buttons::{Button, Record};
 
+/// Every menu entry a button can be set to ("Keyboard › Ctrl"). For
+/// importers, which must name entries the module offers.
+pub fn button_options() -> Vec<String> {
+    buttons::options()
+}
+
 use anyhow::{bail, Result};
 use openperiph_core::clock;
 use openperiph_core::lighting::{self, Effect, Part, Zone};
@@ -195,19 +201,15 @@ const LAYERS: [&str; 2] = ["Standard", "Hypershift"];
 const STANDARD: &[&str] = &["Standard"];
 const HYPERSHIFT: &[&str] = &["Hypershift"];
 
-/// The colour the mouse flashes for each on-board profile slot when you
-/// switch to it (fixed by the firmware; Synapse shows the same dots).
-/// Slot 1 is the factory profile.
-const SLOT_COLORS: [&str; MAX_PROFILES as usize] = ["white", "red", "green", "blue", "cyan"];
-
-/// The menu entry of on-board profile `id`: its name (stored in the mouse
-/// by Synapse; the factory profile has none) and its colour.
+/// The menu entry of on-board profile `id`: the name Synapse stored in the
+/// mouse ("POE2"), or "Profile 1" for one without (the factory profile).
+/// OpenPeriph profiles that name the same entry follow the mouse's profile
+/// button (DESIGN.md › Profiles).
 fn profile_label(id: u8, name: &str) -> String {
-    let color = SLOT_COLORS[(id.clamp(1, MAX_PROFILES) - 1) as usize];
     if name.is_empty() {
-        format!("Profile {id} ({color})")
+        format!("Profile {id}")
     } else {
-        format!("{name} ({color})")
+        name.to_owned()
     }
 }
 
@@ -756,7 +758,7 @@ impl Device for Mouse {
                 }),
             )
             .section("On-board profiles")
-            .describe("Stored in the mouse, with the colour it flashes when you switch. Buttons and DPI follow the profile in use")
+            .describe("Stored in the mouse; buttons and DPI follow the profile in use")
             .icon("save"),
             SettingDescriptor::new(
                 "dpi_stages",
@@ -958,13 +960,11 @@ impl Device for Mouse {
         }
         match (id, value) {
             ("onboard_profile", Value::Text(t)) => {
-                // The menu entry, the name alone, or "Profile 3".
+                // The menu entry or "Profile 3".
                 let list = self.onboard().to_vec();
-                let found = list.iter().find(|(id, l)| {
-                    *l == t
-                        || l.rsplit_once(" (").is_some_and(|(n, _)| n == t)
-                        || format!("Profile {id}") == t
-                });
+                let found = list
+                    .iter()
+                    .find(|(id, l)| *l == t || format!("Profile {id}") == t);
                 let id = match found {
                     Some((id, _)) => *id,
                     None => match t
@@ -1648,12 +1648,12 @@ mod tests {
 
     #[test]
     fn onboard_profiles_are_the_ones_the_mouse_has() {
-        // Eduard's Basilisk: the factory profile and two from Synapse.
+        // A Basilisk set up in Synapse: the factory profile and two more.
         let mut m = mouse(
             &[
                 exchange(0x05, 0x84, 0x01, &[0], STATUS_OK, &[0x03]),
                 exchange(0x05, 0x81, 0x50, &[], STATUS_OK, &[5, 1, 2, 3]),
-                name_reply(2, "EDUARD-PC-Default"),
+                name_reply(2, "Desktop-Default"),
                 name_reply(3, "POE2"),
                 exchange(0x05, 0x04, 0x01, &[0x02], STATUS_OK, &[]),
                 exchange(0x05, 0x04, 0x01, &[0x01], STATUS_OK, &[]),
@@ -1662,24 +1662,20 @@ mod tests {
         );
         assert_eq!(
             m.get("onboard_profile").unwrap(),
-            Value::Text("POE2 (green)".into())
+            Value::Text("POE2".into())
         );
         let s = m.settings();
         let d = s.iter().find(|d| d.id == "onboard_profile").unwrap();
         assert_eq!(
             d.kind,
             SettingKind::Choice(vec![
-                "Profile 1 (white)".into(),
-                "EDUARD-PC-Default (red)".into(),
-                "POE2 (green)".into(),
+                "Profile 1".into(),
+                "Desktop-Default".into(),
+                "POE2".into(),
             ])
         );
-        m.set(
-            "onboard_profile",
-            Value::Text("EDUARD-PC-Default (red)".into()),
-        )
-        .unwrap();
-        // The name alone, as the CLI takes it.
+        m.set("onboard_profile", Value::Text("Desktop-Default".into()))
+            .unwrap();
         m.set("onboard_profile", Value::Text("Profile 1".into()))
             .unwrap();
         let err = m
@@ -1705,8 +1701,8 @@ mod tests {
         };
         assert_eq!(reply("POE2"), "POE2");
         assert_eq!(reply(""), "");
-        assert_eq!(profile_label(1, ""), "Profile 1 (white)");
-        assert_eq!(profile_label(5, "x"), "x (cyan)");
+        assert_eq!(profile_label(1, ""), "Profile 1");
+        assert_eq!(profile_label(5, "x"), "x");
     }
 
     /// One mapping page: header, then records 8 bytes apart.

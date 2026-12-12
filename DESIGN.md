@@ -401,6 +401,10 @@ Every device with a setting that can change has profiles (PLAN.md Phase 5): name
 
 With only one profile the group is a single row: "Profile: Default" + the same description, with **New profile** (subtle, `plus`) and an icon-only **Rename** (`pencil`) on the right; there's nothing to choose between and nothing to delete yet, so neither the segmented control nor Delete shows. The second profile brings the full group back.
 
+**Import…** (subtle, `download`) asks for another app's profile export and adds its profiles beside the existing ones; the active profile stays. Each starts as a copy of the active one with the file's values on top, so whatever the file doesn't mention keeps today's value; a name in use gets " (2)". A line under the actions says what was added and what came across ("League: DPI 1800, Sensitivity clutch: Middle click"), naming what couldn't be read instead of dropping it silently. The reader is the shared `openperiph-import` crate (Razer Synapse `.synapse4` today); the CLI has `openperiph profile <dev> import <file>`.
+
+**Profiles that follow the mouse.** A mouse with on-board profiles (Razer) has a setting `onboard_profile`. When the mouse's own profile button changes it, the service switches to the OpenPeriph profile that names that on-board profile (if several do, the one with the same name, as an import names them), and applies it: lighting, colour and all. That's how a profile's colour shows under the mouse as it does with Synapse. Profiles imported without an on-board slot use the factory profile 1, as Synapse does, so their buttons never overwrite another on-board profile.
+
 While the device is busy or off the whole group is disabled like the rows (50 %).
 
 **Tray popup › Profiles**: one compact ChoiceRow per device with two or more profiles, labelled with the device name. Devices with only Default don't appear, so the group is absent until someone makes a second profile. Picking applies at once, like every popup control.

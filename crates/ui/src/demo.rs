@@ -370,15 +370,12 @@ impl Demo {
             "onboard_profile",
             "On-board profile",
             "On-board profiles",
-            choice(&[
-                "Profile 1 (white)",
-                "EDUARD-PC-Default (red)",
-                "POE2 (green)",
-            ]),
+            choice(&["Profile 1", "Desktop-Default", "POE2"]),
         );
-        onboard.description = Some("Stored in the mouse, with the colour it flashes when you switch. Buttons and DPI follow the profile in use".into());
+        onboard.description =
+            Some("Stored in the mouse; buttons and DPI follow the profile in use".into());
         let mut basilisk = vec![
-            v(onboard, Value::Text("POE2 (green)".into())),
+            v(onboard, Value::Text("POE2".into())),
             v(dpi(30000), Value::Int(1600)),
             v(polling, Value::Text("1000 Hz".into())),
         ];

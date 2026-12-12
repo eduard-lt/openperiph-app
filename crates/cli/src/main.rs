@@ -10,6 +10,9 @@
 //!   openperiph profile <dev>        list the device's saved profiles
 //!   openperiph profile <dev> use|new|delete <name>
 //!   openperiph profile <dev> rename <old> <new>
+//!   openperiph profile <dev> import <file>
+//!                                   add the profiles of a Razer Synapse
+//!                                   export (.synapse4)
 //!                                   (profiles live in the service)
 //!   openperiph listen <vid:pid> [seconds]
 //!                                   print every input report the device sends
@@ -206,7 +209,7 @@ fn via_service(client: &Client, args: &[String]) -> Option<Result<()>> {
 /// `profile <dev> [use|new|delete <name> | rename <old> <new>]`.
 fn profile(client: &Client, args: &[String]) -> Result<()> {
     const USAGE: &str =
-        "usage: profile <dev> [use <name> | new <name> | delete <name> | rename <old> <new>]";
+        "usage: profile <dev> [use <name> | new <name> | delete <name> | rename <old> <new> | import <file>]";
     let Some((dev, rest)) = args.split_first() else {
         bail!(USAGE)
     };
@@ -233,6 +236,16 @@ fn profile(client: &Client, args: &[String]) -> Result<()> {
             device,
             name: name.clone(),
         },
+        [cmd, file] if cmd == "import" => Request::ImportProfiles {
+            device,
+            file_name: std::path::Path::new(file)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("file")
+                .to_owned(),
+            text: std::fs::read_to_string(file)
+                .map_err(|e| anyhow::anyhow!("can't read {file}: {e}"))?,
+        },
         [cmd, from, to] if cmd == "rename" => Request::RenameProfile {
             device,
             from: from.clone(),
@@ -242,6 +255,12 @@ fn profile(client: &Client, args: &[String]) -> Result<()> {
     };
     match client.request(request)? {
         Reply::Profiles { profiles } => print_profiles(&profiles),
+        Reply::Imported { profiles, imported } => {
+            for p in imported {
+                println!("added {}: {}", p.name, p.notes.join(", "));
+            }
+            print_profiles(&profiles);
+        }
         other => bail!("unexpected reply {other:?}"),
     }
     Ok(())

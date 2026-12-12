@@ -86,7 +86,7 @@ Each on-board profile slot has a fixed colour the mouse flashes when you
 switch to it (Synapse shows it as a dot): 1 white, 2 red, 3 green, 4 blue,
 5 cyan. The firmware has no command to change it (`05/8C` is refused).
 `05/81`, `05/88` and the colours checked against Synapse on the `00ab`
-(2026-12-12: profiles 1, 2 "EDUARD-PC-Default", 3 "POE2"); layout from the rz3 notes.
+(2026-12-12: profiles 1, 2 "Desktop-Default", 3 "POE2"); layout from the rz3 notes.
 
 ## Quirks
 

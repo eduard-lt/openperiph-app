@@ -4117,6 +4117,7 @@ dependencies = [
  "notify-rust",
  "openperiph-builtin",
  "openperiph-core",
+ "openperiph-import",
  "openperiph-ipc",
  "openperiph-registry",
  "openperiph-wasm-host",
@@ -4130,6 +4131,17 @@ dependencies = [
  "tracing-subscriber",
  "tray-icon",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "openperiph-import"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64",
+ "openperiph-core",
+ "openperiph-module-razer",
+ "serde_json",
 ]
 
 [[package]]

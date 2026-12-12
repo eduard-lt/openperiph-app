@@ -18,8 +18,14 @@ The release workflow uses that section as the release notes.
   both layers (Standard and Hypershift) of the active on-board profile.
   Razer module 0.3.0.
 - Razer: the on-board profile menu lists only the profiles the mouse has,
-  by the names Synapse gave them and the colour the mouse flashes for each
-  ("POE2 (green)"), so profiles made in Synapse show up as they are.
+  by the names Synapse gave them, so profiles made in Synapse show up as
+  they are.
+- Import profiles from Razer Synapse (`.synapse4` exports): DPI stages,
+  polling rate, scroll settings, button actions, lighting colour and
+  brightness. **Import…** on the device page, or
+  `openperiph profile <dev> import <file>`.
+- A profile that names an on-board profile follows the mouse: pressing its
+  profile button switches to that profile, with its lighting.
 - Button mapping like Synapse: the buttons around a mouse; click one and
   pick its action from categories (Mouse, Sensitivity, Keyboard with every
   key, Switch profile, Multimedia, Windows shortcuts). Razer module 0.4.0.

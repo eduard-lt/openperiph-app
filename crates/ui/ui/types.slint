@@ -222,6 +222,8 @@ export struct ProfileData {
     // A request is on its way
     busy: bool,
     enabled: bool,
+    // What the last import added, shown under the actions ("" = nothing)
+    note: string,
 }
 
 // Device page state (DESIGN.md › States).

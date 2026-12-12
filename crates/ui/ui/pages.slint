@@ -20,6 +20,8 @@ export global PageActions {
     // Create or rename (whichever the row shows) with this name.
     callback profile-submit(string /* device */, string /* name */);
     callback profile-delete(string /* device */);
+    // Import profiles from another app's export (Synapse): asks for the file.
+    callback profile-import(string /* device */);
     // Modules page
     callback module-install(string /* id */);
     // confirmed = false: ask in the row first
@@ -220,6 +222,15 @@ component ProfileSection {
                             Button {
                                 kind: "subtle";
                                 has-icon: true;
+                                icon: Icons.download;
+                                text: "Import…";
+                                label: "Import profiles from Razer Synapse or another app";
+                                enabled: root.data.enabled && !root.data.busy;
+                                clicked => { PageActions.profile-import(root.data.device); }
+                            }
+                            Button {
+                                kind: "subtle";
+                                has-icon: true;
                                 icon: Icons.pencil;
                                 icon-only: true;
                                 label: "Rename " + root.data.active;
@@ -247,6 +258,15 @@ component ProfileSection {
                         text: "New profile";
                         enabled: root.data.enabled;
                         clicked => { PageActions.profile-mode(root.data.device, "new"); }
+                    }
+                    Button {
+                        kind: "subtle";
+                        has-icon: true;
+                        icon: Icons.download;
+                        text: "Import…";
+                        label: "Import profiles from Razer Synapse or another app";
+                        enabled: root.data.enabled && !root.data.busy;
+                        clicked => { PageActions.profile-import(root.data.device); }
                     }
                     Button {
                         kind: "subtle";
@@ -317,6 +337,26 @@ component ProfileSection {
                             horizontal-stretch: 1;
                             accessible-role: AccessibleRole.text;
                         }
+                    }
+                }
+                if root.data.mode == "" && (root.data.note != "" || root.data.error != ""): HorizontalLayout {
+                    padding: 8px;
+                    padding-left: 16px;
+                    padding-right: 12px;
+                    spacing: 6px;
+                    Icon {
+                        source: root.data.error != "" ? Icons.circle-alert : Icons.info;
+                        size: 14px;
+                        tint: root.data.error != "" ? Theme.crit-text : Theme.text-2;
+                        y: 2px;
+                    }
+                    Text {
+                        text: root.data.error != "" ? root.data.error : root.data.note;
+                        color: root.data.error != "" ? Theme.crit-text : Theme.text-2;
+                        font-size: Theme.fs-caption;
+                        wrap: word-wrap;
+                        horizontal-stretch: 1;
+                        accessible-role: AccessibleRole.text;
                     }
                 }
                 if root.data.mode == "delete": HorizontalLayout {
