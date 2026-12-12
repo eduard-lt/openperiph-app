@@ -666,13 +666,14 @@ fn zone_label(section: &str) -> &str {
     }
 }
 
-/// The window's backdrop, lit by the gear (test drive, 2026-12-11): the
-/// first lit keyboard's colour from the top right, a little softer, and
-/// the first lit mouse's from the top left. Read from the latest values
-/// (the shown page's, else the cache), so a colour change shows at once.
+/// The window's backdrop, lit by the gear: each lit, connected device's
+/// colour (keyboards, then mice, headsets and the rest; main.slint ›
+/// GlowField places them by how many there are). Read from the latest
+/// values (the shown page's, else the cache), so a colour change shows at
+/// once.
 pub fn update_backdrop() {
     let Some(ui) = window() else { return };
-    let (mouse, keyboard) = STATE.with(|s| {
+    let glows = STATE.with(|s| {
         let s = s.borrow();
         let states_of = |id: &str| -> Option<&Vec<SettingState>> {
             match &s.settings {
@@ -680,26 +681,43 @@ pub fn update_backdrop() {
                 _ => s.cache.get(id),
             }
         };
-        let first = |kind: openperiph_ipc::DeviceKind| {
-            s.devices
-                .iter()
-                .filter(|d| d.kind == kind && !d.offline)
-                .find_map(|d| states_of(&d.id).and_then(|v| lighting::glow(v)))
-        };
-        (
-            first(openperiph_ipc::DeviceKind::Mouse),
-            first(openperiph_ipc::DeviceKind::Keyboard),
-        )
+        let mut lit: Vec<(u8, [u8; 3])> = s
+            .devices
+            .iter()
+            .filter(|d| !d.offline)
+            .filter_map(|d| {
+                let c = states_of(&d.id).and_then(|v| lighting::glow(v))?;
+                Some((glow_rank(d.kind), c))
+            })
+            .collect();
+        lit.sort_by_key(|x| x.0);
+        lit.into_iter()
+            .map(|(_, [r, g, b])| slint::Color::from_rgb_u8(r, g, b))
+            .collect::<Vec<_>>()
     });
+    // OPENPERIPH_GLOWS=#RRGGBB,#RRGGBB… replaces them (screenshots).
+    let glows = match std::env::var("OPENPERIPH_GLOWS") {
+        Ok(list) => list
+            .split(',')
+            .filter_map(|h| u32::from_str_radix(h.trim().trim_start_matches('#'), 16).ok())
+            .map(|v| slint::Color::from_rgb_u8((v >> 16) as u8, (v >> 8) as u8, v as u8))
+            .collect(),
+        Err(_) => glows,
+    };
     let t = ui.global::<Theme>();
-    let rgb = |[r, g, b]: [u8; 3]| slint::Color::from_rgb_u8(r, g, b);
-    t.set_has_mouse_glow(mouse.is_some());
-    if let Some(c) = mouse {
-        t.set_mouse_glow(rgb(c));
+    if t.get_glows().iter().ne(glows.iter().copied()) {
+        t.set_glows(model(glows));
     }
-    t.set_has_keyboard_glow(keyboard.is_some());
-    if let Some(c) = keyboard {
-        t.set_keyboard_glow(rgb(c));
+}
+
+/// Which glow a device gets first: the keyboard keeps the top right.
+fn glow_rank(kind: openperiph_ipc::DeviceKind) -> u8 {
+    use openperiph_ipc::DeviceKind as K;
+    match kind {
+        K::Keyboard => 0,
+        K::Mouse => 1,
+        K::Headset => 2,
+        _ => 3,
     }
 }
 
