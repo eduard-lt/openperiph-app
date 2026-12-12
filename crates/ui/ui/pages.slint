@@ -2,7 +2,7 @@
 
 import { Theme } from "theme.slint";
 import { Icons } from "icons.slint";
-import { SettingData, SectionData, DeviceData, ModuleData, UnknownData, OfferData, PageState, ProfileData, Actions } from "types.slint";
+import { LitZone, SettingData, SectionData, DeviceData, ModuleData, UnknownData, OfferData, PageState, ProfileData, Actions } from "types.slint";
 import { Button, Caption, Chip, Banner, Icon, Ring, Skeleton, AppMark, FocusRing, Spinner, TextField, Segmented } from "controls.slint";
 import { Section, Group, GroupSurface, InfoRow, SettingRow } from "rows.slint";
 import { DeviceSection } from "lighting.slint";
@@ -49,32 +49,109 @@ component SectionTitle inherits Text {
     x: 4px;
 }
 
+// The device page's tabs: words in a row with a line under the open one,
+// in the device's light colour (accent otherwise). Arrow keys move between
+// them while one has focus.
+component TabBar {
+    in property <[string]> tabs;
+    in-out property <string> current;
+    accessible-role: tab-list;
+    VerticalLayout {
+        HorizontalLayout {
+            spacing: 4px;
+            alignment: start;
+            for t[i] in root.tabs: Rectangle {
+                property <bool> on: t == root.current;
+                width: label.preferred-width + 28px;
+                height: 40px * Theme.text-scale;
+                accessible-role: tab;
+                accessible-label: t;
+                accessible-item-selected: self.on;
+                accessible-action-default => { root.current = t; }
+                Rectangle {
+                    y: 4px;
+                    height: parent.height - 8px;
+                    border-radius: 8px;
+                    background: ta.has-hover && !parent.on ? Theme.hover : transparent;
+                }
+                label := Text {
+                    text: t;
+                    font-size: Theme.fs-body;
+                    font-weight: parent.on ? 650 : 500;
+                    color: parent.on ? Theme.text-1 : Theme.text-2;
+                    vertical-alignment: center;
+                    horizontal-alignment: center;
+                }
+                if t == root.current: Rectangle {
+                    x: 14px;
+                    y: parent.height - 3px;
+                    width: parent.width - 28px;
+                    height: 3px;
+                    border-radius: 1.5px;
+                    background: Theme.has-device-glow ? Theme.glow : Theme.accent;
+                }
+                ta := TouchArea {
+                    clicked => { root.current = t; }
+                }
+            }
+        }
+        Rectangle {
+            height: 1px;
+            background: Theme.stroke-divider;
+        }
+    }
+}
+
 export component DeviceHeader {
     in property <DeviceData> device;
     in property <bool> stale;
     // Shown from the last read while it's read again
     in property <bool> refreshing;
     in property <int> crit-at: 15;
-    // Mockups: 64 px ring, name and maker on the left; the battery and its
-    // state on the right, so the eye finds them in the same place on every
-    // device.
+    // "" when the device has no profiles
+    in property <string> profile;
+    in property <[LitZone]> zones;
+    property <bool> level: root.device.has-battery && !root.device.offline;
+    property <bool> low: root.level && !root.stale && !root.device.charging && root.device.percent <= root.crit-at;
+    property <bool> getting-low: root.level && !root.stale && !root.device.charging && !root.low && root.device.percent <= 30;
+    // Direction C (round 2): the device is the page's hero. A big ring with
+    // its level, one line on its state, its name large, and the zones its
+    // light shows. Only words the device's own data backs.
+    property <string> state-text: root.device.offline ? (root.device.kind == "Headset" ? "Headset off" : "Off")
+        : root.stale ? "Last read failed"
+        : root.level && root.device.charging ? "Charging"
+        : root.low ? "Low battery"
+        : root.getting-low ? "Getting low"
+        : root.level ? "On battery"
+        : root.device.connection != "" ? root.device.connection : "Connected";
+    property <color> state-color: root.device.offline || root.stale ? Theme.text-3
+        : root.level && root.device.charging ? Theme.ok
+        : root.low ? Theme.crit
+        : root.getting-low ? Theme.warn
+        : Theme.text-2;
+    accessible-role: AccessibleRole.groupbox;
+    accessible-label: root.device.name;
     HorizontalLayout {
-        spacing: 20px;
+        spacing: 28px;
+        padding-top: 4px;
+        padding-bottom: 4px;
         VerticalLayout {
             alignment: center;
             Rectangle {
-                width: 64px;
-                height: 64px;
-                // Glass: the device's light colour glows behind its ring.
-                if Theme.glass && Theme.has-device-glow: Rectangle {
-                    x: -18px;
-                    y: -18px;
-                    width: 100px;
-                    height: 100px;
-                    background: @radial-gradient(circle, Theme.glow.with-alpha(0.33) 0%, Theme.glow.with-alpha(0) 70%);
+                width: 120px;
+                height: 120px;
+                // The device's own light glows behind its ring.
+                if Theme.has-device-glow && !Theme.high-contrast: Rectangle {
+                    x: -60px;
+                    y: -60px;
+                    width: 240px;
+                    height: 240px;
+                    background: @radial-gradient(circle, Theme.glow.with-alpha(Theme.glass ? 0.36 : 0.18) 0%, Theme.glow.with-alpha(0) 68%);
+                    animate background { duration: Theme.slow; }
                 }
                 Ring {
-                    base: 64;
+                    base: 120;
+                    show-percent: true;
                     glyph: Icons.for-kind(root.device.kind);
                     has-battery: root.device.has-battery;
                     percent: root.device.percent;
@@ -86,25 +163,27 @@ export component DeviceHeader {
             }
         }
         VerticalLayout {
-            spacing: 4px;
+            spacing: 6px;
             alignment: center;
             horizontal-stretch: 1;
-            Text {
-                text: root.device.name;
-                font-size: Theme.fs-display;
-                font-weight: 650;
-                letter-spacing: -0.02 * Theme.fs-display;
-                color: Theme.text-1;
-                wrap: word-wrap;
-                accessible-role: AccessibleRole.text;
-            }
             HorizontalLayout {
-                spacing: 10px;
+                spacing: 8px;
                 alignment: start;
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 7px;
+                        height: 7px;
+                        border-radius: 3.5px;
+                        background: root.state-color == Theme.text-2 && Theme.has-device-glow ? Theme.glow : root.state-color;
+                    }
+                }
                 Text {
-                    text: (root.device.maker != "" ? root.device.maker + " · " : "") + root.device.kind;
-                    color: Theme.text-2;
-                    font-size: 13px * Theme.text-scale;
+                    text: root.state-text.to-uppercase();
+                    color: root.state-color;
+                    font-size: Theme.fs-caption;
+                    font-weight: 650;
+                    letter-spacing: 0.08 * Theme.fs-caption;
                     vertical-alignment: center;
                 }
                 if root.refreshing: HorizontalLayout {
@@ -113,7 +192,7 @@ export component DeviceHeader {
                     accessible-label: "Updating settings";
                     VerticalLayout {
                         alignment: center;
-                        Spinner { size: 12px * Theme.text-scale; }
+                        Spinner { size: 11px * Theme.text-scale; }
                     }
                     Text {
                         text: "Updating…";
@@ -124,40 +203,58 @@ export component DeviceHeader {
                     }
                 }
             }
-        }
-        VerticalLayout {
-            alignment: center;
-            spacing: 6px;
-            if root.device.has-battery && !root.device.offline: Text {
-                text: root.device.percent + " %";
-                font-size: Theme.fs-title;
-                font-weight: 600;
+            Text {
+                text: root.device.name;
+                font-size: 36px * Theme.text-scale;
+                font-weight: 700;
+                letter-spacing: -0.025 * 36px * Theme.text-scale;
                 color: Theme.text-1;
-                horizontal-alignment: right;
+                wrap: word-wrap;
+                accessible-role: AccessibleRole.text;
             }
-            HorizontalLayout {
-                alignment: end;
-                if root.device.offline: Chip {
-                    text: root.device.kind == "Headset" ? "Headset off" : "Off";
-                    has-icon: true;
-                    icon: Icons.power;
-                }
-                if root.stale && !root.device.offline: Chip { text: "Last read failed"; }
-                if !root.device.offline && !root.stale && root.device.has-battery && root.device.charging: Chip {
-                    kind: "ok";
-                    text: "Charging";
-                    has-icon: true;
-                    icon: Icons.zap;
-                }
-                if !root.device.offline && !root.stale && root.device.has-battery && !root.device.charging && root.device.percent <= root.crit-at: Chip {
-                    kind: "crit";
-                    text: "Low battery";
-                    has-icon: true;
-                    icon: Icons.triangle-alert;
-                }
-                if !root.device.offline && !root.stale && root.device.has-battery && !root.device.charging && root.device.percent > root.crit-at && root.device.percent <= 30: Chip {
-                    kind: "warn";
-                    text: "Getting low";
+            Text {
+                text: (root.device.maker != "" ? root.device.maker + " · " : "") + root.device.kind
+                    + (root.profile != "" ? " · Profile " + root.profile : "");
+                color: Theme.text-2;
+                font-size: 14px * Theme.text-scale;
+                wrap: word-wrap;
+            }
+            if root.zones.length > 0: HorizontalLayout {
+                padding-top: 6px;
+                spacing: 6px;
+                alignment: start;
+                accessible-role: AccessibleRole.text;
+                accessible-label: "Lit zones";
+                for z in root.zones: Rectangle {
+                    height: 26px * Theme.text-scale;
+                    border-radius: self.height / 2;
+                    background: Theme.glass ? (Theme.dark ? #FFFFFF12 : #FFFFFF8C) : Theme.group;
+                    border-width: 1px;
+                    border-color: Theme.stroke-layer;
+                    HorizontalLayout {
+                        padding-left: 9px;
+                        padding-right: 11px;
+                        spacing: 7px;
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 9px;
+                                height: 9px;
+                                border-radius: 4.5px;
+                                background: z.color;
+                                border-width: 1px;
+                                border-color: Theme.stroke-layer;
+                                drop-shadow-blur: Theme.high-contrast ? 0 : 6px;
+                                drop-shadow-color: z.color.with-alpha(0.7);
+                            }
+                        }
+                        Text {
+                            text: z.name;
+                            color: Theme.text-1;
+                            font-size: Theme.fs-caption;
+                            vertical-alignment: center;
+                        }
+                    }
                 }
             }
         }
@@ -414,6 +511,16 @@ export component DevicePage {
     in property <PageState> state;
     in property <[SectionData]> about;
     in property <ProfileData> profile;
+    in property <[LitZone]> lit-zones;
+    // Razer-style tabs over the sections (none: one list) and the open one;
+    // two-col: a wide window, sections in two columns.
+    in property <[string]> tabs;
+    in-out property <string> tab;
+    in property <bool> two-col;
+    property <bool> tabbed: root.tabs.length > 0;
+    pure function shows(t: string) -> bool {
+        return !root.tabbed || t == root.tab;
+    }
     in property <int> crit-at: 15;
     // VIA keyboards without a definition: a load or download on its way,
     // the VIA library doesn't have it, and why the last try failed.
@@ -427,6 +534,8 @@ export component DevicePage {
             refreshing: root.refreshing;
             stale: root.state.state == "error";
             crit-at: root.crit-at;
+            profile: root.profile.show ? root.profile.active : "";
+            zones: root.lit-zones;
         }
         if root.device.uses-definition && root.device.definition == "": VerticalLayout {
             spacing: 8px;
@@ -546,15 +655,31 @@ export component DevicePage {
                 }
             }
         }
-        if root.state.state != "loading" && root.state.state != "error" && root.profile.show: ProfileSection {
+        if root.tabbed && root.state.state != "loading" && root.state.state != "error": TabBar {
+            tabs: root.tabs;
+            current <=> root.tab;
+        }
+        if root.state.state != "loading" && root.state.state != "error" && root.profile.show && root.shows("Profiles"): ProfileSection {
             data: root.profile;
         }
-        if root.state.state != "loading" && root.state.state != "error": VerticalLayout {
+        // One list, or two columns side by side in a wide window. Each
+        // section sits in a slot that adds the gap only when it shows, so
+        // hidden tabs leave no space.
+        if root.state.state != "loading" && root.state.state != "error": HorizontalLayout {
             spacing: Theme.gap-section;
-            for section in root.sections: DeviceSection {
-                data: section;
-                kind-word: root.device.kind == "Mouse" ? "mouse" : root.device.kind == "Keyboard" ? "keyboard"
-                    : root.device.kind == "Headset" ? "headset" : root.device.kind == "Monitor" ? "monitor" : "device";
+            alignment: start;
+            for c in root.two-col ? 2 : 1: VerticalLayout {
+                width: root.two-col ? (root.width - Theme.gap-section) / 2 : root.width;
+                alignment: start;
+                for section[i] in root.sections: VerticalLayout {
+                    padding-top: root.shows(section.tab) && (!root.two-col || section.col == c)
+                        && !(root.two-col ? section.first-col : section.first-tab) ? Theme.gap-section : 0;
+                    if root.shows(section.tab) && (!root.two-col || section.col == c): DeviceSection {
+                        data: section;
+                        kind-word: root.device.kind == "Mouse" ? "mouse" : root.device.kind == "Keyboard" ? "keyboard"
+                            : root.device.kind == "Headset" ? "headset" : root.device.kind == "Monitor" ? "monitor" : "device";
+                    }
+                }
             }
         }
         if root.state.state == "empty": Rectangle {
@@ -598,40 +723,130 @@ export component DevicePage {
                 }
             }
         }
-        for section in root.about: Section { data: section; }
+        if root.shows("About"): VerticalLayout {
+            spacing: Theme.gap-section;
+            for section in root.about: Section { data: section; }
+        }
     }
 }
 
 export component UnknownPage {
     in property <UnknownData> device;
     in property <[SectionData]> identification;
-    in property <[UnknownData]> others;
+    // Every device without a module, and which one is shown below.
+    in property <[UnknownData]> all;
+    in property <int> selected;
     in property <OfferData> offer;
+    callback pick(int);
     property <bool> copied;
     VerticalLayout {
         spacing: Theme.gap-section;
-        HorizontalLayout {
-            spacing: 20px;
-            Ring {
-                base: 64;
-                glyph: Icons.cpu;
+        VerticalLayout {
+            spacing: 6px;
+            Text {
+                text: "Other devices";
+                font-size: Theme.fs-display;
+                font-weight: 650;
+                letter-spacing: -0.02 * Theme.fs-display;
+                color: Theme.text-1;
             }
+            Text {
+                text: (root.all.length == 1 ? "1 connected device has" : root.all.length + " connected devices have")
+                    + " no module yet. Pick one to look for a module for it, or to capture what it sends and help add support.";
+                color: Theme.text-2;
+                font-size: 13px * Theme.text-scale;
+                wrap: word-wrap;
+            }
+        }
+        // All of them, so the count in the sidebar matches what's here.
+        GroupSurface {
+            clip: true;
             VerticalLayout {
-                spacing: 2px;
-                alignment: center;
-                Text {
-                    text: root.device.name;
-                    font-size: Theme.fs-display;
-                    font-weight: 650;
-                    color: Theme.text-1;
-                    wrap: word-wrap;
-                }
-                Text {
-                    text: (root.device.maker != "" ? root.device.maker + " · " : "") + "No module yet";
-                    color: Theme.text-2;
-                    font-size: Theme.fs-body;
+                for u[i] in root.all: VerticalLayout {
+                    if i > 0: HorizontalLayout {
+                        padding-left: Theme.pad-row-x;
+                        Rectangle { height: 1px; background: Theme.stroke-divider; }
+                    }
+                    Rectangle {
+                        min-height: 60px * Theme.text-scale;
+                        background: i == root.selected ? Theme.selected : pick-ta.has-hover ? Theme.hover : transparent;
+                        accessible-role: list-item;
+                        accessible-label: u.name + ", " + u.usb;
+                        accessible-item-selected: i == root.selected;
+                        accessible-action-default => { root.pick(i); }
+                        pick-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.pick(i); }
+                        }
+                        HorizontalLayout {
+                            padding-left: 16px;
+                            padding-right: 16px;
+                            spacing: 14px;
+                            VerticalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    width: 36px;
+                                    height: 36px;
+                                    border-radius: 10px;
+                                    background: Theme.hover;
+                                    Icon {
+                                        source: Icons.cpu;
+                                        size: 18px;
+                                        tint: Theme.text-2;
+                                    }
+                                }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                spacing: 2px;
+                                horizontal-stretch: 1;
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    Text {
+                                        text: u.name;
+                                        color: Theme.text-1;
+                                        font-size: Theme.fs-body;
+                                        font-weight: 600;
+                                    }
+                                    Text {
+                                        text: u.usb;
+                                        color: Theme.text-3;
+                                        font-family: Theme.mono;
+                                        font-size: Theme.fs-code;
+                                        vertical-alignment: center;
+                                        horizontal-stretch: 1;
+                                    }
+                                }
+                                Text {
+                                    text: (u.maker != "" ? u.maker + " · " : "") + "Usage page " + u.usage-page + " · " + u.interfaces + (u.interfaces == "1" ? " interface" : " interfaces");
+                                    color: Theme.text-3;
+                                    font-size: Theme.fs-caption;
+                                    overflow: elide;
+                                }
+                            }
+                            if i == root.selected: Icon {
+                                source: Icons.check;
+                                tint: Theme.accent-text;
+                                size: 16px;
+                                y: (parent.height - self.height) / 2;
+                            }
+                            if i != root.selected: Icon {
+                                source: Icons.chevron-right;
+                                tint: Theme.text-3;
+                                size: 16px;
+                                y: (parent.height - self.height) / 2;
+                            }
+                        }
+                    }
                 }
             }
+        }
+        Text {
+            text: root.device.name + " " + root.device.usb;
+            font-size: Theme.fs-title;
+            font-weight: 600;
+            color: Theme.text-1;
+            wrap: word-wrap;
         }
         // A module for it: look in the registry when asked (D9), then
         // offer the one that fits with what it may open.
@@ -767,52 +982,6 @@ export component UnknownPage {
                                 text: "Open on GitHub";
                                 clicked => { Actions.open-url("https://github.com/eduard-lt/openperiph-app/issues/new?template=support-my-device.yml&title=Support+my+device:+" + root.device.usb); }
                             }
-                        }
-                    }
-                }
-            }
-        }
-        if root.others.length > 0: VerticalLayout {
-            spacing: 8px;
-            SectionTitle { text: "Other devices without a module"; }
-            Rectangle {
-                border-radius: Theme.r-group;
-                background: Theme.group;
-                border-width: 1px;
-                border-color: Theme.stroke-layer;
-                VerticalLayout {
-                    for u[i] in root.others: Rectangle {
-                        min-height: Theme.h-row;
-                        background: other-ta.has-hover ? Theme.hover : transparent;
-                        accessible-role: button;
-                        accessible-label: u.name + ", " + u.usb;
-                        accessible-action-default => { PageActions.go("unknown-other", i); }
-                        HorizontalLayout {
-                            padding-left: 16px;
-                            padding-right: 16px;
-                            spacing: 12px;
-                            Text {
-                                text: u.name;
-                                color: Theme.text-1;
-                                font-size: Theme.fs-body;
-                                vertical-alignment: center;
-                                horizontal-stretch: 1;
-                            }
-                            Text {
-                                text: u.usb;
-                                color: Theme.text-2;
-                                font-family: Theme.mono;
-                                font-size: Theme.fs-code;
-                                vertical-alignment: center;
-                            }
-                            Icon {
-                                source: Icons.chevron-right;
-                                tint: Theme.text-2;
-                                y: (parent.height - self.height) / 2;
-                            }
-                        }
-                        other-ta := TouchArea {
-                            clicked => { PageActions.go("unknown-other", i); }
                         }
                     }
                 }
@@ -1097,6 +1266,10 @@ export component ModulesPage {
                     ModuleRow { module: m; }
                 }
             }
+        }
+        // What the badges mean, and why only some rows have Remove.
+        if root.tab == 0: Caption {
+            text: "Built-in modules are part of OpenPeriph. Bundled ones ship with the app, next to it, and update with it, so they can't be removed on their own. Verified ones were downloaded from the module registry and signed; removing one goes back to the bundled copy, if there is one.";
         }
         if root.tab == 1: VerticalLayout {
             spacing: 12px;

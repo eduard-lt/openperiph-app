@@ -49,6 +49,12 @@ export struct SettingData {
     context: string,
 }
 
+// A lit zone on the device page's hero: its name and colour.
+export struct LitZone {
+    name: string,
+    color: color,
+}
+
 // One lighting zone under "Customise each zone".
 export struct ZoneData {
     title: string,
@@ -62,6 +68,14 @@ export struct ZoneData {
 
 export struct SectionData {
     title: string,
+    // The device page's tab it shows under ("" = no tabs) and, in a wide
+    // window, its column (0 left, 1 right). Set by tabs.rs.
+    tab: string,
+    col: int,
+    // First of its tab (one list) and first of its tab in its column: no
+    // gap above it.
+    first-tab: bool,
+    first-col: bool,
     rows: [SettingData],
     // Advanced settings, under "More settings"
     more: [SettingData],
@@ -106,6 +120,13 @@ export struct DeviceData {
 }
 
 // Home: one card per device (index = its place in the device list).
+// Home: a run of cards of one kind (cards are sorted by section).
+export struct HomeSection {
+    title: string,
+    start: int,
+    count: int,
+}
+
 export struct HomeCard {
     index: int,
     device: DeviceData,

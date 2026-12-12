@@ -516,13 +516,22 @@ impl Demo {
             .collect();
         Self {
             devices,
-            unknown: vec![UnknownDevice {
-                vendor_id: 0x1462,
-                product_id: 0x7d77,
-                name: "MSI MYSTIC LIGHT".into(),
-                interfaces: vec!["if0 ff00/0001".into()],
-                suggested_module: None,
-            }],
+            unknown: vec![
+                UnknownDevice {
+                    vendor_id: 0x1462,
+                    product_id: 0x7d77,
+                    name: "MSI MYSTIC LIGHT".into(),
+                    interfaces: vec!["if0 ff00/0001".into()],
+                    suggested_module: None,
+                },
+                UnknownDevice {
+                    vendor_id: 0x0bda,
+                    product_id: 0x1100,
+                    name: "HID Device".into(),
+                    interfaces: vec!["if0 ff00/0001".into(), "if1 ff00/0002".into()],
+                    suggested_module: None,
+                },
+            ],
             config: Config::default(),
             backups: vec![BackupInfo {
                 name: "original".into(),

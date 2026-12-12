@@ -16,6 +16,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod demo;
+mod geometry;
 mod home;
 mod keymap;
 mod lighting;
@@ -24,6 +25,7 @@ mod modules;
 mod onboarding;
 mod popup;
 mod system;
+mod tabs;
 mod update;
 mod vendors;
 
@@ -245,9 +247,14 @@ fn run(opts: Options) -> anyhow::Result<()> {
     init_backend();
     let ui = MainWindow::new()?;
     UI.with(|u| *u.borrow_mut() = Some(ui.as_weak()));
-    if let Some(w) = opts.width {
+    // The saved size and place (or one that fits the screen); --width
+    // (screenshots) wins.
+    let open_maximized = if let Some(w) = opts.width {
         ui.window().set_size(slint::LogicalSize::new(w, 680.0));
-    }
+        false
+    } else {
+        geometry::restore(ui.window())
+    };
     STATE.with(|s| {
         let mut s = s.borrow_mut();
         // Home unless asked for a device or a page.
@@ -327,6 +334,46 @@ fn run(opts: Options) -> anyhow::Result<()> {
 
     ui.show()?;
     apply_appearance();
+    // The native window appears once the event loop runs: style it then.
+    when_window_ready(ui.as_weak(), 0, open_maximized);
+    // Remember the size and place on close. While maximised, the size to
+    // come back to is the last one seen before.
+    let last_normal = std::rc::Rc::new(std::cell::Cell::new(None::<geometry::Geometry>));
+    {
+        let last = last_normal.clone();
+        let weak = ui.as_weak();
+        let keep = slint::Timer::default();
+        keep.start(
+            slint::TimerMode::Repeated,
+            Duration::from_secs(1),
+            move || {
+                if let Some(ui) = weak.upgrade() {
+                    let w = ui.window();
+                    if w.is_visible() && !w.is_maximized() && !w.is_minimized() {
+                        last.set(Some(geometry::current(w)));
+                    }
+                }
+            },
+        );
+        std::mem::forget(keep);
+    }
+    if opts.width.is_none() && !opts.demo {
+        let weak = ui.as_weak();
+        ui.window().on_close_requested(move || {
+            if let Some(ui) = weak.upgrade() {
+                geometry::save(ui.window(), last_normal.get());
+            }
+            slint::CloseRequestResponse::HideWindow
+        });
+    }
+    let weak = ui.as_weak();
+    ui.on_nav_toggle(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        let open = !ui.get_nav_open();
+        ui.set_nav_open(open);
+        STATE.with(|s| s.borrow_mut().config.sidebar_open = open);
+        save_config();
+    });
     ui.run()?;
     // Closing the window ends the process, threads and all.
     std::process::exit(0);
@@ -602,26 +649,124 @@ fn render_device_page() {
             state.expected = 2;
         }
         let enabled = !matches!(state.state.as_str(), "busy" | "off");
-        let sections = match loaded {
+        let mut sections = match loaded {
             Some(Ok(v)) => model::sections(&d, v, enabled, &s.rows),
             _ => vec![],
         };
-        ui.set_profile(model::profile_data(&d, &s.profile, enabled));
+        let profile = model::profile_data(&d, &s.profile, enabled);
+        let tabs = tabs::arrange(&mut sections, profile.show);
+        // Keep the open tab while it still exists (a refresh, a profile
+        // switch); otherwise the first one.
+        let open = ui.get_device_tab();
+        if !tabs.contains(&open) {
+            ui.set_device_tab(tabs.first().cloned().unwrap_or_default());
+        }
+        if ui.get_device_tabs().iter().ne(tabs.iter().cloned()) {
+            ui.set_device_tabs(model(tabs));
+        }
+        ui.set_profile(profile);
         ui.set_refreshing(s.refreshing && state.state != "loading");
         ui.set_page_state(state);
         ui.set_sections(model(sections));
         ui.set_about(model(model::about(&d)));
         // Glass: the backdrop glows in the device's light colour.
-        let glow = match loaded {
-            Some(Ok(v)) => lighting::glow(v),
-            _ => None,
+        let lit = match loaded {
+            Some(Ok(v)) => lighting::lit_zones(v),
+            _ => vec![],
         };
+        let rgb = |[r, g, b]: [u8; 3]| slint::Color::from_rgb_u8(r, g, b);
         let t = ui.global::<Theme>();
-        t.set_has_device_glow(glow.is_some());
-        if let Some([r, g, b]) = glow {
-            t.set_device_glow(slint::Color::from_rgb_u8(r, g, b));
+        t.set_has_device_glow(!lit.is_empty());
+        if let Some((_, c)) = lit.first() {
+            t.set_device_glow(rgb(*c));
         }
+        // A second glow in another zone's colour, when it differs.
+        let second = lit
+            .iter()
+            .skip(1)
+            .map(|z| z.1)
+            .find(|c| Some(c) != lit.first().map(|z| &z.1));
+        t.set_has_device_glow_2(second.is_some());
+        if let Some(c) = second {
+            t.set_device_glow_2(rgb(c));
+        }
+        ui.set_lit_zones(model(
+            lit.into_iter()
+                .map(|(name, c)| LitZone {
+                    name: zone_label(&name).into(),
+                    color: rgb(c),
+                })
+                .collect(),
+        ));
     });
+    update_backdrop();
+}
+
+/// A zone's chip label: its section without a trailing "lighting"
+/// ("Scroll wheel lighting" → "Scroll wheel").
+fn zone_label(section: &str) -> &str {
+    let t = section.trim();
+    let n = t.len();
+    if n > 9 && t[n - 9..].eq_ignore_ascii_case(" lighting") {
+        t[..n - 9].trim_end()
+    } else {
+        t
+    }
+}
+
+/// The window's backdrop, lit by the gear: each lit, connected device's
+/// colour (keyboards, then mice, headsets and the rest; main.slint ›
+/// GlowField places them by how many there are). Read from the latest
+/// values (the shown page's, else the cache), so a colour change shows at
+/// once.
+pub fn update_backdrop() {
+    let Some(ui) = window() else { return };
+    let glows = STATE.with(|s| {
+        let s = s.borrow();
+        let states_of = |id: &str| -> Option<&Vec<SettingState>> {
+            match &s.settings {
+                Some((cur, Some(Ok(v)))) if cur == id => Some(v),
+                _ => s.cache.get(id),
+            }
+        };
+        let mut lit: Vec<(u8, [u8; 3])> = s
+            .devices
+            .iter()
+            .filter(|d| !d.offline)
+            .filter_map(|d| {
+                let c = states_of(&d.id).and_then(|v| lighting::glow(v))?;
+                Some((glow_rank(d.kind), c))
+            })
+            .collect();
+        lit.sort_by_key(|x| x.0);
+        lit.into_iter()
+            .map(|(_, [r, g, b])| slint::Color::from_rgb_u8(r, g, b))
+            .collect::<Vec<_>>()
+    });
+    // OPENPERIPH_GLOWS=#RRGGBB,#RRGGBB… replaces them (screenshots).
+    let glows = match std::env::var("OPENPERIPH_GLOWS") {
+        Ok(list) => list
+            .split(',')
+            .filter_map(|h| u32::from_str_radix(h.trim().trim_start_matches('#'), 16).ok())
+            .map(|v| slint::Color::from_rgb_u8((v >> 16) as u8, (v >> 8) as u8, v as u8))
+            .collect(),
+        Err(_) => glows,
+    };
+    let t = ui.global::<Theme>();
+    if t.get_glows().iter().ne(glows.iter().copied()) {
+        t.set_glows(model(glows));
+    }
+}
+
+/// Which glow a device gets first: the keyboard keeps the top right.
+fn glow_rank(kind: openperiph_ipc::DeviceKind) -> u8 {
+    use openperiph_ipc::DeviceKind as K;
+    match kind {
+        K::Keyboard => 0,
+        K::Mouse => 1,
+        K::Headset => 2,
+        _ => 3,
+    }
 }
 
 /// Only the Profile group (the rows below keep their state and focus).
@@ -868,6 +1013,60 @@ fn render_unknown(index: usize) {
     });
 }
 
+/// Merge the title bar and apply the window colours once the native
+/// window exists (tried every 20 ms, for up to 4 s).
+fn when_window_ready(weak: slint::Weak<MainWindow>, tries: u32, maximize: bool) {
+    let Some(ui) = weak.upgrade() else { return };
+    if system::window_ready(ui.window()) || tries >= 200 {
+        merge_title_bar(&ui);
+        apply_appearance();
+        if maximize {
+            ui.window().set_maximized(true);
+            ui.set_zoomed(true);
+        }
+        return;
+    }
+    slint::Timer::single_shot(Duration::from_millis(20), move || {
+        when_window_ready(weak, tries + 1, maximize)
+    });
+}
+
+/// Windows: the title bar becomes part of the window (system.rs ›
+/// merge_title_bar) and the app draws its caption buttons.
+/// `OPENPERIPH_TITLE_PREVIEW=1` draws them anywhere, for screenshots.
+fn merge_title_bar(ui: &MainWindow) {
+    let weak = ui.as_weak();
+    let merged = system::merge_title_bar(ui.window(), move |maximized| {
+        if let Some(ui) = weak.upgrade() {
+            ui.set_zoomed(maximized);
+        }
+    });
+    let preview = std::env::var_os("OPENPERIPH_TITLE_PREVIEW").is_some();
+    ui.set_merged_title_bar(merged || preview);
+    let weak = ui.as_weak();
+    ui.on_title_minimize(move || {
+        if let Some(ui) = weak.upgrade() {
+            ui.window().set_minimized(true);
+        }
+    });
+    let weak = ui.as_weak();
+    ui.on_title_maximize(move || {
+        if let Some(ui) = weak.upgrade() {
+            let w = ui.window();
+            let to = !w.is_maximized();
+            w.set_maximized(to);
+            ui.set_zoomed(to);
+        }
+    });
+    let weak = ui.as_weak();
+    ui.on_title_close(move || {
+        if let Some(ui) = weak.upgrade() {
+            ui.window()
+                .dispatch_event(slint::platform::WindowEvent::CloseRequested);
+        }
+    });
+}
+
 fn apply_appearance() {
     let Some(ui) = window() else { return };
     let a = system::appearance();
@@ -887,6 +1086,7 @@ fn apply_appearance() {
         None => ([0xEE, 0xF0, 0xF5], [0x1A, 0x1C, 0x22]),
     };
     system::style_window(ui.window(), dark, caption, text);
+    ui.set_nav_open(config.sidebar_open);
 }
 
 /// Fill the Theme global from Windows' settings and the app's. Returns
@@ -1285,6 +1485,7 @@ fn set_value(device: &str, id: &str, value: Value) {
         }
     });
     refresh_row(device, id);
+    update_backdrop();
     if !busy {
         send(key, value, previous);
     }
@@ -1417,7 +1618,19 @@ fn set_all_lighting(id: &str, value: Value) {
             continue;
         };
         let word = model::kind_word(d.kind);
-        for req in lighting::requests(&d.id, lighting::writes(&chosen, d)) {
+        let writes = lighting::writes(&chosen, d);
+        // Show the new light in the backdrop at once.
+        STATE.with(|s| {
+            if let Some(v) = s.borrow_mut().cache.get_mut(&d.id) {
+                for (sid, val) in &writes {
+                    if let Some(st) = v.iter_mut().find(|x| &x.setting.id == sid) {
+                        st.value = Some(val.clone());
+                    }
+                }
+            }
+        });
+        update_backdrop();
+        for req in lighting::requests(&d.id, writes) {
             let (device, word) = (d.id.clone(), word);
             b.call(req, move |r| {
                 if r.is_err() {
@@ -1689,6 +1902,14 @@ mod single {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn zone_labels_drop_lighting() {
+        assert_eq!(super::zone_label("Scroll wheel lighting"), "Scroll wheel");
+        assert_eq!(super::zone_label("Logo Lighting"), "Logo");
+        assert_eq!(super::zone_label("Lighting"), "Lighting");
+        assert_eq!(super::zone_label("Underglow"), "Underglow");
+    }
+
     use super::*;
 
     fn gone(id: &str, name: &str) -> Gone {

@@ -10,7 +10,7 @@ use openperiph_ipc::{DeviceSummary, Reply, Request, SettingKind, SettingState, V
 use slint::{Color, Model, VecModel};
 
 use crate::model::{self, RowState};
-use crate::{backend, lighting, model_of, ss, window, HomeCard, STATE};
+use crate::{backend, lighting, model_of, ss, window, HomeCard, HomeSection, STATE};
 
 /// Settings that make a good quick control on a card.
 fn fits(s: &SettingState) -> bool {
@@ -122,6 +122,34 @@ fn card(
     c
 }
 
+/// Home's sections, by kind: input devices, audio (where more sound
+/// controls will go), displays, then the rest. (rank, title)
+pub fn group(kind: &str) -> (u8, &'static str) {
+    match kind {
+        "Mouse" | "Keyboard" => (0, "Mouse and keyboard"),
+        "Headset" => (1, "Audio"),
+        "Monitor" => (2, "Monitors"),
+        _ => (3, "Other"),
+    }
+}
+
+/// The sections over cards already sorted by [`group`].
+fn sections(cards: &[HomeCard]) -> Vec<HomeSection> {
+    let mut out: Vec<HomeSection> = Vec::new();
+    for (i, c) in cards.iter().enumerate() {
+        let title = group(&c.device.kind).1;
+        match out.last_mut() {
+            Some(s) if s.title == title => s.count += 1,
+            _ => out.push(HomeSection {
+                title: title.into(),
+                start: i as i32,
+                count: 1,
+            }),
+        }
+    }
+    out
+}
+
 /// Rebuild the cards, in place where the count is the same (a slider being
 /// dragged keeps its grip).
 pub fn render() {
@@ -143,6 +171,8 @@ pub fn render() {
                 )
             })
             .collect();
+        let mut cards = cards;
+        cards.sort_by_key(|c| group(&c.device.kind).0);
         let crit = match s.config.low_battery_percent {
             0 => 15,
             t => t,
@@ -150,6 +180,11 @@ pub fn render() {
         (cards, summary(&s.devices, crit))
     });
     ui.set_home_summary(ss(summary));
+    crate::update_backdrop();
+    let sections = sections(&cards);
+    if ui.get_home_sections().iter().ne(sections.iter().cloned()) {
+        ui.set_home_sections(model_of(sections));
+    }
     let m = ui.get_home_cards();
     match m.as_any().downcast_ref::<VecModel<HomeCard>>() {
         Some(v) if v.row_count() == cards.len() => {
@@ -401,5 +436,20 @@ mod tests {
             "3 devices connected. A and B need charging soon."
         );
         assert_eq!(summary(&ds[2..], 15), "1 device connected.");
+    }
+}
+
+#[cfg(test)]
+mod section_tests {
+    use super::group;
+
+    #[test]
+    fn kinds_fall_into_sections() {
+        assert_eq!(group("Mouse").1, group("Keyboard").1);
+        assert_eq!(group("Headset").1, "Audio");
+        assert_eq!(group("Monitor").1, "Monitors");
+        assert!(group("Mouse").0 < group("Headset").0);
+        assert!(group("Headset").0 < group("Monitor").0);
+        assert_eq!(group("Receiver").1, "Other");
     }
 }

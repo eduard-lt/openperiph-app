@@ -319,15 +319,15 @@ export component Slider {
     property <bool> kb-focus;
     property <float> frac: root.maximum > root.minimum
         ? (root.value - root.minimum) / (root.maximum - root.minimum) : 0;
-    // The capsule thumb is 38 × 24; its centre travels the track.
-    property <length> thumb-w: 38px;
+    // The round thumb is 16 px; its centre travels the track.
+    property <length> thumb-w: 16px;
     property <length> travel: root.width - root.thumb-w;
     // Glass: while dragged, the thumb lifts into a clear lens.
     property <bool> lens: Theme.glass && ta.pressed;
     // Colour of the filled part (lighting zones use their own colour).
     in property <brush> fill: Theme.accent;
 
-    height: 24px;
+    height: 20px;
     accessible-role: slider;
     accessible-label: root.label;
     // Numeric, so assistive tech gets a range it can set; the unit is in
@@ -374,27 +374,27 @@ export component Slider {
             reject
         }
         Rectangle {
-            // Track and fill: 6 px, rounded.
+            // Track and fill: 4 px, rounded.
             Rectangle {
                 x: root.thumb-w / 2;
-                y: 9px;
+                y: 8px;
                 width: root.travel;
-                height: 6px;
-                border-radius: 3px;
+                height: 4px;
+                border-radius: 2px;
                 background: Theme.track;
             }
             Rectangle {
                 x: root.thumb-w / 2;
-                y: 9px;
+                y: 8px;
                 width: root.travel * root.frac;
-                height: 6px;
-                border-radius: 3px;
+                height: 4px;
+                border-radius: 2px;
                 background: root.fill;
             }
             // Few steps: small dots on the track.
             if root.ticks: Rectangle {
                 x: root.thumb-w / 2;
-                y: 10.5px;
+                y: 8.5px;
                 width: root.travel;
                 height: 3px;
                 for i in (root.maximum - root.minimum) / max(root.step, 1) - 1: Rectangle {
@@ -406,27 +406,27 @@ export component Slider {
                 }
             }
             thumb := Rectangle {
-                property <length> w: root.lens ? 80px : (ta.has-hover ? 40px : root.thumb-w);
-                property <length> h: root.lens ? 50px : 24px;
+                property <length> w: root.lens ? 34px : (ta.has-hover || ta.pressed ? 18px : root.thumb-w);
+                property <length> h: root.lens ? 22px : self.w;
                 x: root.travel * root.frac + root.thumb-w / 2 - self.w / 2;
-                y: 12px - self.h / 2;
+                y: 10px - self.h / 2;
                 width: self.w;
                 height: self.h;
                 border-radius: self.h / 2;
                 background: root.lens ? #FFFFFF0F : Theme.thumb;
                 border-width: root.lens ? 1.5px : Theme.high-contrast ? 1px : 0;
                 border-color: root.lens ? @linear-gradient(180deg, #FFFFFFB3 0%, #FFFFFF4D 45%, #FFFFFF33 100%) : Theme.stroke-control;
-                drop-shadow-blur: root.lens ? 18px : 6px;
-                drop-shadow-offset-y: 2px;
+                drop-shadow-blur: root.lens ? 12px : 4px;
+                drop-shadow-offset-y: 1px;
                 drop-shadow-color: root.lens ? #00000059 : Theme.shadow-thumb;
                 animate width, height { duration: Theme.fast; easing: ease-out; }
                 // The lens magnifies a little of the fill under it.
                 if root.lens: Rectangle {
-                    x: 8px;
-                    y: (parent.height - 10px) / 2;
-                    width: Math.clamp(root.travel * root.frac + root.thumb-w / 2 - (thumb.x + 8px), 0, parent.width - 16px);
-                    height: 10px;
-                    border-radius: 5px;
+                    x: 5px;
+                    y: (parent.height - 6px) / 2;
+                    width: Math.clamp(root.travel * root.frac + root.thumb-w / 2 - (thumb.x + 5px), 0, parent.width - 10px);
+                    height: 6px;
+                    border-radius: 3px;
                     background: root.fill;
                     opacity: 0.9;
                 }
@@ -463,7 +463,7 @@ export component Slider {
             }
         }
     }
-    if fs.has-focus && root.kb-focus: FocusRing { width: 100%; height: 100%; radius: 12px; }
+    if fs.has-focus && root.kb-focus: FocusRing { width: 100%; height: 100%; radius: 10px; }
 }
 
 // The number field beside a slider. Up/Down step (Shift ×10); typing
@@ -1017,10 +1017,15 @@ export component Ring {
     in property <bool> offline;
     in property <bool> stale;
     in property <int> crit-at: 15;
+    // The surface behind the ring, cut around the charging badge.
+    in property <color> surface: Theme.mica;
+    // The device page hero (base 120): the level in numbers inside the ring.
+    in property <bool> show-percent;
 
     property <bool> big: root.base >= 64;
+    property <bool> hero: root.base >= 100;
     property <length> size: root.big ? root.base * 1px : root.base * 1px * Theme.ring-scale;
-    property <length> stroke: root.big ? 4px : root.base >= 40 ? 3px : 2.5px;
+    property <length> stroke: root.hero ? 8px : root.big ? 5px : root.base >= 40 ? 3.5px : 2.5px;
     property <bool> level-shown: root.has-battery && !root.offline;
     property <float> target: root.level-shown ? Math.clamp(root.percent / 100, 0.0001, 0.9999) : 0;
     property <float> shown: root.target;
@@ -1034,18 +1039,19 @@ export component Ring {
     height: self.size;
     accessible-role: none;
 
+    // A faint track, so the level reads first; a soft disc behind the glyph.
     Rectangle {
         border-radius: root.size / 2;
         border-width: root.stroke;
-        border-color: root.level-shown ? Theme.ring-track : Theme.stroke-layer;
-        background: transparent;
+        border-color: Theme.ring-track;
+        background: Theme.dark ? #FFFFFF08 : #1A1C2208;
     }
     if root.shown > 0: Path {
         width: root.size;
         height: root.size;
         viewbox-width: root.size / 1px;
         viewbox-height: root.size / 1px;
-        stroke: root.level-color;
+        stroke: @linear-gradient(135deg, root.level-color 0%, root.level-color.with-alpha(0.7) 100%);
         stroke-width: root.stroke;
         stroke-line-cap: round;
         fill: transparent;
@@ -1062,28 +1068,70 @@ export component Ring {
             y: root.c - root.r * cos(root.shown * 360deg);
         }
     }
-    Icon {
+    if root.show-percent && root.level-shown: HorizontalLayout {
+        alignment: center;
+        VerticalLayout {
+            alignment: center;
+            HorizontalLayout {
+                spacing: 1px;
+                Text {
+                    text: root.percent;
+                    font-size: root.size * 0.27;
+                    font-weight: 700;
+                    letter-spacing: -0.03 * root.size * 0.27;
+                    color: root.stale ? Theme.text-3 : Theme.text-1;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: "%";
+                    font-size: root.size * 0.12;
+                    font-weight: 600;
+                    color: Theme.text-2;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+    if !(root.show-percent && root.level-shown): Icon {
         source: root.glyph;
-        size: root.big ? 29px : root.base == 40 ? 18px * Theme.ring-scale : 13px * Theme.ring-scale;
+        size: root.hero ? 44px : root.big ? 26px : root.base == 40 ? 16px * Theme.ring-scale : 13px * Theme.ring-scale;
         tint: root.offline ? Theme.text-3 : Theme.text-2;
         x: (root.size - self.width) / 2;
         y: (root.size - self.height) / 2;
     }
-    // The header says "Charging" in words; small rings get a bolt.
-    if root.charging && root.level-shown && !root.stale && root.base == 40: Rectangle {
-        property <length> d: 14px;
+    // The header says "Charging" in words; smaller rings get a green
+    // badge with a bolt at the bottom right.
+    // The hero's badge glows instead of cutting into the backdrop.
+    if root.charging && root.level-shown && !root.stale && root.hero: Rectangle {
+        property <length> d: 32px;
+        x: root.size - self.d - 2px;
+        y: root.size - self.d - 2px;
+        width: self.d;
+        height: self.d;
+        border-radius: self.d / 2;
+        background: Theme.high-contrast ? Theme.text-1 : #30D158;
+        drop-shadow-blur: Theme.high-contrast ? 0 : 14px;
+        drop-shadow-color: #30D15880;
+        Icon {
+            source: Icons.zap;
+            size: 17px;
+            tint: Theme.high-contrast ? Theme.mica : #06210F;
+        }
+    }
+    if root.charging && root.level-shown && !root.stale && !root.big: Rectangle {
+        property <length> d: root.base >= 40 ? 16px : 13px;
         x: root.size - self.d + 3px;
         y: root.size - self.d + 3px;
         width: self.d;
         height: self.d;
         border-radius: self.d / 2;
-        background: Theme.group;
-        border-width: 1px;
-        border-color: Theme.stroke-layer;
+        background: Theme.high-contrast ? Theme.text-1 : #30D158;
+        border-width: 2px;
+        border-color: root.surface;
         Icon {
             source: Icons.zap;
-            size: 10px;
-            tint: Theme.ok-text;
+            size: root.base >= 40 ? 9px : 8px;
+            tint: Theme.high-contrast ? Theme.mica : #06210F;
         }
     }
 }

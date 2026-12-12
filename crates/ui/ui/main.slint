@@ -2,7 +2,7 @@
 
 import { Theme } from "theme.slint";
 import { Icons } from "icons.slint";
-import { HomeCard, SettingData, SectionData, DeviceData, ModuleData, UnknownData, OfferData, PageState, ProfileData, Actions } from "types.slint";
+import { HomeCard, HomeSection, LitZone, SettingData, SectionData, DeviceData, ModuleData, UnknownData, OfferData, PageState, ProfileData, Actions } from "types.slint";
 import { Button, Caption, Chip, Icon, Ring, AppMark, FocusRing, Tip, TipArea, TipBubble } from "controls.slint";
 import { SettingRow, Group } from "rows.slint";
 import { DevicePage, UnknownPage, ModulesPage, SettingsPage, CenterState, PageActions } from "pages.slint";
@@ -43,16 +43,28 @@ component NavItem {
         + (root.count >= 0 ? ", " + root.count : "");
 
     // Devices: 48 px, name over status; pages: 40 px.
-    min-height: (root.is-device && !root.rail ? 48px : 40px) * Theme.text-scale;
+    min-height: (root.rail ? (root.is-device ? 52px : 44px) : root.is-device ? 48px : 40px) * Theme.text-scale;
     vertical-stretch: 0;
     accessible-role: list-item;
     accessible-label: root.spoken;
     accessible-item-selected: root.current;
     accessible-action-default => { root.clicked(); }
 
+    // Rail: the selection is a bar at the left edge in the device's (or the
+    // accent) colour, over a soft square behind the ring or icon.
+    if root.rail && root.current: Rectangle {
+        x: 0;
+        y: parent.height * 0.25;
+        width: 3px;
+        height: parent.height * 0.5;
+        border-radius: 1.5px;
+        background: Theme.has-device-glow ? Theme.glow : Theme.accent;
+    }
     Rectangle {
-        border-radius: Theme.r-nav;
-        background: root.current ? Theme.selected : ta.has-hover ? Theme.hover : transparent;
+        x: root.rail ? (parent.width - self.width) / 2 : 0;
+        width: root.rail ? min(parent.width - 16px, 48px * Theme.text-scale) : parent.width;
+        border-radius: root.rail ? 14px : Theme.r-nav;
+        background: root.current ? (root.rail ? Theme.hover : Theme.selected) : ta.has-hover ? Theme.hover : transparent;
         border-width: Theme.high-contrast && root.current ? 2px : 0;
         border-color: Theme.accent;
         animate background { duration: Theme.fast; }
@@ -66,7 +78,7 @@ component NavItem {
             if root.is-device: VerticalLayout {
                 alignment: center;
                 Ring {
-                    base: 30;
+                    base: root.rail ? 36 : 30;
                     glyph: Icons.for-kind(root.device.kind);
                     has-battery: root.device.has-battery;
                     percent: root.device.percent;
@@ -168,6 +180,126 @@ component NavItem {
     if root.focused: FocusRing { width: 100%; height: 100%; }
 }
 
+// The backdrop's glows, one per lit device, placed by how many there are:
+//   1: top right
+//   2: top right and bottom left (opposite corners)
+//   3: top right, top left, and bottom centre (a triangle)
+//   4+: the four corners (the first four lit devices)
+// Each is a large soft radial; the more there are, the smaller and softer
+// each one, so the whole stays as bright. Nothing lit: the accent, quiet,
+// top right.
+component GlowField {
+    in property <float> strength: 1;
+    property <int> n: min(Theme.glows.length, 4);
+    property <length> big: max(root.width, root.height);
+    property <length> size: root.big * (root.n <= 2 ? 1.3 : root.n == 3 ? 1.1 : 0.95);
+    property <float> each: root.strength * (root.n <= 1 ? 1 : root.n == 2 ? 0.9 : root.n == 3 ? 0.8 : 0.7);
+    pure function gx(i: int) -> float {
+        if root.n == 3 { return i == 0 ? 0.9 : i == 1 ? 0.08 : 0.5; }
+        if root.n >= 4 { return i == 0 ? 0.92 : i == 1 ? 0.08 : i == 2 ? 0.08 : 0.92; }
+        return i == 0 ? 0.88 : 0.08;
+    }
+    pure function gy(i: int) -> float {
+        if root.n == 3 { return i == 2 ? 1.08 : -0.02; }
+        if root.n >= 4 { return i <= 1 ? -0.02 : 1.02; }
+        return i == 0 ? -0.02 : 1.02;
+    }
+    if root.n == 0: Rectangle {
+        width: root.size;
+        height: root.size;
+        x: root.width * 0.88 - self.width / 2;
+        y: -self.height * 0.4;
+        background: @radial-gradient(circle, Theme.accent.with-alpha(0.2 * root.strength) 0%, Theme.accent.with-alpha(0.05 * root.strength) 45%, Theme.accent.with-alpha(0) 68%);
+    }
+    for c[i] in Theme.glows: Rectangle {
+        visible: i < 4;
+        width: root.size;
+        height: root.size;
+        x: root.width * root.gx(i) - self.width / 2;
+        y: root.height * root.gy(i) - self.height / 2;
+        background: @radial-gradient(circle, c.with-alpha(0.42 * root.each) 0%, c.with-alpha(0.22 * root.each) 24%, c.with-alpha(0.06 * root.each) 48%, c.with-alpha(0) 68%);
+    }
+}
+
+// The sidebar's foot: opens it to names and levels, or closes it to the
+// rail. A chevron that points the way it will move.
+component NavToggle {
+    in property <bool> open;
+    callback clicked;
+    height: 36px;
+    accessible-role: button;
+    accessible-label: root.open ? "Collapse sidebar" : "Expand sidebar";
+    accessible-action-default => { root.clicked(); }
+    Rectangle {
+        x: root.open ? 0 : (parent.width - self.width) / 2;
+        width: root.open ? parent.width : 48px;
+        border-radius: root.open ? Theme.r-nav : 14px;
+        background: ta.pressed ? Theme.pressed : ta.has-hover ? Theme.hover : transparent;
+        animate background { duration: Theme.fast; }
+        HorizontalLayout {
+            padding-left: root.open ? 12px : 0;
+            spacing: 12px;
+            alignment: root.open ? start : center;
+            VerticalLayout {
+                alignment: center;
+                Icon {
+                    source: root.open ? Icons.chevron-left : Icons.chevron-right;
+                    size: 16px;
+                    tint: Theme.text-2;
+                }
+            }
+            if root.open: Text {
+                text: "Collapse";
+                color: Theme.text-2;
+                font-size: Theme.fs-caption;
+                vertical-alignment: center;
+            }
+        }
+    }
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+// A Windows 11 caption button (46 × 40), drawn by the app now that the
+// title bar is part of it. Close turns red on hover, like the system's.
+component CaptionButton {
+    in property <string> glyph; // "min" | "max" | "restore" | "close"
+    in property <string> label;
+    callback clicked;
+    width: 46px;
+    height: 40px;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+    property <bool> close: root.glyph == "close";
+    property <color> ink: root.close && ta.has-hover ? #FFFFFF : Theme.text-1;
+    Rectangle {
+        background: !ta.has-hover ? transparent
+            : root.close ? (ta.pressed ? #C42B1CE6 : #C42B1C)
+            : ta.pressed ? Theme.pressed : Theme.hover;
+        animate background { duration: Theme.fast; }
+    }
+    Path {
+        x: (root.width - 10px) / 2;
+        y: (root.height - 10px) / 2;
+        width: 10px;
+        height: 10px;
+        viewbox-width: 10;
+        viewbox-height: 10;
+        stroke: root.ink;
+        stroke-width: 1px;
+        fill: transparent;
+        commands: root.glyph == "min" ? "M0 5.5 L10 5.5"
+            : root.glyph == "max" ? "M0.5 0.5 L9.5 0.5 L9.5 9.5 L0.5 9.5 Z"
+            : root.glyph == "restore" ? "M0.5 2.5 L7.5 2.5 L7.5 9.5 L0.5 9.5 Z M2.5 2.5 L2.5 0.5 L9.5 0.5 L9.5 7.5 L7.5 7.5"
+            : "M0.5 0.5 L9.5 9.5 M9.5 0.5 L0.5 9.5";
+    }
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
 export component MainWindow inherits Window {
     title: "OpenPeriph";
     icon: root.low-battery ? @image-url("../icons/app-mark-low.svg") : @image-url("../icons/app-mark.svg");
@@ -197,6 +329,8 @@ export component MainWindow inherits Window {
     // The device page shows its last read while reading again
     in property <bool> refreshing;
     in property <ProfileData> profile;
+    // The device page hero's zone chips: each lit zone and its colour.
+    in property <[LitZone]> lit-zones;
     // Device page: the keyboard-definition banner
     in property <bool> definition-busy;
     in property <bool> definition-missing;
@@ -215,6 +349,7 @@ export component MainWindow inherits Window {
     in property <bool> has-lighting;
     // Home: one card per device, and the line under the title.
     in property <[HomeCard]> home-cards;
+    in property <[HomeSection]> home-sections;
     in property <string> home-summary;
     in property <[SettingData]> lighting-all;
     in property <[SettingData]> lighting-devices;
@@ -234,14 +369,43 @@ export component MainWindow inherits Window {
     in property <string> version;
     // Pages report navigation through PageActions.go; Rust loads the data.
     callback navigate(string, int);
+    // Windows: the title bar is merged into the app (system.rs ›
+    // merge_title_bar), so the app draws the caption buttons in a 40 px
+    // strip; its left part drags the window.
+    in property <bool> merged-title-bar;
+    in property <bool> zoomed;
+    callback title-minimize();
+    callback title-maximize();
+    callback title-close();
+    property <length> title-h: root.merged-title-bar ? 40px : 0;
 
     property <bool> narrow: root.width < 860px;
+    // Direction C: the sidebar is an icon rail (devices as rings, pages as
+    // icons, names in tooltips).
+    // The sidebar: names and levels (open), or a 68 px rail of rings and
+    // icons. The toggle at its foot switches; narrow windows always rail.
+    in-out property <bool> nav-open: true;
+    callback nav-toggle();
+    property <bool> rail-mode: root.narrow || !root.nav-open;
+    property <length> rail-w: root.rail-mode ? 68px : 232px * min(Theme.text-scale, 1.4);
     // The page column's width (DESIGN.md: max 680, padding 32 / 20 narrow).
     // The page column (mockups: max 680 with 40 px padding, so 600 of content).
-    property <length> column: min((root.page == "keymap" || root.page == "macros" || root.page == "home" ? 716px : 600px) * max(1, Theme.text-scale * 0.8),
-        root.width - (root.narrow ? 64px : Theme.w-sidebar) - (root.narrow ? 40px : 80px) - 4px);
-    changed column => { Theme.row-width = self.column - 2px; }
-    init => { Theme.row-width = self.column - 2px; }
+    // Home grows with the window (up to three columns of cards).
+    // The width the page could use.
+    property <length> avail: root.width - root.rail-w - (root.narrow ? 40px : 80px) - 4px;
+    // Device pages in a wide window put their sections in two columns, so
+    // a wide window has no empty sides (each column a normal page width).
+    property <bool> device-two-col: root.page == "device" && root.avail >= 1120px * max(1, Theme.text-scale * 0.8);
+    property <length> column: min((root.page == "home" ? 1560px
+            : root.device-two-col ? 1320px
+            : root.page == "keymap" || root.page == "macros" ? 716px : 600px) * max(1, Theme.text-scale * 0.8),
+        root.avail);
+    property <length> row-w: root.device-two-col ? (root.column - Theme.gap-section) / 2 - 2px : root.column - 2px;
+    changed row-w => { Theme.row-width = self.row-w; }
+    init => { Theme.row-width = self.row-w; }
+    // The device page's tabs (tabs.rs) and the open one.
+    in property <[string]> device-tabs;
+    in-out property <string> device-tab;
     // Sidebar entries: devices, lighting (if any), unknown (if any),
     // modules, settings.
     property <int> nav-lighting: root.has-lighting ? 1 : 0;
@@ -308,40 +472,28 @@ export component MainWindow inherits Window {
             }
             reject
         }
-        // Glass: the backdrop behind see-through surfaces. A glow in the
-        // shown device's light colour (Theme.glow) at the top right and a
-        // fainter accent one at the bottom left. The only decoration in the
-        // app, and it carries meaning (design/rules › Two looks).
-        if Theme.glass: Rectangle {
+        // Lit by your gear: one glow per lit device, arranged by how many
+        // there are (GlowField). Glass shows it through its panels; Clear
+        // keeps a faint wash at the top of the page. Nothing lit: the
+        // accent, quieter. The only decoration in the app, and it carries
+        // meaning.
+        if !Theme.high-contrast: Rectangle {
             x: 0;
             y: 0;
             width: root.width;
             height: root.height;
             clip: true;
-            // The device's light colour, behind the page header.
-            Rectangle {
-                width: 900px;
-                height: 900px;
-                x: root.width * 0.62 - self.width / 2;
-                y: root.height * 0.30 - self.height / 2;
-                background: @radial-gradient(circle, Theme.glow.with-alpha(Theme.dark ? 0.32 : 0.24) 0%, Theme.glow.with-alpha(Theme.dark ? 0.12 : 0.08) 35%, Theme.glow.with-alpha(0) 70%);
-                animate background { duration: Theme.slow; }
+            GlowField {
+                width: root.width;
+                height: root.height;
+                strength: (Theme.glass ? 1 : 0.45) * (Theme.dark ? 1 : 0.8);
             }
-            // The accent, bottom left.
+            // A soft vignette at the bottom, so the light reads as coming
+            // from the gear above rather than a flat tint.
             Rectangle {
-                width: 760px;
-                height: 760px;
-                x: root.width * 0.12 - self.width / 2;
-                y: root.height - self.height / 2;
-                background: @radial-gradient(circle, Theme.accent.with-alpha(Theme.dark ? 0.27 : 0.18) 0%, Theme.accent.with-alpha(0) 70%);
-            }
-            // A warm corner, bottom right.
-            Rectangle {
-                width: 600px;
-                height: 600px;
-                x: root.width - self.width / 2;
-                y: root.height - self.height / 2;
-                background: @radial-gradient(circle, #FF9F0A.with-alpha(Theme.dark ? 0.13 : 0.10) 0%, #FF9F0A00 70%);
+                y: root.height * 0.55;
+                height: root.height * 0.45;
+                background: @linear-gradient(180deg, Theme.mica.with-alpha(0) 0%, Theme.mica.with-alpha((Theme.dark ? 0.55 : 0.35) * (Theme.glows.length >= 2 ? 0.4 : 1)) 100%);
             }
         }
         // The mouse's back button, anywhere a control doesn't take it.
@@ -361,7 +513,7 @@ export component MainWindow inherits Window {
             height: parent.height;
             // ---------- Sidebar ----------
             sidebar := FocusScope {
-                width: root.narrow ? 64px : Theme.w-sidebar;
+                width: root.rail-w;
                 accessible-role: navigation;
                 accessible-label: "Devices and app";
                 focus-gained(reason) => {
@@ -376,20 +528,16 @@ export component MainWindow inherits Window {
                     if (e.text == "\n" || e.text == " ") { root.open-nav(root.nav-focus); return accept; }
                     reject
                 }
-                // Glass: the sidebar floats as a see-through panel, inset
-                // from the window edge.
-                if Theme.glass: Rectangle {
-                    x: 10px;
-                    y: 10px;
-                    width: parent.width - 12px;
-                    height: parent.height - 20px;
-                    border-radius: 22px;
-                    background: Theme.glass-panel;
-                    border-width: 1px;
-                    border-color: @linear-gradient(180deg, Theme.glass-highlight 0%, Theme.glass-rim 12%, Theme.glass-rim 100%);
-                    drop-shadow-color: Theme.glass-shadow;
-                    drop-shadow-blur: 34px;
-                    drop-shadow-offset-y: 14px;
+                // The rail: a darker band down the left edge, over the lit
+                // background.
+                Rectangle {
+                    background: Theme.high-contrast ? Theme.mica : Theme.dark ? #0000003D : #FFFFFF73;
+                    border-width: 0;
+                    Rectangle {
+                        x: parent.width - 1px;
+                        width: 1px;
+                        background: Theme.dark ? #FFFFFF0A : #1A1C220F;
+                    }
                 }
                 VerticalLayout {
                     // Positioned, so the sidebar's width (narrow or not) never
@@ -398,15 +546,35 @@ export component MainWindow inherits Window {
                     y: 0;
                     width: parent.width;
                     height: parent.height;
-                    padding-left: (root.narrow ? 6px : 12px) + (Theme.glass ? 6px : 0);
-                    padding-right: (root.narrow ? 6px : 12px) + (Theme.glass ? 4px : 0);
-                    padding-top: Theme.glass ? 18px : 8px;
-                    padding-bottom: Theme.glass ? 22px : 12px;
+                    padding-left: root.rail-mode ? 0 : 10px;
+                    padding-right: root.rail-mode ? 0 : 10px;
+                    padding-top: 0;
+                    padding-bottom: 12px;
                     spacing: 2px;
+                    // The app mark, in the title bar's row (with the name
+                    // when the sidebar is open).
+                    HorizontalLayout {
+                        height: 52px;
+                        alignment: root.rail-mode ? center : start;
+                        padding-left: root.rail-mode ? 0 : 12px;
+                        spacing: 10px;
+                        VerticalLayout {
+                            alignment: center;
+                            AppMark { size: 20px; low: root.low-battery; }
+                        }
+                        if !root.rail-mode: Text {
+                            text: "OpenPeriph";
+                            color: Theme.text-1;
+                            font-size: Theme.fs-body;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                            accessible-role: none;
+                        }
+                    }
                     // Home: every device at a glance, the landing page.
                     NavItem {
                         icon: Icons.house;
-                        rail: root.narrow;
+                        rail: root.rail-mode;
                         name: "Home";
                         current: root.page == "home";
                         focused: sidebar.has-focus && root.nav-kb && root.nav-focus == 0;
@@ -415,7 +583,7 @@ export component MainWindow inherits Window {
                             root.go("home", 0);
                         }
                     }
-                    if !root.narrow: HorizontalLayout {
+                    if !root.rail-mode: HorizontalLayout {
                         padding-left: 10px;
                         padding-top: 14px;
                         padding-bottom: 6px;
@@ -427,8 +595,8 @@ export component MainWindow inherits Window {
                             accessible-role: none;
                         }
                     }
-                    if root.narrow: Rectangle { height: 8px; }
-                    if root.devices.length == 0 && !root.narrow: HorizontalLayout {
+                    Rectangle { height: 6px; }
+                    if !root.rail-mode && root.devices.length == 0: HorizontalLayout {
                         padding-left: 10px;
                         height: 40px;
                         Text {
@@ -438,26 +606,38 @@ export component MainWindow inherits Window {
                             vertical-alignment: center;
                         }
                     }
-                    for d[i] in root.devices: NavItem {
-                        is-device: true;
-                        device: d;
-                        rail: root.narrow;
-                        name: d.short;
-                        full: d.name;
-                        meta: d.offline ? "Off"
-                            : d.has-battery ? d.percent + " %" + (d.charging ? " · Charging" : d.percent <= root.crit-at ? " · Low" : "")
-                            : d.kind;
-                        current: root.device-page && root.current == i;
-                        focused: sidebar.has-focus && root.nav-kb && root.nav-focus == i + 1;
-                        crit-at: root.crit-at;
-                        clicked => {
-                            root.nav-kb = false;
-                            root.go("device", i);
+                    // The devices scroll when the window is too short for
+                    // all of them; the pages below stay put.
+                    Flickable {
+                        vertical-stretch: 1;
+                        min-height: 52px;
+                        content-height: dev-list.preferred-height;
+                        dev-list := VerticalLayout {
+                            width: parent.width;
+                            alignment: start;
+                            spacing: 2px;
+                            for d[i] in root.devices: NavItem {
+                                is-device: true;
+                                device: d;
+                                rail: root.rail-mode;
+                                name: d.short;
+                                full: d.name;
+                                meta: d.offline ? "Off"
+                                    : d.has-battery ? d.percent + " %" + (d.charging ? " · Charging" : d.percent <= root.crit-at ? " · Low" : "")
+                                    : d.kind;
+                                current: root.device-page && root.current == i;
+                                focused: sidebar.has-focus && root.nav-kb && root.nav-focus == i + 1;
+                                crit-at: root.crit-at;
+                                clicked => {
+                                    root.nav-kb = false;
+                                    root.go("device", i);
+                                }
+                            }
                         }
                     }
                     if root.has-lighting: NavItem {
                         icon: Icons.lightbulb;
-                        rail: root.narrow;
+                        rail: root.rail-mode;
                         name: "Lighting";
                         current: root.page == "lighting";
                         focused: sidebar.has-focus && root.nav-kb && root.nav-focus == root.devices.length + 1;
@@ -468,7 +648,7 @@ export component MainWindow inherits Window {
                     }
                     if root.unknown.length > 0: NavItem {
                         icon: Icons.cpu;
-                        rail: root.narrow;
+                        rail: root.rail-mode;
                         name: "Other devices";
                         count: root.unknown.length;
                         current: root.page == "unknown";
@@ -478,10 +658,9 @@ export component MainWindow inherits Window {
                             root.go("unknown", 0);
                         }
                     }
-                    Rectangle { vertical-stretch: 1; }
                     NavItem {
                         icon: Icons.package;
-                        rail: root.narrow;
+                        rail: root.rail-mode;
                         name: "Modules";
                         current: root.page == "modules";
                         focused: sidebar.has-focus && root.nav-kb && root.nav-focus == root.nav-count - 2;
@@ -492,7 +671,7 @@ export component MainWindow inherits Window {
                     }
                     NavItem {
                         icon: Icons.settings-2;
-                        rail: root.narrow;
+                        rail: root.rail-mode;
                         name: "Settings";
                         meta: root.update-version != "" ? "Update" : "";
                         current: root.page == "settings";
@@ -501,6 +680,12 @@ export component MainWindow inherits Window {
                             root.nav-kb = false;
                             root.go("settings", 0);
                         }
+                    }
+                    // Open or close the sidebar (not when the window is too
+                    // narrow for it to open).
+                    if !root.narrow: NavToggle {
+                        open: root.nav-open;
+                        clicked => { root.nav-toggle(); }
                     }
                 }
             }
@@ -511,15 +696,24 @@ export component MainWindow inherits Window {
                 // Stroke on top and left only: the right and bottom edges sit outside the window.
                 content := Rectangle {
                     x: 0;
-                    y: 0;
+                    y: root.title-h;
                     width: parent.width + 2px;
-                    height: parent.height + 2px;
+                    height: parent.height - root.title-h + 2px;
                     background: Theme.layer;
                     border-width: Theme.glass ? 0 : 1px;
                     border-color: Theme.stroke-layer;
                     border-top-left-radius: Theme.r-window;
                     clip: true;
                     accessible-role: none;
+
+                    // Clear: the same glows, faint, over the solid page.
+                    if !Theme.glass && Theme.glows.length > 0 && !Theme.high-contrast: GlowField {
+                        x: -root.rail-w;
+                        y: -root.title-h;
+                        width: root.width;
+                        height: root.height;
+                        strength: Theme.dark ? 0.32 : 0.22;
+                    }
 
                     scroller := Flickable {
                         x: 1px;
@@ -569,6 +763,10 @@ export component MainWindow inherits Window {
                                         state: root.page-state;
                                         about: root.about;
                                         profile: root.profile;
+                                        lit-zones: root.lit-zones;
+                                        tabs: root.narrow ? [] : root.device-tabs;
+                                        tab <=> root.device-tab;
+                                        two-col: root.device-two-col;
                                         crit-at: root.crit-at;
                                         definition-busy: root.definition-busy;
                                         definition-missing: root.definition-missing;
@@ -576,6 +774,7 @@ export component MainWindow inherits Window {
                                     }
                                     if root.service == "ok" && root.page == "home" && root.devices.length > 0: HomePage {
                                         cards: root.home-cards;
+                                        sections: root.home-sections;
                                         summary: root.home-summary;
                                         crit-at: root.crit-at;
                                         open(i) => { root.go("device", i); }
@@ -590,8 +789,10 @@ export component MainWindow inherits Window {
                                     if root.service == "ok" && root.page == "unknown" && root.current < root.unknown.length: UnknownPage {
                                         device: root.unknown[root.current];
                                         identification: root.unknown-sections;
-                                        others: root.unknown-others;
+                                        all: root.unknown;
+                                        selected: root.current;
                                         offer: root.unknown-offer;
+                                        pick(i) => { root.go("unknown", i); }
                                     }
                                     if root.service == "ok" && root.page == "lighting": LightingPage {
                                         all: root.lighting-all;
@@ -650,6 +851,38 @@ export component MainWindow inherits Window {
                         }
                     }
                 }
+            }
+        }
+        // The merged title bar: the app's name (in the sidebar when it's
+        // open) and the caption buttons.
+        if root.merged-title-bar && root.rail-mode: Text {
+            x: root.rail-w + 16px;
+            y: (root.title-h - self.height) / 2;
+            text: "OpenPeriph";
+            color: Theme.text-3;
+            font-size: Theme.fs-caption;
+            font-weight: 600;
+            accessible-role: none;
+        }
+        if root.merged-title-bar: HorizontalLayout {
+            width: 3 * 46px;
+            x: root.width - self.width;
+            y: 0;
+            height: root.title-h;
+            CaptionButton {
+                glyph: "min";
+                label: "Minimise";
+                clicked => { root.title-minimize(); }
+            }
+            CaptionButton {
+                glyph: root.zoomed ? "restore" : "max";
+                label: root.zoomed ? "Restore" : "Maximise";
+                clicked => { root.title-maximize(); }
+            }
+            CaptionButton {
+                glyph: "close";
+                label: "Close";
+                clicked => { root.title-close(); }
             }
         }
     }

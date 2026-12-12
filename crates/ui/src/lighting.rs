@@ -83,6 +83,15 @@ pub fn glow(states: &[SettingState]) -> Option<[u8; 3]> {
     zones(states).iter().find_map(|z| glow_of(&z.parts))
 }
 
+/// The lit zones with their colours (the hero's chips and the backdrop's
+/// glows), in section order.
+pub fn lit_zones(states: &[SettingState]) -> Vec<(String, [u8; 3])> {
+    zones(states)
+        .iter()
+        .filter_map(|z| glow_of(&z.parts).map(|c| (z.section.to_string(), c)))
+        .collect()
+}
+
 /// One zone's colour, unless its effect is Off.
 fn glow_of(parts: &[(LightingRole, &SettingState)]) -> Option<[u8; 3]> {
     let off = parts.iter().any(|(role, st)| {
@@ -370,6 +379,7 @@ pub fn combine(
         zones_open: rs.advanced.get(&device.id).copied().unwrap_or(mixed),
         zones_mixed: mixed,
         zones_summary: ss(summary(&names)),
+        ..Default::default()
     };
     out.insert(at.unwrap_or(out.len()), lighting);
     out

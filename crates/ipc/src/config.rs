@@ -23,6 +23,9 @@ pub struct Config {
     /// The window's look: Clear (solid surfaces) or Glass (see-through
     /// sidebar and groups over a glow in the device's light colour).
     pub look: LookChoice,
+    /// The window's sidebar shows names and levels (true) or only the
+    /// rail of rings and icons.
+    pub sidebar_open: bool,
     /// How alerts appear: the on-screen overlay or a Windows notification.
     pub alert_style: AlertStyle,
     /// Show the overlay when a device changes a setting itself (DPI button).
@@ -71,6 +74,7 @@ impl Default for Config {
             theme: ThemeChoice::System,
             accent: AccentChoice::OpenPeriph,
             look: LookChoice::Clear,
+            sidebar_open: true,
             alert_style: AlertStyle::OnScreen,
             show_device_changes: true,
             check_updates: false,

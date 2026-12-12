@@ -44,6 +44,13 @@ export global Theme {
     in property <bool> has-device-glow;
     in property <color> device-glow;
     out property <color> glow: has-device-glow ? device-glow : accent;
+    // The backdrop: each lit device's colour (keyboards, mice, headsets,
+    // then the rest), whatever page is shown. Laid out by how many there
+    // are (main.slint › GlowField).
+    in property <[color]> glows;
+    // A second lit zone's colour, when it differs from the first.
+    in property <bool> has-device-glow-2;
+    in property <color> device-glow-2;
     out property <bool> glass: look-glass && !high-contrast;
 
     // ---------- Surfaces ----------
@@ -86,7 +93,7 @@ export global Theme {
     // Slider track (6 px) and the capsule thumb.
     out property <color> track: high-contrast ? hc-gray-text : glass ? (dark ? #FFFFFF29 : #1A1C221F) : dark ? #4A4E5A : #D5D9E3;
     out property <color> thumb: high-contrast ? hc-canvas-text : #F4F5F8;
-    out property <color> ring-track: high-contrast ? hc-gray-text : glass ? (dark ? #FFFFFF24 : #1A1C221A) : dark ? #3B3F4A : #DADDE6;
+    out property <color> ring-track: high-contrast ? hc-gray-text : dark ? #FFFFFF17 : #1A1C2214;
     // Switches: green when on, as on Apple platforms.
     out property <color> switch-on: high-contrast ? hc-highlight : dark ? #30D158 : #34C759;
     out property <color> switch-off: high-contrast ? hc-canvas : glass ? (dark ? #FFFFFF2E : #1A1C2224) : dark ? #454956 : #D5D9E3;
