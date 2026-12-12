@@ -35,7 +35,11 @@ const STATUS_TIMEOUT: u8 = 0x04;
 const STATUS_UNSUPPORTED: u8 = 0x05;
 
 /// Store settings in the device's working memory (survives until power off).
+/// For DPI and stages this byte is really the on-board profile id, and 1 is
+/// the factory profile; see [`Mouse::profile`].
 const VARSTORE: u8 = 0x01;
+/// The most on-board profiles a Razer mouse keeps.
+const MAX_PROFILES: u8 = 5;
 
 struct Model {
     product_id: u16,
@@ -150,8 +154,8 @@ impl Stages {
         })
     }
 
-    fn args(&self) -> Vec<u8> {
-        let mut out = vec![VARSTORE, self.current, self.count];
+    fn args(&self, profile: u8) -> Vec<u8> {
+        let mut out = vec![profile, self.current, self.count];
         for (i, d) in self.dpi.iter().take(self.count as usize).enumerate() {
             let [hi, lo] = d.to_be_bytes();
             out.extend_from_slice(&[i as u8 + 1, hi, lo, hi, lo, 0, 0]);
@@ -239,6 +243,8 @@ impl Module for RazerModule {
                 delay: self.delay,
                 colors: HashMap::new(),
                 stages: STAGE_DEFAULTS,
+                profile: None,
+                profiles_supported: true,
             }));
         }
         Ok(out)
@@ -257,6 +263,10 @@ struct Mouse {
     colors: HashMap<u8, [u8; 3]>,
     /// Last known DPI of every stage, also those past the mouse's count.
     stages: [u16; MAX_STAGES],
+    /// The active on-board profile, as last read (see [`Mouse::profile`]).
+    profile: Option<u8>,
+    /// False once the mouse said it has no profile command.
+    profiles_supported: bool,
 }
 
 /// Build a request; `buf[0]` is the (unused) report id.
@@ -307,20 +317,60 @@ impl Mouse {
         bail!("mouse stayed busy")
     }
 
+    /// The active on-board profile (command 0x05/0x84), read again.
+    ///
+    /// DPI and the stages live in a table per on-board profile, picked by
+    /// the first argument of 0x04/0x85, 0x04/0x86, 0x04/0x05 and 0x04/0x06.
+    /// Profile 1 is the factory one; Synapse adds more (the dev machine's Basilisk
+    /// has 1 and 2) and the mouse's profile button switches between them.
+    /// Writing profile 1 while profile 2 is active changes nothing you can
+    /// feel, so every DPI command names the active profile. Lighting is
+    /// device-wide and keeps [`VARSTORE`]. Mice without the command, or
+    /// with an answer outside 1..=5, use profile 1 as before.
+    fn refresh_profile(&mut self) -> u8 {
+        let mut id = VARSTORE;
+        if self.profiles_supported {
+            match self.command(0x05, 0x84, 0x01, &[]) {
+                Ok(a) if (1..=MAX_PROFILES).contains(&a[0]) => id = a[0],
+                Ok(_) => {}
+                Err(e) if e.to_string().contains("not supported") => {
+                    self.profiles_supported = false
+                }
+                // Asleep or busy: keep the last one we knew.
+                Err(_) => id = self.profile.unwrap_or(VARSTORE),
+            }
+        }
+        self.profile = Some(id);
+        id
+    }
+
+    /// The active profile as last read; read it if it never was. The DPI
+    /// is polled while you're busy, so it reuses the profile that the
+    /// stage read (polled with it) refreshed.
+    fn profile(&mut self) -> u8 {
+        match self.profile {
+            Some(p) => p,
+            None => self.refresh_profile(),
+        }
+    }
+
     fn dpi(&mut self) -> Result<u16> {
-        let a = self.command(0x04, 0x85, 0x07, &[VARSTORE])?;
+        let p = self.profile();
+        let a = self.command(0x04, 0x85, 0x07, &[p])?;
         Ok(u16::from_be_bytes([a[1], a[2]]))
     }
 
     fn read_stages(&mut self) -> Result<Stages> {
-        let a = self.command(0x04, 0x86, 0x26, &[VARSTORE])?;
+        let p = self.refresh_profile();
+        let a = self.command(0x04, 0x86, 0x26, &[p])?;
         let s = Stages::parse(&a, self.stages)?;
         self.stages = s.dpi;
         Ok(s)
     }
 
     fn write_stages(&mut self, s: &Stages) -> Result<()> {
-        self.command(0x04, 0x06, 0x26, &s.args())?;
+        let p = self.profile();
+        self.command(0x04, 0x06, 0x26, &s.args(p))?;
         self.stages = s.dpi;
         Ok(())
     }
@@ -340,7 +390,8 @@ impl Mouse {
 
     fn write_dpi(&mut self, dpi: u16) -> Result<()> {
         let [hi, lo] = dpi.to_be_bytes();
-        self.command(0x04, 0x05, 0x07, &[VARSTORE, hi, lo, hi, lo, 0, 0])?;
+        let p = self.profile();
+        self.command(0x04, 0x05, 0x07, &[p, hi, lo, hi, lo, 0, 0])?;
         Ok(())
     }
 
@@ -475,28 +526,16 @@ impl Device for Mouse {
             .lights
             .iter()
             .flat_map(|l| lighting::settings(l.zone, &offered, true));
-        let mut all = vec![
-            SettingDescriptor::new(
-                "dpi",
-                "DPI",
-                SettingKind::Range {
-                    min: 100,
-                    max: self.model.dpi_max,
-                    step: 50,
-                },
-            )
-            .section("Sensor")
-            .unit("DPI")
-            .describe("Pointer speed of the sensor")
-            .icon("gauge"),
-            SettingDescriptor::new(
-                "dpi_stages",
-                "DPI stages",
-                SettingKind::Choice(STAGE_NAMES.iter().map(|n| n.to_string()).collect()),
-            )
-            .section("Sensor")
-            .describe("The DPI button steps through these"),
-        ];
+        // Profiles are put back in this order, and a current stage write
+        // moves the DPI to that stage's: so DPI comes after the stages here,
+        // and `order` still shows it first in the window.
+        let mut all = vec![SettingDescriptor::new(
+            "dpi_stages",
+            "DPI stages",
+            SettingKind::Choice(STAGE_NAMES.iter().map(|n| n.to_string()).collect()),
+        )
+        .section("Sensor")
+        .describe("The DPI button steps through these")];
         for (i, (id, label)) in STAGE_IDS.iter().zip(STAGE_LABELS).enumerate() {
             let mut s = SettingDescriptor::new(
                 id,
@@ -523,6 +562,20 @@ impl Device for Mouse {
             )
             .section("Sensor")
             .describe("Sets DPI to that stage, like pressing the DPI button"),
+            SettingDescriptor::new(
+                "dpi",
+                "DPI",
+                SettingKind::Range {
+                    min: 100,
+                    max: self.model.dpi_max,
+                    step: 50,
+                },
+            )
+            .section("Sensor")
+            .order(-1)
+            .unit("DPI")
+            .describe("Pointer speed of the sensor")
+            .icon("gauge"),
             SettingDescriptor::new(
                 "polling_rate",
                 "Polling rate",
@@ -569,6 +622,7 @@ impl Device for Mouse {
         }
         match (id, value) {
             ("dpi", Value::Int(v)) => {
+                self.refresh_profile();
                 self.write_dpi(v.clamp(100, self.model.dpi_max) as u16)?;
             }
             ("dpi_stages", v) => {
@@ -666,7 +720,9 @@ mod tests {
     fn real_capture() {
         // Recorded with `openperiph capture 1532:00ab` on the dev machine
         // (2026-12-03, with lighting).
-        let mut m = mouse(include_str!("../fixtures/basilisk-v3-pro.txt"));
+        let mut m = mouse(&with_profile_reads(include_str!(
+            "../fixtures/basilisk-v3-pro.txt"
+        )));
         assert_eq!(
             m.battery().unwrap(),
             Some(Battery {
@@ -731,15 +787,10 @@ mod tests {
     #[test]
     fn dpi_and_polling_rate() {
         let mut m = mouse(&format!(
-            "{}{}{}{}{}",
-            exchange(
-                0x04,
-                0x85,
-                0x07,
-                &[VARSTORE],
-                STATUS_OK,
-                &[VARSTORE, 0x06, 0x40, 0x06, 0x40]
-            ),
+            "{}{}{}{}{}{}{}",
+            profile_reply(1),
+            dpi_reply(1600),
+            profile_reply(1),
             exchange(
                 0x04,
                 0x05,
@@ -770,12 +821,18 @@ mod tests {
     fn real_capture_with_dpi_stages() {
         // `openperiph capture 1532:00ab` (2026-12-09): five stages, the
         // third current, while DPI was set to 2200 from OpenPeriph. The
-        // first stage read answers busy once.
-        let mut m = mouse(include_str!("../fixtures/basilisk-v3-pro-stages.txt"));
+        // first stage read answers busy once. Captured when DPI was the
+        // first setting, so it is read first here too.
+        let mut m = mouse(&with_profile_reads(include_str!(
+            "../fixtures/basilisk-v3-pro-stages.txt"
+        )));
         m.battery().unwrap();
-        for s in m.settings() {
-            let v = m.get(s.id).unwrap();
-            let want = match s.id {
+        let mut ids: Vec<_> = m.settings().iter().map(|s| s.id).collect();
+        ids.retain(|id| *id != "dpi");
+        ids.insert(0, "dpi");
+        for id in ids {
+            let v = m.get(id).unwrap();
+            let want = match id {
                 "dpi" => Value::Int(2200),
                 "dpi_stages" => Value::Text("5".into()),
                 "dpi_stage" => Value::Text("3".into()),
@@ -786,24 +843,35 @@ mod tests {
                 "dpi_stage_5" => Value::Int(2200),
                 _ => continue,
             };
-            assert_eq!(v, want, "{}", s.id);
+            assert_eq!(v, want, "{id}");
         }
     }
 
-    /// The stage read's answer: current stage, then the stages in use.
-    fn stages_reply(current: u8, dpi: &[u16]) -> String {
-        exchange(
-            0x04,
-            0x86,
-            0x26,
-            &[VARSTORE],
-            STATUS_OK,
-            &stage_bytes(current, dpi),
-        )
+    /// The active profile read (0x05/0x84) answering `p`.
+    fn profile_reply(p: u8) -> String {
+        exchange(0x05, 0x84, 0x01, &[], STATUS_OK, &[p])
     }
 
-    fn stage_bytes(current: u8, dpi: &[u16]) -> Vec<u8> {
-        let mut a = vec![VARSTORE, current, dpi.len() as u8];
+    /// The stage read's answer in profile 1, after the profile read that
+    /// comes before every stage read: current stage, then the stages in use.
+    fn stages_reply(current: u8, dpi: &[u16]) -> String {
+        stages_reply_in(1, current, dpi)
+    }
+
+    fn stages_reply_in(p: u8, current: u8, dpi: &[u16]) -> String {
+        profile_reply(p)
+            + &exchange(
+                0x04,
+                0x86,
+                0x26,
+                &[p],
+                STATUS_OK,
+                &stage_bytes(p, current, dpi),
+            )
+    }
+
+    fn stage_bytes(p: u8, current: u8, dpi: &[u16]) -> Vec<u8> {
+        let mut a = vec![p, current, dpi.len() as u8];
         for (i, d) in dpi.iter().enumerate() {
             let [hi, lo] = d.to_be_bytes();
             a.extend_from_slice(&[i as u8 + 1, hi, lo, hi, lo, 0, 0]);
@@ -812,31 +880,100 @@ mod tests {
     }
 
     fn stages_write(current: u8, dpi: &[u16]) -> String {
-        exchange(0x04, 0x06, 0x26, &stage_bytes(current, dpi), STATUS_OK, &[])
+        stages_write_in(1, current, dpi)
     }
 
-    fn dpi_reply(dpi: u16) -> String {
-        let [hi, lo] = dpi.to_be_bytes();
+    fn stages_write_in(p: u8, current: u8, dpi: &[u16]) -> String {
         exchange(
             0x04,
-            0x85,
-            0x07,
-            &[VARSTORE],
-            STATUS_OK,
-            &[VARSTORE, hi, lo, hi, lo],
-        )
-    }
-
-    fn dpi_write(dpi: u16) -> String {
-        let [hi, lo] = dpi.to_be_bytes();
-        exchange(
-            0x04,
-            0x05,
-            0x07,
-            &[VARSTORE, hi, lo, hi, lo, 0, 0],
+            0x06,
+            0x26,
+            &stage_bytes(p, current, dpi),
             STATUS_OK,
             &[],
         )
+    }
+
+    fn dpi_reply(dpi: u16) -> String {
+        dpi_reply_in(1, dpi)
+    }
+
+    fn dpi_reply_in(p: u8, dpi: u16) -> String {
+        let [hi, lo] = dpi.to_be_bytes();
+        exchange(0x04, 0x85, 0x07, &[p], STATUS_OK, &[p, hi, lo, hi, lo])
+    }
+
+    fn dpi_write(dpi: u16) -> String {
+        dpi_write_in(1, dpi)
+    }
+
+    fn dpi_write_in(p: u8, dpi: u16) -> String {
+        let [hi, lo] = dpi.to_be_bytes();
+        exchange(0x04, 0x05, 0x07, &[p, hi, lo, hi, lo, 0, 0], STATUS_OK, &[])
+    }
+
+    /// A capture made before the module read the active profile, with the
+    /// profile reads it makes now (answering profile 1) put in: before
+    /// every stage read, and before the first DPI command if no stage read
+    /// came first.
+    fn with_profile_reads(capture: &str) -> String {
+        let profile = profile_reply(1);
+        let mut known = false;
+        let mut out = String::new();
+        for line in capture.lines() {
+            let t: Vec<&str> = line.split_whitespace().collect();
+            let dpi_command = t.first() == Some(&"W") && t.len() > 9 && t[8] == "04";
+            if dpi_command && (t[9] == "86" || (!known && matches!(t[9], "85" | "05" | "06"))) {
+                out += &profile;
+                known = true;
+            }
+            out += line;
+            out.push('\n');
+        }
+        out
+    }
+
+    #[test]
+    fn dpi_commands_name_the_active_profile() {
+        // Synapse left profile 2 active: reads and writes go to its table,
+        // not the factory profile 1.
+        let mut m = mouse(
+            &[
+                stages_reply_in(2, 1, &[400, 800]),
+                dpi_reply_in(2, 400),
+                stages_write_in(2, 1, &[400, 900]),
+                dpi_reply_in(2, 400),
+                profile_reply(2),
+                dpi_write_in(2, 1200),
+                dpi_reply_in(2, 1200),
+            ]
+            .concat(),
+        );
+        m.set("dpi_stage_2", Value::Int(900)).unwrap();
+        m.set("dpi", Value::Int(1200)).unwrap();
+        assert_eq!(m.get("dpi").unwrap(), Value::Int(1200));
+    }
+
+    #[test]
+    fn mice_without_profiles_use_profile_1_and_stop_asking() {
+        let mut m = mouse(
+            &[
+                exchange(0x05, 0x84, 0x01, &[], STATUS_UNSUPPORTED, &[]),
+                dpi_reply(800),
+                // No second profile read before the stage read.
+                exchange(
+                    0x04,
+                    0x86,
+                    0x26,
+                    &[1],
+                    STATUS_OK,
+                    &stage_bytes(1, 1, &[800]),
+                ),
+            ]
+            .concat(),
+        );
+        assert_eq!(m.get("dpi").unwrap(), Value::Int(800));
+        assert_eq!(m.get("dpi_stage_1").unwrap(), Value::Int(800));
     }
 
     #[test]
@@ -901,6 +1038,21 @@ mod tests {
     }
 
     #[test]
+    fn a_profile_puts_dpi_back_after_the_current_stage() {
+        // Picking a stage moves the DPI, so a profile's own DPI must be
+        // written after it; the window still shows DPI first.
+        let m = mouse("");
+        let all = m.settings();
+        let at = |id: &str| all.iter().position(|s| s.id == id).unwrap();
+        assert!(at("dpi") > at("dpi_stage"));
+        let sensor: Vec<_> = all.iter().filter(|s| s.section == "Sensor").collect();
+        let min = sensor.iter().map(|s| s.order).min().unwrap();
+        let first: Vec<_> = sensor.iter().filter(|s| s.order == min).collect();
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].id, "dpi");
+    }
+
+    #[test]
     fn a_current_stage_past_the_count_is_refused() {
         let mut m = mouse(&stages_reply(1, &[400, 800]));
         let err = m.set("dpi_stage", Value::Text("4".into())).unwrap_err();
@@ -925,7 +1077,6 @@ mod tests {
         assert_eq!(
             ids,
             [
-                "dpi",
                 "dpi_stages",
                 "dpi_stage_1",
                 "dpi_stage_2",
@@ -933,6 +1084,7 @@ mod tests {
                 "dpi_stage_4",
                 "dpi_stage_5",
                 "dpi_stage",
+                "dpi",
                 "polling_rate",
                 "logo_effect",
                 "logo_color",
