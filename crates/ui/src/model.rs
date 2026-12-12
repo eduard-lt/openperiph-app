@@ -289,6 +289,8 @@ pub fn sections(
                 .collect();
             items.sort_by_key(|s| s.setting.order);
             let write_only = items.iter().any(|s| s.setting.write_only);
+            let mut out = SectionData::default();
+            let items = crate::buttons::take(&device.id, items, enabled, rs, &mut out);
             let (more, main): (Vec<_>, Vec<_>) = items.into_iter().partition(|s| s.setting.advanced);
             let to_rows = |v: Vec<&SettingState>| {
                 rows(v.into_iter().map(|s| setting_data(&device.id, s, enabled, rs)).collect())
@@ -305,7 +307,7 @@ pub fn sections(
                 } else {
                     ss("")
                 },
-                ..Default::default()
+                ..out
             }
         })
         .collect();

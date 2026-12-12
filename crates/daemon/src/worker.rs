@@ -389,14 +389,24 @@ impl Loop {
     fn execute(&mut self, cmd: Command) {
         match cmd {
             Command::Settings(reply) => {
+                let ids: Vec<&'static str> = self.device.settings().iter().map(|d| d.id).collect();
+                let mut values: Vec<_> = ids
+                    .iter()
+                    .map(|id| match self.device.get(id) {
+                        Ok(v) => (Some(v), None),
+                        Err(e) => (None, Some(format!("{e:#}"))),
+                    })
+                    .collect();
+                // Described again after the reads: a choice's options can
+                // come from the device (a mouse's on-board profile names).
                 let settings = self
                     .device
                     .settings()
                     .iter()
                     .map(|d| {
-                        let (value, error) = match self.device.get(d.id) {
-                            Ok(v) => (Some(v), None),
-                            Err(e) => (None, Some(format!("{e:#}"))),
+                        let (value, error) = match ids.iter().position(|id| *id == d.id) {
+                            Some(i) => std::mem::take(&mut values[i]),
+                            None => (None, None),
                         };
                         SettingState {
                             setting: Setting::from(d),

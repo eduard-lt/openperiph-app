@@ -17,6 +17,12 @@ The release workflow uses that section as the release notes.
   mode for wireless, switching the on-board profile, and button mapping in
   both layers (Standard and Hypershift) of the active on-board profile.
   Razer module 0.3.0.
+- Razer: the on-board profile menu lists only the profiles the mouse has,
+  by the names Synapse gave them and the colour the mouse flashes for each
+  ("POE2 (green)"), so profiles made in Synapse show up as they are.
+- Button mapping like Synapse: the buttons around a mouse; click one and
+  pick its action from categories (Mouse, Sensitivity, Keyboard with every
+  key, Switch profile, Multimedia, Windows shortcuts). Razer module 0.4.0.
 
 ## [0.1.0] - 2026-12-10
 

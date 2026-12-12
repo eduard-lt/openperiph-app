@@ -9,6 +9,7 @@ import { Icons } from "icons.slint";
 import { SettingData, SectionData, ZoneData, Actions } from "types.slint";
 import { Button, Caption, Icon, Segmented, MenuButton, FocusRing } from "controls.slint";
 import { Section, Group, GroupSurface, SettingRow } from "rows.slint";
+import { ButtonSection } from "buttons.slint";
 
 component Heading inherits Text {
     font-size: Theme.fs-subtitle;
@@ -234,7 +235,8 @@ export component DeviceSection {
     in property <SectionData> data;
     in property <string> kind-word: "device";
     VerticalLayout {
-        if root.data.zones.length == 0: Section { data: root.data; }
+        if root.data.zones.length == 0 && root.data.buttons.length == 0: Section { data: root.data; }
+        if root.data.buttons.length > 0: ButtonSection { data: root.data; }
         if root.data.zones.length > 0: LightingSection {
             data: root.data;
             kind-word: root.kind-word;

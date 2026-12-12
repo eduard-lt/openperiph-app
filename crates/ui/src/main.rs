@@ -10,11 +10,13 @@
 //!   openperiph-ui --onboarding       first-run setup (opened by the service)
 //!   openperiph-ui --demo [--state S] the mockups' sample data, no service
 //!                                    (S = loading | busy | error | off | app)
-//!   --theme light|dark  --text-scale 1.5  --width 700   overrides for checks
+//!   --theme light|dark  --text-scale 1.5  --width 700  --height 2000
+//!                                    overrides for checks
 
 // No console window in release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod buttons;
 mod demo;
 mod home;
 mod keymap;
@@ -84,6 +86,7 @@ pub struct Options {
     pub theme: Option<String>,
     pub text_scale: Option<f32>,
     pub width: Option<f32>,
+    pub height: Option<f32>,
 }
 
 fn parse_args() -> Options {
@@ -100,6 +103,7 @@ fn parse_args() -> Options {
             "--theme" => o.theme = args.next(),
             "--text-scale" => o.text_scale = args.next().and_then(|s| s.parse().ok()),
             "--width" => o.width = args.next().and_then(|s| s.parse().ok()),
+            "--height" => o.height = args.next().and_then(|s| s.parse().ok()),
             _ => {}
         }
     }
@@ -245,8 +249,11 @@ fn run(opts: Options) -> anyhow::Result<()> {
     init_backend();
     let ui = MainWindow::new()?;
     UI.with(|u| *u.borrow_mut() = Some(ui.as_weak()));
-    if let Some(w) = opts.width {
-        ui.window().set_size(slint::LogicalSize::new(w, 680.0));
+    if opts.width.is_some() || opts.height.is_some() {
+        ui.window().set_size(slint::LogicalSize::new(
+            opts.width.unwrap_or(1040.0),
+            opts.height.unwrap_or(680.0),
+        ));
     }
     STATE.with(|s| {
         let mut s = s.borrow_mut();

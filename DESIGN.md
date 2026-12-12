@@ -435,6 +435,10 @@ A white-only device (G610) gets Effect and Brightness, no Colour. A device that 
 
 Lighting rows are never quick settings, and the tray popup doesn't show them. Profiles remember them like any setting, so a zone switched off in the "Work" profile comes back off.
 
+### Buttons
+
+A mouse's remappable buttons are ordinary `Choice` settings whose options all name a category: `"Keyboard › Ctrl"`, `"Multimedia › Mute"`. When a section has three or more such choices with the same options, the UI shows them as a **button map** instead of rows (`crates/ui/src/buttons.rs`, `ui/buttons.slint`): the buttons listed on both sides of a plain mouse, each with its name and what it does now; click one, and the panel under it shows the categories on the left (in the order the options first name them) and that category's actions as tiles, the current one filled with the accent. Picking a tile sets the choice. It opens on the category of the button's current action. Other rows of the section (a layer switch) stay rows above the map. The CLI and profiles see plain choices, so nothing else changes; modules order categories the way the vendor's own app does (Razer: Mouse, Sensitivity, Keyboard, Switch profile, Multimedia, Windows shortcuts, Other).
+
 ### Keymaps and macros
 
 A keyboard that speaks VIA (PLAN.md Phase 8) can be remapped without the VIA web app. Mockups: `app.html#device/qk75`, `#device/qk75/nodef`, `#device/qk75/nodef-404`, `#keymap/qk75` (states `layer1`, `layers`, `any`, `error`, `backups`), `#macros/qk75` (state `error`).

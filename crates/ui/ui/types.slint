@@ -60,6 +60,32 @@ export struct ZoneData {
     color: color,
 }
 
+// Button mapping (DESIGN.md › Buttons): one action of the picker. `index`
+// is the option's place in the button's choice, `category` its tab, `pos`
+// its place within the tab.
+export struct PickItem {
+    label: string,
+    index: int,
+    category: int,
+    pos: int,
+}
+
+// One remappable button: its choice row, the action it has now (without
+// the category) and that action's tab.
+export struct ButtonData {
+    row: SettingData,
+    action: string,
+    category: int,
+}
+
+// A tab of the button picker and how many actions it has.
+// `narrow`: every action's name is short (keys), so more fit in a row.
+export struct PickCategory {
+    name: string,
+    count: int,
+    narrow: bool,
+}
+
 export struct SectionData {
     title: string,
     rows: [SettingData],
@@ -76,6 +102,11 @@ export struct SectionData {
     zones-open: bool,
     zones-mixed: bool,
     zones-summary: string,
+    // Button mapping: the buttons, the picker's tabs and every action
+    // (empty for other sections).
+    buttons: [ButtonData],
+    categories: [PickCategory],
+    picks: [PickItem],
 }
 
 export struct DeviceData {

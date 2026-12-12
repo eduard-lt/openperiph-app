@@ -56,6 +56,8 @@ Profile numbering from the
 | `0F/84` | 3 | `VARSTORE led` → `_ led level` | Zone brightness (0–255) |
 | `0F/04` | 3 | `VARSTORE led level` | Set zone brightness |
 | `05/04` | 1 | `profile` | Switch on-board profile (fails for one that doesn't exist) |
+| `05/81` | 80 | → `max id…` (ends at `00`) | On-board profiles the mouse has (factory: `1`; Synapse adds up to 5) |
+| `05/88` | 80 | `profile 00 00 00 FA` → `profile off off size_hi size_lo` + area | Profile name area: 16-byte GUID, then the name Synapse gave it (ASCII). Profile 1 has none |
 | `02/94` | 2 | `01` → `_ mode` | Scroll mode: `00` tactile, `01` free-spin |
 | `02/14` | 2 | `01 mode` | Set scroll mode |
 | `02/97` / `02/17` | 2 | `01` → `_ on` / `01 on` | Smart-Reel (free-spin while flicked, in tactile mode) |
@@ -79,6 +81,12 @@ Functions: `01` mouse button (`n`), `02` key (`modifiers usage`), `06` DPI
 (`05 x_hi x_lo y_hi y_lo` clutch, `06` cycle stages), `07` profile (`04`
 next, `03` previous), `0A` media (`00 usage`), `0E` repeat (`68 00 14`
 scroll left, `69 00 14` right), `12` scroll mode switch (`01`).
+
+Each on-board profile slot has a fixed colour the mouse flashes when you
+switch to it (Synapse shows it as a dot): 1 white, 2 red, 3 green, 4 blue,
+5 cyan. The firmware has no command to change it (`05/8C` is refused).
+`05/81`, `05/88` and the colours checked against Synapse on the `00ab`
+(2026-12-12: profiles 1, 2 "EDUARD-PC-Default", 3 "POE2"); layout from the rz3 notes.
 
 ## Quirks
 

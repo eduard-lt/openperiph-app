@@ -1,0 +1,282 @@
+// Button mapping (DESIGN.md › Buttons): the buttons around a mouse, and a
+// picker with the actions in category tabs. Click a button, then an
+// action, as in the vendors' own apps. Rows are the generic Choice rows;
+// the categories come from their options ("Keyboard › Ctrl").
+
+import { Theme } from "theme.slint";
+import { SectionData, ButtonData, PickItem, Actions } from "types.slint";
+import { Caption } from "controls.slint";
+import { Group, GroupSurface } from "rows.slint";
+
+// One button beside the mouse: its name and what it does now.
+component Callout {
+    in property <ButtonData> data;
+    in property <bool> selected;
+    in property <bool> right;
+    callback clicked;
+    accessible-role: button;
+    accessible-label: root.data.row.label + ": " + root.data.action;
+    accessible-item-selected: root.selected;
+    accessible-action-default => { root.clicked(); }
+    Rectangle {
+        border-radius: 10px;
+        background: root.selected ? Theme.accent-subtle : ta.has-hover ? Theme.hover : transparent;
+        border-width: root.selected ? 1px : 0;
+        border-color: Theme.accent;
+        animate background { duration: Theme.fast; }
+        VerticalLayout {
+            padding-left: 12px;
+            padding-right: 12px;
+            padding-top: 7px;
+            padding-bottom: 7px;
+            spacing: 1px;
+            Caption {
+                text: root.data.row.label;
+                horizontal-alignment: root.right ? TextHorizontalAlignment.left : TextHorizontalAlignment.right;
+            }
+            Text {
+                text: root.data.row.pending ? "Applying…" : root.data.action;
+                color: root.data.row.failed != "" ? Theme.crit-text : root.selected ? Theme.accent-text : Theme.text-1;
+                font-size: Theme.fs-body;
+                font-weight: 600;
+                overflow: elide;
+                horizontal-alignment: root.right ? TextHorizontalAlignment.left : TextHorizontalAlignment.right;
+            }
+        }
+        ta := TouchArea {
+            enabled: root.data.row.enabled;
+            mouse-cursor: pointer;
+            clicked => { root.clicked(); }
+        }
+    }
+}
+
+// A plain mouse, seen from above: the buttons are listed beside it.
+component MouseShape {
+    width: 116px;
+    height: 196px;
+    Rectangle {
+        border-radius: 56px;
+        background: Theme.control;
+        border-width: 1px;
+        border-color: Theme.control-stroke;
+    }
+    // Between the two main buttons.
+    Rectangle {
+        x: parent.width / 2;
+        y: 0;
+        width: 1px;
+        height: 78px;
+        background: Theme.control-stroke;
+    }
+    // The wheel.
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: 26px;
+        width: 14px;
+        height: 34px;
+        border-radius: 7px;
+        background: Theme.accent;
+        opacity: 0.85;
+    }
+    // Side buttons.
+    Rectangle {
+        x: 0;
+        y: 92px;
+        width: 6px;
+        height: 22px;
+        border-radius: 3px;
+        background: Theme.control-stroke;
+    }
+    Rectangle {
+        x: 0;
+        y: 120px;
+        width: 6px;
+        height: 22px;
+        border-radius: 3px;
+        background: Theme.control-stroke;
+    }
+}
+
+// A category in the picker's list (as Synapse lists them on the left).
+component PickTab {
+    in property <string> text;
+    in property <bool> selected;
+    callback clicked;
+    height: 32px * Theme.text-scale;
+    accessible-role: tab;
+    accessible-label: root.text;
+    accessible-item-selected: root.selected;
+    accessible-action-default => { root.clicked(); }
+    Rectangle {
+        border-radius: Theme.r-control;
+        background: root.selected ? Theme.accent-subtle : ta.has-hover ? Theme.hover : transparent;
+        HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            Text {
+                text: root.text;
+                color: root.selected ? Theme.accent-text : Theme.text-1;
+                font-size: Theme.fs-caption;
+                font-weight: root.selected ? 600 : 400;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+        ta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.clicked(); }
+        }
+    }
+}
+
+export component ButtonSection {
+    in property <SectionData> data;
+    // The button picked (index into data.buttons) and the tab shown
+    // (-1 = the tab of the button's current action).
+    property <int> sel: 0;
+    property <int> tab: -1;
+    property <int> s: max(0, min(root.sel, root.data.buttons.length - 1));
+    property <ButtonData> cur: root.data.buttons[root.s];
+    property <int> shown-tab: root.tab >= 0 ? root.tab : root.cur.category;
+    property <int> half: ceil(root.data.buttons.length / 2);
+    property <length> pick-w: 160px * Theme.text-scale;
+    property <length> pick-h: 36px * Theme.text-scale;
+    accessible-role: groupbox;
+    accessible-label: root.data.title;
+    VerticalLayout {
+        spacing: Theme.gap-heading;
+        HorizontalLayout {
+            padding-left: 4px;
+            Text {
+                text: root.data.title;
+                font-size: Theme.fs-subtitle;
+                font-weight: 600;
+                color: Theme.text-1;
+            }
+        }
+        if root.data.rows.length > 0: Group { rows: root.data.rows; }
+        GroupSurface {
+            HorizontalLayout {
+                padding: 16px;
+                spacing: 16px;
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 1;
+                    for b[i] in root.data.buttons: VerticalLayout {
+                        if i < root.half: Callout {
+                            data: b;
+                            selected: i == root.s;
+                            clicked => {
+                                root.sel = i;
+                                root.tab = -1;
+                            }
+                        }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    MouseShape { }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 1;
+                    for b[i] in root.data.buttons: VerticalLayout {
+                        if i >= root.half: Callout {
+                            data: b;
+                            right: true;
+                            selected: i == root.s;
+                            clicked => {
+                                root.sel = i;
+                                root.tab = -1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        GroupSurface {
+            VerticalLayout {
+                padding: 16px;
+                spacing: 12px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text {
+                        text: root.cur.row.label;
+                        font-size: Theme.fs-subtitle;
+                        font-weight: 600;
+                        color: Theme.text-1;
+                        vertical-alignment: center;
+                    }
+                    Caption {
+                        text: root.cur.row.failed != "" ? root.cur.row.failed
+                            : root.cur.row.status != "" ? root.cur.row.status : "Now: " + root.cur.action;
+                        color: root.cur.row.failed != "" ? Theme.crit-text : Theme.text-2;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 12px;
+                    VerticalLayout {
+                        width: 150px * Theme.text-scale;
+                        alignment: start;
+                        spacing: 2px;
+                        for c[i] in root.data.categories: PickTab {
+                            text: c.name;
+                            selected: i == root.shown-tab;
+                            clicked => { root.tab = i; }
+                        }
+                    }
+                    Rectangle {
+                        width: 1px;
+                        background: Theme.stroke-divider;
+                    }
+                    Flickable {
+                        horizontal-stretch: 1;
+                        property <length> rows-h: ceil(root.data.categories[root.shown-tab].count / picker.columns) * (root.pick-h + 6px) - 6px;
+                        // At most seven rows; the rest scrolls.
+                        height: min(self.rows-h, 7 * (root.pick-h + 6px) - 6px);
+                        content-height: self.rows-h;
+                    picker := Rectangle {
+                        property <length> w: root.data.categories[root.shown-tab].narrow ? 92px * Theme.text-scale : root.pick-w;
+                        property <int> columns: max(1, floor((self.width + 6px) / (self.w + 6px)));
+                        property <length> cell: (self.width - (self.columns - 1) * 6px) / self.columns;
+                        height: parent.rows-h;
+                        for p in root.data.picks: Rectangle {
+                            visible: p.category == root.shown-tab;
+                            x: Math.mod(p.pos, picker.columns) * (picker.cell + 6px);
+                            y: floor(p.pos / picker.columns) * (root.pick-h + 6px);
+                            width: picker.cell;
+                            height: root.pick-h;
+                            property <bool> on: p.index == root.cur.row.selected;
+                            border-radius: Theme.r-control;
+                            background: self.on ? Theme.accent : pta.has-hover ? Theme.control-hover : Theme.keycap;
+                            border-width: 1px;
+                            border-color: self.on ? Theme.accent : Theme.keycap-stroke;
+                            accessible-role: button;
+                            accessible-label: p.label;
+                            accessible-action-default => { Actions.set-choice(root.cur.row.device, root.cur.row.id, p.index); }
+                            Text {
+                                x: 10px;
+                                width: parent.width - 20px;
+                                text: p.label;
+                                color: parent.on ? Theme.on-accent : Theme.text-1;
+                                font-size: Theme.fs-caption;
+                                font-weight: parent.on ? 600 : 400;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                            pta := TouchArea {
+                                enabled: root.cur.row.enabled && !parent.on;
+                                mouse-cursor: pointer;
+                                clicked => { Actions.set-choice(root.cur.row.device, root.cur.row.id, p.index); }
+                            }
+                        }
+                    }
+                    }
+                }
+            }
+        }
+    }
+}
