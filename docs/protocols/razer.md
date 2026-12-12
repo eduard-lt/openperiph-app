@@ -55,6 +55,30 @@ Profile numbering from the
 | `0F/02` | 12 / 6 | `VARSTORE led effect a b colours r g b` | Set effect: `00` off, `01` static, `02` breathing (a=1), `03` spectrum |
 | `0F/84` | 3 | `VARSTORE led` → `_ led level` | Zone brightness (0–255) |
 | `0F/04` | 3 | `VARSTORE led level` | Set zone brightness |
+| `05/04` | 1 | `profile` | Switch on-board profile (fails for one that doesn't exist) |
+| `02/94` | 2 | `01` → `_ mode` | Scroll mode: `00` tactile, `01` free-spin |
+| `02/14` | 2 | `01 mode` | Set scroll mode |
+| `02/97` / `02/17` | 2 | `01` → `_ on` / `01 on` | Smart-Reel (free-spin while flicked, in tactile mode) |
+| `02/96` / `02/16` | 2 | `01` → `_ on` / `01 on` | Scroll acceleration |
+| `07/83` / `07/03` | 2 | → `s_hi s_lo` / `s_hi s_lo` | Sleep after this many seconds idle (OpenPeriph offers 1–15 min, like Synapse) |
+| `07/81` / `07/01` | 1 | → `level` / `level` | Low power mode below this battery level (× 100 / 255; 5–100 %) |
+| `02/8E` | 80 | `profile layer offset` → the same, then records | Button mapping, one page (≤ 9 records, each `button function size data…`, at least 8 bytes apart) |
+| `02/0C` | n | `profile button layer function size data…` | Map a button; `profile button layer` alone disables it |
+
+Scroll and power settings are device-wide; button mappings belong to an
+on-board profile and have two layers: `0` Standard, `1` Hypershift (while
+the Hypershift button is held). From the rz3 notes, checked against what
+Synapse stored on the `00ab` (its log lists every record it read).
+
+Buttons on the Basilisk V3 Pro: `01` left, `02` right, `03` wheel click,
+`04`/`05` side buttons, `09`/`0A` wheel up/down, `34`/`35` wheel tilt,
+`0F` sensitivity clutch, `6A` scroll mode button, `60` DPI button, `0E`
+profile button (bottom).
+
+Functions: `01` mouse button (`n`), `02` key (`modifiers usage`), `06` DPI
+(`05 x_hi x_lo y_hi y_lo` clutch, `06` cycle stages), `07` profile (`04`
+next, `03` previous), `0A` media (`00 usage`), `0E` repeat (`68 00 14`
+scroll left, `69 00 14` right), `12` scroll mode switch (`01`).
 
 ## Quirks
 

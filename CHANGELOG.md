@@ -10,6 +10,14 @@ The release workflow uses that section as the release notes.
 
 ## [Unreleased]
 
+### Added
+
+- Razer Basilisk V3 Pro, the extras from Synapse: scrolling mode (Tactile or
+  Free-spin), Smart-Reel, scroll acceleration, sleep timer and low power
+  mode for wireless, switching the on-board profile, and button mapping in
+  both layers (Standard and Hypershift) of the active on-board profile.
+  Razer module 0.3.0.
+
 ## [0.1.0] - 2026-12-10
 
 First release. Windows and Linux.

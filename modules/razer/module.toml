@@ -1,7 +1,7 @@
 # The module's identity and permissions (wit/openperiph.wit, crates/wasm-host/src/manifest.rs).
 id = "razer"
 name = "Razer"
-version = "0.2.0"
+version = "0.3.0"
 authors = ["OpenPeriph contributors"]
 licence = "MIT OR Apache-2.0"
 min_host = "0.1.0"
